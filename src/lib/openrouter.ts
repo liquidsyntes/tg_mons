@@ -14,6 +14,15 @@ interface CallOpenRouterOptions {
   timeoutMs?: number;   // default: 60000
 }
 
+/**
+ * Timeout for long generative calls (post analysis, Studio drafts) on reasoning models.
+ * Must stay below the AiProviderCall lease (180s in ai-operations/store.ts).
+ */
+export const OPENROUTER_LONG_TIMEOUT_MS = 150_000;
+
+/** Timeout for short point edits of an existing draft. */
+export const OPENROUTER_EDIT_TIMEOUT_MS = 120_000;
+
 export class OpenRouterTransportError extends Error {
   constructor(public readonly reasonCode: string | null = null) {
     super('Не удалось связаться с OpenRouter. Повторите попытку.');

@@ -10,7 +10,7 @@ import {
 import { verifyBearerToken } from '@/lib/auth';
 import { loadPostsAnatomy } from '@/lib/metrics/post-anatomy';
 import { loadMyChannelVoiceProfile } from '@/lib/my-channel-voice';
-import { callOpenRouter } from '@/lib/openrouter';
+import { callOpenRouter, OPENROUTER_LONG_TIMEOUT_MS } from '@/lib/openrouter';
 import { isValidTargetFormat, parseReferencePostIds } from '@/lib/post-drafts';
 import { inspectTelegramPostText } from '@/lib/telegram-post-limits';
 import type { PostDraftTargetFormat } from '@/lib/types';
@@ -67,7 +67,7 @@ async function handlePost(request: NextRequest): Promise<Response> {
       voiceProfile,
     });
 
-    const rawResult = await callOpenRouter(prompt);
+    const rawResult = await callOpenRouter(prompt, { timeoutMs: OPENROUTER_LONG_TIMEOUT_MS });
     let parsed: unknown;
     try {
       parsed = parseOpenRouterJson(rawResult);

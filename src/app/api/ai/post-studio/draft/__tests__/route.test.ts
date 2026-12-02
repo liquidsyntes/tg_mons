@@ -28,6 +28,7 @@ vi.mock('@/lib/my-channel-voice', () => ({
 
 vi.mock('@/lib/openrouter', () => ({
   callOpenRouter: mockCallOpenRouter,
+  OPENROUTER_LONG_TIMEOUT_MS: 150_000,
 }));
 
 import { POST } from '../route';
@@ -85,6 +86,7 @@ describe('POST /api/ai/post-studio/draft', () => {
     expect(res.status).toBe(200);
     const data = await res.json();
     expect(mockLoadPostsAnatomy).not.toHaveBeenCalled();
+    expect(mockCallOpenRouter).toHaveBeenCalledWith(expect.any(String), { timeoutMs: 150_000 });
     expect(data.result.title).toBe('Разбор - идея');
     expect(data.result.draftText).toBe('<b>Хук - старт</b>\nОсновная мысль.');
     expect(data.inspection.limit).toBe(1024);

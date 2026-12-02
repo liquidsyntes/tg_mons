@@ -7,7 +7,7 @@ import {
   parseAnalyzePostIds,
   POST_EXTENDED_SIGNAL_LABELS,
 } from '@/lib/metrics/post-anatomy';
-import { callOpenRouter } from '@/lib/openrouter';
+import { callOpenRouter, OPENROUTER_LONG_TIMEOUT_MS } from '@/lib/openrouter';
 import type {
   AnalyzedPostAnatomy,
   PostAnalysisAiBreakdown,
@@ -276,7 +276,7 @@ ${posts.map(formatPostBlockForPrompt).join('\n\n---\n\n')}
 }
 `;
 
-    const rawResult = await callOpenRouter(prompt);
+    const rawResult = await callOpenRouter(prompt, { timeoutMs: OPENROUTER_LONG_TIMEOUT_MS });
     let parsed: unknown;
     try {
       parsed = JSON.parse(rawResult);

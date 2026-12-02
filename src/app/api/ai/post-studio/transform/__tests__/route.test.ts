@@ -23,6 +23,7 @@ vi.mock('@/lib/my-channel-voice', () => ({
 
 vi.mock('@/lib/openrouter', () => ({
   callOpenRouter: mockCallOpenRouter,
+  OPENROUTER_EDIT_TIMEOUT_MS: 120_000,
 }));
 
 import { POST } from '../route';

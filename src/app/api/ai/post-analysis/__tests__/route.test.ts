@@ -13,7 +13,7 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock('@/lib/auth', () => ({ verifyBearerToken: mocks.auth }));
-vi.mock('@/lib/openrouter', () => ({ callOpenRouter: mocks.callOpenRouter }));
+vi.mock('@/lib/openrouter', () => ({ callOpenRouter: mocks.callOpenRouter, OPENROUTER_LONG_TIMEOUT_MS: 150_000 }));
 vi.mock('@/lib/ai-reports', () => ({
   saveAiReport: mocks.saveAiReport,
   handleAiRouteError: (error: unknown) =>

@@ -9,7 +9,7 @@ import {
 } from '@/lib/ai-studio-prompts';
 import { verifyBearerToken } from '@/lib/auth';
 import { loadMyChannelVoiceProfile } from '@/lib/my-channel-voice';
-import { callOpenRouter } from '@/lib/openrouter';
+import { callOpenRouter, OPENROUTER_EDIT_TIMEOUT_MS } from '@/lib/openrouter';
 import { isValidTargetFormat } from '@/lib/post-drafts';
 import { inspectTelegramPostText } from '@/lib/telegram-post-limits';
 import type { PostDraftTargetFormat, PostStudioTransformAction } from '@/lib/types';
@@ -57,7 +57,7 @@ async function handlePost(request: NextRequest): Promise<Response> {
       voiceProfile,
     });
 
-    const rawResult = await callOpenRouter(prompt);
+    const rawResult = await callOpenRouter(prompt, { timeoutMs: OPENROUTER_EDIT_TIMEOUT_MS });
     let parsed: unknown;
     try {
       parsed = parseOpenRouterJson(rawResult);
