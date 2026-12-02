@@ -19,6 +19,7 @@ import { ViralBadge } from '@/components/channel/ViralBadge';
 import { ReactionBreakdownInline } from '@/components/channel/ReactionBreakdownInline';
 import { PostBookmarkButton } from '@/components/channel/PostBookmarkButton';
 import { PostReaderModal, buildTelegramPostUrl } from '@/components/channel/PostReaderModal';
+import { PostAnalysisActions } from '@/components/posts/PostAnalysisActions';
 import { TopAdvertisersPanel } from '@/components/posts/TopAdvertisersPanel';
 import { AdCreativesPanel } from '@/components/posts/AdCreativesPanel';
 import { ContentPlanBoard, type ContentPlanPatchPayload } from '@/components/posts/ContentPlanBoard';
@@ -659,10 +660,26 @@ export default function PostsPage() {
                     <ReactionBreakdownInline total={post.reactions} breakdown={post.reactionBreakdown} /><span>Комментарии: {post.comments ?? 'н/д'}</span>
                     <span>Пересылки: {post.forwards ?? 'н/д'}</span>
                   </div>
-                  <button type="button" onClick={() => setSelectedPost(post)}
-                    className="self-start rounded-xl border border-border px-3 py-1.5 text-xs text-white hover:bg-slate-800">
-                    Читать полностью
-                  </button>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <button type="button" onClick={() => setSelectedPost(post)}
+                      className="rounded-xl border border-border px-3 py-1.5 text-xs text-white hover:bg-slate-800">
+                      Читать полностью
+                    </button>
+                    <PostAnalysisActions
+                      compact
+                      item={{
+                        id: post.id,
+                        channelId: post.channel.id,
+                        channelTitle: post.channel.title,
+                        channelUsername: post.channel.username,
+                        messageId: post.messageId,
+                        publishedAt: post.publishedAt,
+                        excerpt: (post.text ?? '').slice(0, 120),
+                        views: post.lastCapturedViews ?? post.views,
+                        err: post.err,
+                      }}
+                    />
+                  </div>
                   <PostBookmarkButton
                     postId={post.id}
                     isSaved={post.isSaved}
@@ -709,6 +726,17 @@ export default function PostsPage() {
             channelUsername: selectedPost.channel.username,
             messageId: selectedPost.messageId,
           })}
+          analysisItem={{
+            id: selectedPost.id,
+            channelId: selectedPost.channel.id,
+            channelTitle: selectedPost.channel.title,
+            channelUsername: selectedPost.channel.username,
+            messageId: selectedPost.messageId,
+            publishedAt: selectedPost.publishedAt,
+            excerpt: (selectedPost.text ?? '').slice(0, 120),
+            views: selectedPost.lastCapturedViews ?? selectedPost.views,
+            err: selectedPost.err,
+          }}
           emptyTextMessage="Текст публикации не получен. Это может быть медиа без подписи."
           onClose={() => setSelectedPost(null)}
         />

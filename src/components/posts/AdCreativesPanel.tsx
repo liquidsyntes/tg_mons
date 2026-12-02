@@ -2,11 +2,13 @@
 
 import { useMemo, useState } from 'react';
 import Link from 'next/link';
-import { ChevronDown, ChevronUp, Filter, Layers, Sparkles } from 'lucide-react';
+import { BarChart2, ChevronDown, ChevronUp, Filter, Layers, Sparkles } from 'lucide-react';
 import { sortAdCreativeClusters } from '@/lib/metrics/ad-creatives';
 import type { AdCreativeCluster, AdCreativeSortBy } from '@/lib/types';
 import { HelpPopover } from '@/components/help/HelpPopover';
 import { formatNumber, formatPercent } from '@/lib/utils';
+import { usePostSelection } from './PostSelectionContext';
+import { PostAnalysisActions } from './PostAnalysisActions';
 
 interface AdCreativesPanelProps {
   clusters: AdCreativeCluster[];
@@ -50,6 +52,7 @@ export function AdCreativesPanel({
   onSelectCluster,
   onAdvertiserClick,
 }: AdCreativesPanelProps) {
+  const { openAnalysis } = usePostSelection();
   const [sortBy, setSortBy] = useState<AdCreativeSortBy>('placementsCount');
   const [onlyRepeated, setOnlyRepeated] = useState(false);
   const [isCollapsed, setIsCollapsed] = useState(false);
@@ -312,19 +315,32 @@ export function AdCreativesPanel({
                           {isSelected ? 'Сбросить фильтр креатива' : 'Показать посты креатива'}
                         </button>
 
-                        <button
-                          type="button"
-                          aria-expanded={isExpanded}
-                          onClick={() => toggleExpanded(cluster.clusterId)}
-                          className="inline-flex items-center gap-1 rounded-lg border border-border px-2.5 py-1.5 text-xs text-slate-300 hover:bg-slate-800 hover:text-white"
-                        >
-                          <span>Каналы размещения ({cluster.placementsCount})</span>
-                          {isExpanded ? (
-                            <ChevronUp className="w-3.5 h-3.5" />
-                          ) : (
-                            <ChevronDown className="w-3.5 h-3.5" />
+                        <div className="flex flex-wrap items-center gap-2">
+                          {cluster.posts.length > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => openAnalysis(cluster.posts.slice(0, 5).map((p) => p.id))}
+                              className="inline-flex items-center gap-1 rounded-lg border border-sky-500/40 bg-sky-500/10 px-2.5 py-1.5 text-xs font-medium text-sky-200 hover:bg-sky-500/20"
+                            >
+                              <BarChart2 className="w-3.5 h-3.5" />
+                              <span>Разобрать посевы</span>
+                            </button>
                           )}
-                        </button>
+
+                          <button
+                            type="button"
+                            aria-expanded={isExpanded}
+                            onClick={() => toggleExpanded(cluster.clusterId)}
+                            className="inline-flex items-center gap-1 rounded-lg border border-border px-2.5 py-1.5 text-xs text-slate-300 hover:bg-slate-800 hover:text-white"
+                          >
+                            <span>Каналы размещения ({cluster.placementsCount})</span>
+                            {isExpanded ? (
+                              <ChevronUp className="w-3.5 h-3.5" />
+                            ) : (
+                              <ChevronDown className="w-3.5 h-3.5" />
+                            )}
+                          </button>
+                        </div>
                       </div>
 
                       {isExpanded && (
@@ -384,6 +400,22 @@ export function AdCreativesPanel({
                                     {formatPercent(placement.err, false, 1)}
                                   </div>
                                 </div>
+                              </div>
+                              <div className="w-full pt-1 border-t border-border/40">
+                                <PostAnalysisActions
+                                  compact
+                                  item={{
+                                    id: placement.id,
+                                    channelId: placement.channel.id,
+                                    channelTitle: placement.channel.title,
+                                    channelUsername: placement.channel.username,
+                                    messageId: placement.messageId,
+                                    publishedAt: placement.publishedAt,
+                                    excerpt: (placement.text ?? '').slice(0, 120),
+                                    views: placement.views,
+                                    err: placement.err,
+                                  }}
+                                />
                               </div>
                             </div>
                           ))}

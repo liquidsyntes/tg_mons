@@ -1,6 +1,7 @@
 'use client';
 import { PublicationCoverage } from './PublicationCoverage';
 import { PublicationResultCard } from './PublicationResultCard';
+import { PostAnalysisActions } from './PostAnalysisActions';
 import { DataEvidenceDetails } from '@/components/DataEvidenceDetails';
 import { HelpPopover } from '@/components/help/HelpPopover';
 
@@ -237,15 +238,33 @@ export function ContentPlanBoard({
                             {post.text || 'Текст публикации недоступен'}
                           </p>
 
-                          {onOpenPost && (
-                            <button
-                              type="button"
-                              onClick={() => onOpenPost(post)}
-                              className="text-[11px] font-medium text-accent hover:underline"
-                            >
-                              Читать полностью
-                            </button>
-                          )}
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            {onOpenPost ? (
+                              <button
+                                type="button"
+                                onClick={() => onOpenPost(post)}
+                                className="text-[11px] font-medium text-accent hover:underline"
+                              >
+                                Читать полностью
+                              </button>
+                            ) : (
+                              <span />
+                            )}
+                            <PostAnalysisActions
+                              compact
+                              item={{
+                                id: post.id,
+                                channelId: post.channel.id,
+                                channelTitle: post.channel.title,
+                                channelUsername: post.channel.username,
+                                messageId: post.messageId,
+                                publishedAt: post.publishedAt,
+                                excerpt: (post.text ?? '').slice(0, 120),
+                                views: post.views,
+                                err: post.err,
+                              }}
+                            />
+                          </div>
 
                           {post.savedNote && (
                             <div className="rounded-lg border border-amber-400/25 bg-amber-500/10 px-2 py-1 text-[11px] text-amber-200 break-words">

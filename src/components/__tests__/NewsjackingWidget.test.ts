@@ -399,6 +399,7 @@ describe('NewsjackingWidget', () => {
     await waitFor(() =>
       expect(screen.getByText('Запуск новой модели GPT-5 для разработчиков')).toBeDefined(),
     );
+    expect(screen.getAllByRole('button', { name: 'Разобрать сюжет' }).length).toBeGreaterThan(0);
 
     fireEvent.click(screen.getByRole('button', { name: 'Пропущено мной (1)' }));
     expect(screen.queryByText('Запуск новой модели GPT-5 для разработчиков')).toBeNull();

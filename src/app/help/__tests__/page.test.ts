@@ -61,7 +61,7 @@ describe('/help page', () => {
     for (const aiItem of AI_REPORTS_TYPES_GUIDE) {
       expect(screen.getByRole('cell', { name: aiItem.title })).toBeDefined();
     }
-    expect(AI_REPORTS_TYPES_GUIDE).toHaveLength(7);
+    expect(AI_REPORTS_TYPES_GUIDE).toHaveLength(8);
 
     for (const cmdItem of TELEGRAM_BOT_COMMANDS_GUIDE) {
       expect(screen.getAllByRole('cell', { name: cmdItem.command }).length).toBeGreaterThan(0);

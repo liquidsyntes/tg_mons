@@ -36,6 +36,7 @@ import type {
 } from '@/lib/types';
 import { formatNumber, formatPercent } from '@/lib/utils';
 import { DataEvidenceDetails } from '@/components/DataEvidenceDetails';
+import { HelpPopover } from '@/components/help/HelpPopover';
 import { AIPostAnalysisReport } from '@/components/AIPostAnalysisReport';
 import { buildTelegramPostUrl } from '@/components/channel/PostReaderModal';
 import { usePostSelection } from './PostSelectionContext';
@@ -293,8 +294,9 @@ export function PostAnalysisModal() {
       >
         <div className="flex items-center justify-between gap-3 px-5 py-4 border-b border-border bg-slate-900/70">
           <div>
-            <h2 className="text-base sm:text-lg font-bold text-white">
-              Точечный разбор публикаций ({activeAnalysisPostIds.length})
+            <h2 className="text-base sm:text-lg font-bold text-white flex items-center gap-2">
+              <span>Точечный разбор публикаций ({activeAnalysisPostIds.length})</span>
+              <HelpPopover sectionId="post-analysis" />
             </h2>
             <p className="text-xs text-slate-400">
               Сравнение с 30-дневной нормой канала, динамика LTV/импульса и AI-разбор механики

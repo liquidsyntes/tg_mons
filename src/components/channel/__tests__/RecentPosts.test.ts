@@ -88,6 +88,8 @@ describe('RecentPosts and PostReaderModal', () => {
 
     expect(screen.queryByRole('dialog', { name: 'Текст публикации' })).toBeNull();
     expect(screen.getByRole('link', { name: 'Контент-план' }).getAttribute('href')).toBe('/posts?saved=1&view=board');
+    expect(screen.getByRole('button', { name: 'Разобрать публикацию #42' })).toBeDefined();
+    expect(screen.getByRole('button', { name: 'Добавить публикацию #42 в подборку' })).toBeDefined();
 
     fireEvent.click(screen.getByText(/Разбор \[тест\]/));
 

@@ -3,6 +3,8 @@
 import React, { useEffect } from 'react';
 import { Eye, ExternalLink, X } from 'lucide-react';
 import { formatNumber } from '@/lib/utils';
+import type { PostSelectionItem } from '@/lib/types';
+import { PostAnalysisActions } from '@/components/posts/PostAnalysisActions';
 
 export function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -78,6 +80,7 @@ export interface PostReaderModalProps {
   views?: number | null;
   highlightQuery?: string;
   telegramUrl?: string | null;
+  analysisItem?: PostSelectionItem;
   emptyTextMessage?: string;
 }
 
@@ -89,6 +92,7 @@ export function PostReaderModal({
   views,
   highlightQuery = '',
   telegramUrl,
+  analysisItem,
   emptyTextMessage = 'Текст публикации не получен. Это может быть медиа без подписи или неподдерживаемый формат Telegram.',
 }: PostReaderModalProps) {
   useEffect(() => {
@@ -145,17 +149,22 @@ export function PostReaderModal({
           )}
         </div>
 
-        {telegramUrl && (
-          <div className="p-4 border-t border-slate-800 bg-slate-900/50 flex justify-end">
-            <a
-              href={telegramUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="flex items-center gap-2 px-4 py-2 bg-accent/10 text-accent hover:bg-accent hover:text-slate-900 transition-colors rounded-xl text-sm font-semibold"
-            >
-              Открыть в Telegram
-              <ExternalLink className="w-4 h-4" />
-            </a>
+        {(telegramUrl || analysisItem) && (
+          <div className="p-4 border-t border-slate-800 bg-slate-900/50 flex flex-wrap items-center justify-between gap-2">
+            <div>
+              {analysisItem && <PostAnalysisActions item={analysisItem} />}
+            </div>
+            {telegramUrl && (
+              <a
+                href={telegramUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="flex items-center gap-2 px-4 py-2 bg-accent/10 text-accent hover:bg-accent hover:text-slate-900 transition-colors rounded-xl text-sm font-semibold"
+              >
+                Открыть в Telegram
+                <ExternalLink className="w-4 h-4" />
+              </a>
+            )}
           </div>
         )}
       </div>

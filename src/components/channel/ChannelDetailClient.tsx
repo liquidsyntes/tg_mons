@@ -119,6 +119,7 @@ export function ChannelDetailClient({ channelId }: ChannelDetailClientProps) {
                 <RecentPosts 
                   initialPosts={data!.recentPosts || []} 
                   channelId={channelId} 
+                  channelTitle={channel.title}
                   channelUsername={channel.username} 
                   channelTgId={channel.tgId} 
                 />

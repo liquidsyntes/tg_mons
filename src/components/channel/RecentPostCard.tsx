@@ -11,6 +11,7 @@ import { AdRetentionBadge } from '@/components/AdRetentionBadge';
 import { ViralBadge } from './ViralBadge';
 import { ReactionBreakdownInline } from './ReactionBreakdownInline';
 import { PostBookmarkButton } from './PostBookmarkButton';
+import { PostAnalysisActions } from '@/components/posts/PostAnalysisActions';
 import { HelpPopover } from '@/components/help/HelpPopover';
 import { highlightSearchText } from './PostReaderModal';
 
@@ -205,6 +206,9 @@ export function RecentPostsFilterBar({
 
 export interface RecentPostCardProps {
   post: RecentPostItem;
+  channelId?: number;
+  channelTitle?: string;
+  channelUsername?: string | null;
   highlightQuery: string;
   onSelect: (post: RecentPostItem) => void;
   onSavedChange: (id: number, isSaved: boolean, savedNote: string | null) => void;
@@ -212,6 +216,9 @@ export interface RecentPostCardProps {
 
 export function RecentPostCard({
   post,
+  channelId = 1,
+  channelTitle = 'Канал',
+  channelUsername = null,
   highlightQuery,
   onSelect,
   onSavedChange,
@@ -287,7 +294,21 @@ export function RecentPostCard({
         </div>
       )}
 
-      <div className="mt-2 pt-2 border-t border-slate-800/80">
+      <div className="mt-2 pt-2 border-t border-slate-800/80 space-y-2">
+        <PostAnalysisActions
+          compact
+          item={{
+            id: post.id,
+            channelId,
+            channelTitle,
+            channelUsername,
+            messageId: post.messageId,
+            publishedAt: post.publishedAt,
+            excerpt: (post.text ?? '').slice(0, 120),
+            views: post.lastCapturedViews ?? post.views,
+            err: null,
+          }}
+        />
         <PostBookmarkButton
           postId={post.id}
           isSaved={post.isSaved}

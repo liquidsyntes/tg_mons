@@ -15,11 +15,12 @@ import {
 interface RecentPostsProps {
   initialPosts: NonNullable<ChannelDetailStats['recentPosts']>;
   channelId: number | string;
+  channelTitle?: string;
   channelUsername: string | null;
   channelTgId: string | null;
 }
 
-export function RecentPosts({ initialPosts, channelId, channelUsername, channelTgId }: RecentPostsProps) {
+export function RecentPosts({ initialPosts, channelId, channelTitle = 'Канал', channelUsername, channelTgId }: RecentPostsProps) {
   const [selectedPost, setSelectedPost] = useState<RecentPostItem | null>(null);
 
   // Search and Filter State
@@ -135,6 +136,9 @@ export function RecentPosts({ initialPosts, channelId, channelUsername, channelT
                   <RecentPostCard
                     key={post.id}
                     post={post}
+                    channelId={Number(channelId) || 1}
+                    channelTitle={channelTitle}
+                    channelUsername={channelUsername}
                     highlightQuery={debouncedQ}
                     onSelect={setSelectedPost}
                     onSavedChange={handleSavedChange}
@@ -182,6 +186,17 @@ export function RecentPosts({ initialPosts, channelId, channelUsername, channelT
             channelTgId,
             messageId: selectedPost.messageId,
           })}
+          analysisItem={{
+            id: selectedPost.id,
+            channelId: Number(channelId) || 1,
+            channelTitle,
+            channelUsername,
+            messageId: selectedPost.messageId,
+            publishedAt: selectedPost.publishedAt,
+            excerpt: (selectedPost.text ?? '').slice(0, 120),
+            views: selectedPost.lastCapturedViews ?? selectedPost.views,
+            err: null,
+          }}
           onClose={() => setSelectedPost(null)}
         />
       )}

@@ -2,8 +2,10 @@
 
 import React, { useId, useMemo, useState } from 'react';
 import Link from 'next/link';
-import { Award, ChevronDown, ExternalLink, Link2, MessageSquareText } from 'lucide-react';
+import { Award, BarChart2, ChevronDown, ExternalLink, Link2, MessageSquareText } from 'lucide-react';
 import { buildTelegramPostUrl } from '@/components/channel/PostReaderModal';
+import { usePostSelection } from '@/components/posts/PostSelectionContext';
+import { PostAnalysisActions } from '@/components/posts/PostAnalysisActions';
 import type { NewsReactionItem, NewsTopicCluster } from '@/lib/types';
 import { formatNumber } from '@/lib/utils';
 import {
@@ -89,6 +91,7 @@ function getBarColorClass(item: NewsReactionItem): string {
 }
 
 export function NewsjackingClusterCard({ cluster }: NewsjackingClusterCardProps) {
+  const { openAnalysis } = usePostSelection();
   const [expanded, setExpanded] = useState(false);
   const [openQuotePostId, setOpenQuotePostId] = useState<number | null>(null);
   const chronologyId = useId();
@@ -275,23 +278,40 @@ export function NewsjackingClusterCard({ cluster }: NewsjackingClusterCardProps)
           </div>
         </div>
 
-        <button
-          type="button"
-          aria-expanded={expanded}
-          aria-controls={chronologyId}
-          onClick={() => setExpanded((value) => !value)}
-          className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-border bg-slate-950/80 px-3 py-1.5 text-xs font-medium text-slate-200 hover:border-accent/50 hover:text-white transition-colors shrink-0"
-        >
-          <span>
-            {expanded
-              ? 'Скрыть хронологию'
-              : `Хронология (${cluster.postsCount} ${pluralizePosts(cluster.postsCount)})`}
-          </span>
-          <ChevronDown
-            aria-hidden="true"
-            className={`w-3.5 h-3.5 transition-transform ${expanded ? 'rotate-180' : ''}`}
-          />
-        </button>
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={() =>
+              openAnalysis(
+                cluster.peakPost.postId !== cluster.firstPost.postId
+                  ? [cluster.firstPost.postId, cluster.peakPost.postId]
+                  : [cluster.firstPost.postId],
+              )
+            }
+            className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-sky-500/40 bg-sky-500/10 px-3 py-1.5 text-xs font-medium text-sky-200 hover:bg-sky-500/20 transition-colors shrink-0"
+          >
+            <BarChart2 className="w-3.5 h-3.5" aria-hidden="true" />
+            <span>Разобрать сюжет</span>
+          </button>
+
+          <button
+            type="button"
+            aria-expanded={expanded}
+            aria-controls={chronologyId}
+            onClick={() => setExpanded((value) => !value)}
+            className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-border bg-slate-950/80 px-3 py-1.5 text-xs font-medium text-slate-200 hover:border-accent/50 hover:text-white transition-colors shrink-0"
+          >
+            <span>
+              {expanded
+                ? 'Скрыть хронологию'
+                : `Хронология (${cluster.postsCount} ${pluralizePosts(cluster.postsCount)})`}
+            </span>
+            <ChevronDown
+              aria-hidden="true"
+              className={`w-3.5 h-3.5 transition-transform ${expanded ? 'rotate-180' : ''}`}
+            />
+          </button>
+        </div>
       </div>
 
       {/* Expandable Vertical Chronology */}
@@ -455,6 +475,20 @@ export function NewsjackingClusterCard({ cluster }: NewsjackingClusterCardProps)
                           <span>{isQuoteOpen ? 'Скрыть' : 'Цитата'}</span>
                         </button>
                       )}
+                      <PostAnalysisActions
+                        compact
+                        item={{
+                          id: item.postId,
+                          channelId: item.channelId,
+                          channelTitle: item.channelTitle,
+                          channelUsername: item.channelUsername,
+                          messageId: item.messageId,
+                          publishedAt: item.publishedAt,
+                          excerpt: item.excerpt.slice(0, 120),
+                          views: item.views,
+                          err: item.err,
+                        }}
+                      />
                       {telegramUrl && (
                         <a
                           href={telegramUrl}

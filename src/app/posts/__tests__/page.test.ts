@@ -410,4 +410,46 @@ describe('global post filters', () => {
     expect((screen.getByLabelText('Сортировка') as HTMLSelectElement).value).toBe('publishedAt');
     expect(screen.getByRole('button', { name: 'Только вирусные' }).getAttribute('aria-pressed')).toBe('false');
   });
+
+  it('renders post analysis and selection actions on search result cards', async () => {
+    const postItem = {
+      id: 701,
+      messageId: '88',
+      publishedAt: '2026-11-10T10:00:00.000Z',
+      text: 'Тестовый пост для разбора в поиске',
+      isAd: false,
+      views: 1500,
+      reactions: 20,
+      reactionBreakdown: null,
+      comments: 2,
+      forwards: 5,
+      er: 10,
+      err: 1.8,
+      hasImage: false,
+      mentions: [],
+      isViral: false,
+      viralReasons: [],
+      viralPrimaryReason: null,
+      viralMultiplier: null,
+      channel: { id: 7, title: 'Dev Channel', username: 'devchan', niche: 'tech' },
+    };
+    const fetchMock = vi.fn().mockImplementation(async (url: string) => ({
+      ok: true,
+      json: async () => url.includes('/api/analytics/newsjacking')
+        ? { clusters: [], speedLeaderboard: [] }
+        : {
+            posts: [postItem],
+            total: 1,
+            niches: ['tech'],
+            channels: [{ id: 7, title: 'Dev Channel', username: 'devchan', niche: 'tech' }],
+          },
+    }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    render(React.createElement(PostsPage));
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Разобрать публикацию #701' })).toBeDefined(),
+    );
+    expect(screen.getByRole('button', { name: 'Добавить публикацию #701 в подборку' })).toBeDefined();
+  });
 });

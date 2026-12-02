@@ -20,7 +20,7 @@ export const dynamic = 'force-dynamic';
 
 const MAX_POST_TEXT_FOR_PROMPT = 3500;
 
-export function sanitizeEmDash<T>(value: T): T {
+function sanitizeEmDash<T>(value: T): T {
   if (typeof value === 'string') {
     return value.replaceAll('\u2014', '-') as T;
   }
@@ -82,7 +82,7 @@ function isPostTakeaway(
   );
 }
 
-export function isPostAnalysisAiResult(
+function isPostAnalysisAiResult(
   value: unknown,
   expectedPostIds: readonly number[],
 ): value is PostAnalysisAiResult {
