@@ -904,3 +904,158 @@ export interface NewsjackingApiResponse extends NewsjackingAnalysisResult {
   myChannelId: number | null;
   availableTags?: string[];
 }
+
+export type PostExtendedSignal =
+  | 'question_hook'
+  | 'numbers_hook'
+  | 'short_lead'
+  | 'structured_body'
+  | 'has_links'
+  | 'has_mentions'
+  | 'cta_ending';
+
+export interface PostSelectionItem {
+  id: number;
+  channelId: number;
+  channelTitle: string;
+  channelUsername?: string | null;
+  messageId?: string;
+  publishedAt: string;
+  excerpt: string;
+  views: number | null;
+  err: number | null;
+}
+
+export interface PostTextAnatomy {
+  charCount: number;
+  utf16Length: number;
+  bucket: PostLengthBucket;
+  bucketLabel: string;
+  fitsMediaCaption1024: boolean;
+  fitsTextMessage4096: boolean;
+  paragraphsCount: number;
+  avgParagraphLength: number;
+  signals: PostExtendedSignal[];
+}
+
+export interface PostLtvPoint {
+  ageHours: number;
+  label: string;
+  views: number;
+  shareOfCurrentPercent: number | null;
+  source: 'checkpoint' | 'ad_snapshot' | 'rolling_snapshot';
+}
+
+export interface PostHourlyImpulsePoint {
+  hourOffset: number;
+  hourStart: string;
+  reactionsAdded: number;
+  forwardsAdded: number;
+}
+
+export interface PostBaselineComparison {
+  status: 'ready' | 'insufficient';
+  sampleSize: number;
+  evidence: import('./data-evidence').DataEvidence;
+  medianViews: number | null;
+  viewsMultiplier: number | null;
+  viewsPercentile: number | null;
+  medianEr: number | null;
+  erDelta: number | null;
+  medianErr: number | null;
+  errDelta: number | null;
+  medianForwards: number | null;
+  forwardsMultiplier: number | null;
+  forwardRatePer1k: number | null;
+  medianForwardRatePer1k: number | null;
+  commentRatePer1k: number | null;
+}
+
+export interface AnalyzedPostAnatomy {
+  id: number;
+  messageId: string;
+  publishedAt: string;
+  contentType: string;
+  isAd: boolean;
+  deletedAt: string | null;
+  hasImage: boolean;
+  text: string | null;
+  channel: {
+    id: number;
+    title: string;
+    username: string | null;
+    niche: string;
+    isMine: boolean;
+  };
+  metrics: {
+    views: number | null;
+    er: number | null;
+    err: number | null;
+    reactions: number | null;
+    topReactions: ReactionBreakdownItem[];
+    comments: number | null;
+    forwards: number | null;
+  };
+  baseline: PostBaselineComparison;
+  textAnatomy: PostTextAnatomy;
+  ltvCurve: PostLtvPoint[];
+  hourlyImpulse: PostHourlyImpulsePoint[];
+  hasHourlyImpulseData: boolean;
+  myChannelFit: {
+    matchesBestLength: boolean | null;
+    matchesBestStructure: boolean | null;
+    note: string;
+  } | null;
+  savedState: {
+    isSaved: boolean;
+    hasDraftText: boolean;
+  };
+}
+
+export interface PostAnatomyResponse {
+  posts: AnalyzedPostAnatomy[];
+  myChannelGuidance: ContentPlanFormatGuidance | null;
+}
+
+export interface PostAnalysisAiBreakdown {
+  postId: number;
+  hookMechanism: string;
+  quote: string;
+  structureFlow: string;
+  triggers: string[];
+  weaknesses: string[];
+}
+
+export interface PostAnalysisAiTakeaway {
+  referencePostId: number;
+  headline: string;
+  format: string;
+  hook: string;
+  outline: string;
+}
+
+export interface PostAnalysisAiResult {
+  verdict: string;
+  performanceSummary: string;
+  postBreakdowns: PostAnalysisAiBreakdown[];
+  comparativeSynthesis?: {
+    leaderPostId: number | null;
+    sharedPattern: string;
+    keyDifference: string;
+  } | null;
+  takeaways: PostAnalysisAiTakeaway[];
+}
+
+export interface PostAnalysisReportMeta {
+  postIds: number[];
+  channelIds: number[];
+  channelTitles: string[];
+  generatedAt: string;
+  myChannelTitle: string | null;
+  operationId?: string;
+}
+
+export interface PostAnalysisSavedPayload {
+  analysis: PostAnalysisAiResult;
+  meta: PostAnalysisReportMeta;
+}
