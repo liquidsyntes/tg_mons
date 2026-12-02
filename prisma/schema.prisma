@@ -37,6 +37,7 @@ model Channel {
   postEngagementHours  PostEngagementHour[]
   adPlacementsTarget   AdPlacement[]          @relation("AdPlacementTarget")
   adPlacementsDonor    AdPlacement[]          @relation("AdPlacementDonor")
+  postDrafts           PostDraft[]            @relation("PostDraftTargetChannel")
 
   @@map("channels")
 }
@@ -66,6 +67,7 @@ model User {
   createdInvites  InviteCode[]         @relation("InviteCreator")
   usedInvite      InviteCode?          @relation("InviteConsumer")
   adPlacements    AdPlacement[]
+  postDrafts      PostDraft[]
 
   @@map("users")
 }
@@ -153,6 +155,49 @@ model UserSavedPost {
   @@map("user_saved_posts")
 }
 
+model PostDraft {
+  id                  Int                  @id @default(autoincrement())
+  userId              Int                  @map("user_id")
+  targetChannelId     Int?                 @map("target_channel_id")
+  title               String?
+  draftText           String               @default("") @map("draft_text")
+  status              String               @default("idea")
+  plannedFor          DateTime?            @map("planned_for")
+  note                String?
+  targetFormat        String               @default("text") @map("target_format")
+  variantsJson        String?              @map("variants_json")
+  sourceAnalysisId    Int?                 @map("source_analysis_id")
+  publishedPostId     Int?                 @map("published_post_id")
+  publicationLinkedAt DateTime?            @map("publication_linked_at")
+  createdAt           DateTime             @default(now()) @map("created_at")
+  updatedAt           DateTime             @default(now()) @updatedAt @map("updated_at")
+
+  user          User                 @relation(fields: [userId], references: [id], onDelete: Cascade)
+  targetChannel Channel?             @relation("PostDraftTargetChannel", fields: [targetChannelId], references: [id], onDelete: SetNull)
+  publishedPost Post?                @relation("DraftPublication", fields: [publishedPostId], references: [id], onDelete: SetNull)
+  references    PostDraftReference[]
+
+  @@index([userId, status])
+  @@index([userId, updatedAt])
+  @@index([publishedPostId])
+  @@map("post_drafts")
+}
+
+model PostDraftReference {
+  id        Int      @id @default(autoincrement())
+  draftId   Int      @map("draft_id")
+  postId    Int      @map("post_id")
+  position  Int      @default(0)
+  createdAt DateTime @default(now()) @map("created_at")
+
+  draft PostDraft @relation(fields: [draftId], references: [id], onDelete: Cascade)
+  post  Post      @relation("DraftReference", fields: [postId], references: [id], onDelete: Cascade)
+
+  @@unique([draftId, postId])
+  @@index([postId])
+  @@map("post_draft_references")
+}
+
 model AiReport {
   id        Int      @id @default(autoincrement())
   userId    Int?     @map("user_id")
@@ -208,6 +253,8 @@ model Post {
   alertRulePostFires   AlertRulePostFire[]
   savedByUsers         UserSavedPost[] @relation("PlanReference")
   publicationPlans     UserSavedPost[] @relation("PlanPublication")
+  draftReferences      PostDraftReference[] @relation("DraftReference")
+  draftPublications    PostDraft[]          @relation("DraftPublication")
   performanceCheckpoints PostPerformanceCheckpoint[]
   engagementHours      PostEngagementHour[]
   adPlacements         AdPlacement[]

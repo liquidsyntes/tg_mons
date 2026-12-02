@@ -23,11 +23,31 @@ export async function runPublicationPerformanceCycle(now=new Date()):Promise<voi
     runId=(await prisma.publicationCollectionRun.create({data:{startedAt:now}})).id;
     }catch{logger.warn('Publication diagnostics could not be started');}
     const posts=await prisma.post.findMany({
-      where:{deletedAt:null,publicationPlans:{some:{}},OR:[24,48].map(hours=>({publishedAt:{gte:new Date(now.getTime()-(hours+2)*3600000),lte:new Date(now.getTime()-hours*3600000)},performanceCheckpoints:{none:{hoursAfterPost:hours}}}))},
-      select:{id:true,channelId:true,messageId:true,publishedAt:true,channel:{select:{isActive:true,username:true,tgId:true,userChannels:{where:{isActive:true},select:{userId:true}}}},publicationPlans:{select:{userId:true}},performanceCheckpoints:{select:{hoursAfterPost:true}}},
+      where:{
+        deletedAt:null,
+        OR:[
+          {publicationPlans:{some:{}}},
+          {draftPublications:{some:{}}},
+        ],
+        AND:[
+          {
+            OR:[24,48].map(hours=>({publishedAt:{gte:new Date(now.getTime()-(hours+2)*3600000),lte:new Date(now.getTime()-hours*3600000)},performanceCheckpoints:{none:{hoursAfterPost:hours}}})),
+          },
+        ],
+      },
+      select:{
+        id:true,
+        channelId:true,
+        messageId:true,
+        publishedAt:true,
+        channel:{select:{isActive:true,username:true,tgId:true,userChannels:{where:{isActive:true},select:{userId:true}}}},
+        publicationPlans:{select:{userId:true}},
+        draftPublications:{select:{userId:true}},
+        performanceCheckpoints:{select:{hoursAfterPost:true}},
+      },
       orderBy:[{publishedAt:'asc'},{id:'asc'}],
     });
-    const eligible=posts.filter(p=>p.channel.isActive&&p.publicationPlans.some(plan=>p.channel.userChannels.some(u=>u.userId===plan.userId))&&checkpointHours(p.publishedAt,now).some(h=>!p.performanceCheckpoints.some(s=>s.hoursAfterPost===h)));
+    const eligible=posts.filter(p=>p.channel.isActive&&[...p.publicationPlans,...(p.draftPublications??[])].some(plan=>p.channel.userChannels.some(u=>u.userId===plan.userId))&&checkpointHours(p.publishedAt,now).some(h=>!p.performanceCheckpoints.some(s=>s.hoursAfterPost===h)));
     counts.candidates=eligible.length;
     const due=eligible.slice(0,500);counts.limited=Math.max(0,eligible.length-due.length);
     await persist();

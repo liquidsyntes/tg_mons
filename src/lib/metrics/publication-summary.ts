@@ -52,10 +52,17 @@ const select = {
 } as const;
 export async function loadPublicationSummary(userId: number, days: number, now = new Date()): Promise<PublicationSummary> {
   const access = { isActive: true, userChannels: { some: { userId, isActive: true } } };
-  const links = await prisma.userSavedPost.findMany({
+  const savedLinks = await prisma.userSavedPost.findMany({
     where: { userId, post: { channel: access } },
     select: { publishedPostId: true, publicationLinkedAt: true },
   });
+  const draftLinks = typeof prisma.postDraft?.findMany === 'function'
+    ? await prisma.postDraft.findMany({
+        where: { userId },
+        select: { publishedPostId: true, publicationLinkedAt: true },
+      })
+    : [];
+  const links = [...savedLinks, ...draftLinks];
   const ids = [...new Set(links.flatMap(l => l.publishedPostId === null ? [] : [l.publishedPostId]))];
   const accessible = ids.length ? await prisma.post.findMany({ where: { id: { in: ids }, channel: access }, select: { id: true } }) : [];
   const accessibleIds = accessible.map(p => p.id);

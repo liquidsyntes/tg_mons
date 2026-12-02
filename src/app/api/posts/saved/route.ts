@@ -166,7 +166,18 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
     });
 
     const now=new Date();
-    const coveragePosts=await prisma.post.findMany({where:{publishedAt:{gte:new Date(now.getTime()-days*86400000),lte:now},publicationPlans:{some:{userId:auth.userId,post:{channel:{isActive:true,userChannels:{some:{userId:auth.userId,isActive:true}}}}}},channel:{isActive:true,userChannels:{some:{userId:auth.userId,isActive:true}}}},include:{performanceCheckpoints:true,snapshots:true}});
+    const activeAccess={isActive:true,userChannels:{some:{userId:auth.userId,isActive:true}}};
+    const coveragePosts=await prisma.post.findMany({
+      where:{
+        publishedAt:{gte:new Date(now.getTime()-days*86400000),lte:now},
+        channel:activeAccess,
+        OR:[
+          {publicationPlans:{some:{userId:auth.userId,post:{channel:activeAccess}}}},
+          {draftPublications:{some:{userId:auth.userId}}},
+        ],
+      },
+      include:{performanceCheckpoints:true,snapshots:true},
+    });
     const coverage=performanceCoverage(coveragePosts,days,now);
     const recommendations = await loadContentPlanRecommendations(auth.userId, savedPosts);
     const results = await loadPublicationResults(auth.userId,savedPosts);

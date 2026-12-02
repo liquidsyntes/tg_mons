@@ -1,6 +1,7 @@
 import type { FraudSignal } from './fraudDetector';
 import type { EPResult } from './ep';
 import type { ScoreBreakdown } from './scoring';
+import type { PublicationResult } from './publication-results';
 
 export type ChannelType = 'channel' | 'group';
 export type ChannelStatus = 'success' | 'error' | 'stale';
@@ -1058,4 +1059,130 @@ export interface PostAnalysisReportMeta {
 export interface PostAnalysisSavedPayload {
   analysis: PostAnalysisAiResult;
   meta: PostAnalysisReportMeta;
+}
+
+export type PostDraftTargetFormat = 'text' | 'media';
+
+export type PostStudioTransformAction =
+  | 'shorten'
+  | 'punch_hook'
+  | 'adapt_voice'
+  | 'add_cta'
+  | 'structure_bullets';
+
+export interface PostDraftVariants {
+  hooks: string[];
+  ctas: string[];
+  alternatives?: Array<{
+    angle: string;
+    title: string;
+    draftText: string;
+  }>;
+  channelVoiceNotes?: string[];
+  checklist?: string[];
+  lastAiKind?: 'post-draft' | 'post-transform';
+  lastUpdatedAt?: string;
+}
+
+export interface TelegramFormatIssue {
+  code: 'unsupported_tag' | 'unclosed_tag' | 'stray_closing_tag' | 'unsafe_href' | 'empty_href';
+  message: string;
+  tag?: string;
+}
+
+export interface TelegramTextInspection {
+  rawLength: number;
+  visibleLength: number;
+  limit: number;
+  targetFormat: PostDraftTargetFormat;
+  remainingChars: number;
+  fitsLimit: boolean;
+  isValidHtml: boolean;
+  issues: TelegramFormatIssue[];
+}
+
+export interface MyChannelVoiceSummary {
+  channelId: number;
+  channelTitle: string;
+  username: string | null;
+  sampleSize: number;
+  windowDays: number;
+  medianLength: number;
+  optimalLengthLabel: string;
+  questionOpeningShare: number;
+  listPostShare: number;
+  ctaEndingShare: number;
+  linkShare: number;
+  topPostExamples: Array<{
+    postId: number;
+    publishedAt: string;
+    lengthChars: number;
+    views: number;
+    erPercent: number;
+    openingLine: string;
+    excerpt: string;
+  }>;
+  toneGuidelines: string[];
+}
+
+export interface PostDraftReferenceItem {
+  id: number;
+  postId: number;
+  position: number;
+  post: {
+    id: number;
+    channelId: number;
+    channelTitle: string;
+    channelUsername: string | null;
+    messageId: string;
+    text: string | null;
+    views: number | null;
+    forwards: number | null;
+    publishedAt: string;
+    contentType: string;
+  };
+}
+
+export interface PostDraftItem {
+  id: number;
+  userId: number;
+  targetChannelId: number | null;
+  targetChannelTitle: string | null;
+  targetChannelUsername: string | null;
+  title: string | null;
+  draftText: string;
+  status: ContentPlanStatus;
+  plannedFor: string | null;
+  note: string | null;
+  targetFormat: PostDraftTargetFormat;
+  variants: PostDraftVariants | null;
+  sourceAnalysisId: number | null;
+  publishedPostId: number | null;
+  publicationLinkedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+  references: PostDraftReferenceItem[];
+  publicationResult?: PublicationResult;
+}
+
+export interface PostStudioDraftAiResult {
+  title: string;
+  draftText: string;
+  hooks: string[];
+  ctas: string[];
+  alternatives: Array<{
+    angle: string;
+    title: string;
+    draftText: string;
+  }>;
+  channelVoiceNotes: string[];
+  checklist: string[];
+}
+
+export interface PostStudioTransformAiResult {
+  action: PostStudioTransformAction;
+  draftText: string;
+  summary: string;
+  hooks: string[];
+  ctas: string[];
 }
