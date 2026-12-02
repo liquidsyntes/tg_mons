@@ -1,0 +1,219 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { NextRequest } from 'next/server';
+
+const mockVerifyBearerToken = vi.hoisted(() => vi.fn());
+const mockFindManyDrafts = vi.hoisted(() => vi.fn());
+const mockCreateDraft = vi.hoisted(() => vi.fn());
+const mockFindManyPosts = vi.hoisted(() => vi.fn());
+const mockFindFirstSnapshot = vi.hoisted(() => vi.fn());
+const mockFindManyUserChannels = vi.hoisted(() => vi.fn());
+const mockFindUniqueUserChannel = vi.hoisted(() => vi.fn());
+const mockFindUserMyChannel = vi.hoisted(() => vi.fn());
+const mockLoadDraftPublicationResults = vi.hoisted(() => vi.fn());
+const mockGetBestTimeRecommendation = vi.hoisted(() => vi.fn());
+const mockLoadMyChannelVoiceProfile = vi.hoisted(() => vi.fn());
+const mockCacheInvalidate = vi.hoisted(() => vi.fn());
+
+vi.mock('@/lib/auth', () => ({
+  verifyBearerToken: mockVerifyBearerToken,
+}));
+
+vi.mock('@/lib/cache', () => ({
+  metricsCache: { invalidate: mockCacheInvalidate },
+}));
+
+vi.mock('@/lib/user-channels', () => ({
+  findUserMyChannel: mockFindUserMyChannel,
+}));
+
+vi.mock('@/lib/publication-results', () => ({
+  loadDraftPublicationResults: mockLoadDraftPublicationResults,
+}));
+
+vi.mock('@/lib/metrics/best-time', () => ({
+  getBestTimeRecommendation: mockGetBestTimeRecommendation,
+}));
+
+vi.mock('@/lib/my-channel-voice', () => ({
+  loadMyChannelVoiceProfile: mockLoadMyChannelVoiceProfile,
+}));
+
+vi.mock('@/lib/prisma', () => ({
+  prisma: {
+    postDraft: {
+      findMany: mockFindManyDrafts,
+      create: mockCreateDraft,
+    },
+    post: {
+      findMany: mockFindManyPosts,
+    },
+    snapshot: {
+      findFirst: mockFindFirstSnapshot,
+    },
+    userChannel: {
+      findMany: mockFindManyUserChannels,
+      findUnique: mockFindUniqueUserChannel,
+    },
+  },
+}));
+
+import { GET, POST } from '../route';
+
+function makeDraftRow(overrides: Record<string, unknown> = {}) {
+  return {
+    id: 11,
+    userId: 5,
+    targetChannelId: 3,
+    targetChannel: { id: 3, title: 'Мой канал', username: 'mych' },
+    title: 'Заголовок',
+    draftText: 'Текст черновика',
+    status: 'in_progress',
+    plannedFor: null,
+    note: null,
+    targetFormat: 'text',
+    variantsJson: JSON.stringify({ hooks: ['Хук 1'], ctas: ['CTA 1'] }),
+    sourceAnalysisId: null,
+    publishedPostId: null,
+    publicationLinkedAt: null,
+    createdAt: new Date('2026-12-01T10:00:00Z'),
+    updatedAt: new Date('2026-12-01T12:00:00Z'),
+    references: [],
+    ...overrides,
+  };
+}
+
+describe('/api/posts/drafts', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockVerifyBearerToken.mockResolvedValue({ authorized: true, userId: 5 });
+    mockFindUserMyChannel.mockResolvedValue({ id: 3, title: 'Мой канал', username: 'mych', lastCollectedAt: null });
+    mockGetBestTimeRecommendation.mockResolvedValue(null);
+    mockLoadMyChannelVoiceProfile.mockResolvedValue(null);
+    mockLoadDraftPublicationResults.mockResolvedValue(new Map());
+    mockFindManyPosts.mockResolvedValue([]);
+    mockFindFirstSnapshot.mockResolvedValue(null);
+  });
+
+  it('GET returns empty list for legacy shared secret session (userId null)', async () => {
+    mockVerifyBearerToken.mockResolvedValue({ authorized: true, userId: null });
+    const req = new NextRequest('http://localhost/api/posts/drafts');
+    const res = await GET(req);
+    expect(res.status).toBe(200);
+    const data = await res.json();
+    expect(data.drafts).toEqual([]);
+    expect(data.voiceProfile).toBeNull();
+  });
+
+  it('GET rejects invalid status filter with 400', async () => {
+    const req = new NextRequest('http://localhost/api/posts/drafts?status=bad');
+    const res = await GET(req);
+    expect(res.status).toBe(400);
+  });
+
+  it('GET returns serialized drafts with variants and references', async () => {
+    mockFindManyDrafts.mockResolvedValue([
+      makeDraftRow({
+        references: [
+          {
+            id: 1,
+            postId: 77,
+            position: 0,
+            post: {
+              id: 77,
+              channelId: 8,
+              messageId: 901n,
+              text: 'Исходный пост',
+              views: 2500,
+              forwards: 15,
+              publishedAt: new Date('2026-11-30T09:00:00Z'),
+              contentType: 'text',
+              channel: { title: 'Конкурент', username: 'comp' },
+            },
+          },
+        ],
+      }),
+    ]);
+
+    const req = new NextRequest('http://localhost/api/posts/drafts');
+    const res = await GET(req);
+    expect(res.status).toBe(200);
+    const data = await res.json();
+    expect(data.drafts).toHaveLength(1);
+    expect(data.drafts[0].variants).toEqual({ hooks: ['Хук 1'], ctas: ['CTA 1'] });
+    expect(data.drafts[0].references[0].post.messageId).toBe('901');
+  });
+
+  it('POST creates scratch draft without references (0 refs)', async () => {
+    mockCreateDraft.mockResolvedValue(makeDraftRow({ id: 25, title: 'С нуля', draftText: 'Пост с нуля' }));
+    const req = new NextRequest('http://localhost/api/posts/drafts', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        title: 'С нуля',
+        draftText: 'Пост с нуля',
+        targetFormat: 'media',
+        referencePostIds: [],
+      }),
+    });
+
+    const res = await POST(req);
+    expect(res.status).toBe(201);
+    const data = await res.json();
+    expect(data.draft.id).toBe(25);
+    expect(mockCreateDraft).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          userId: 5,
+          targetChannelId: 3,
+          targetFormat: 'media',
+          references: undefined,
+        }),
+      }),
+    );
+  });
+
+  it('POST rejects >5 referencePostIds with 400', async () => {
+    const req = new NextRequest('http://localhost/api/posts/drafts', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        draftText: 'Текст',
+        referencePostIds: [1, 2, 3, 4, 5, 6],
+      }),
+    });
+    const res = await POST(req);
+    expect(res.status).toBe(400);
+  });
+
+  it('POST returns 403 when user has no active access to reference post channel', async () => {
+    mockFindManyPosts.mockResolvedValue([
+      { id: 10, channelId: 99, channel: { isActive: true } },
+    ]);
+    mockFindManyUserChannels.mockResolvedValue([]);
+
+    const req = new NextRequest('http://localhost/api/posts/drafts', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        draftText: 'Текст',
+        referencePostIds: [10],
+      }),
+    });
+    const res = await POST(req);
+    expect(res.status).toBe(403);
+  });
+
+  it('POST returns 404 when a reference post is missing', async () => {
+    mockFindManyPosts.mockResolvedValue([]);
+    const req = new NextRequest('http://localhost/api/posts/drafts', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        draftText: 'Текст',
+        referencePostIds: [10, 11],
+      }),
+    });
+    const res = await POST(req);
+    expect(res.status).toBe(404);
+  });
+});

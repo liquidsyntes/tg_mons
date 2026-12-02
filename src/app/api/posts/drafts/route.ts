@@ -1,0 +1,281 @@
+import { NextRequest, NextResponse } from 'next/server';
+import { verifyBearerToken } from '@/lib/auth';
+import { prisma } from '@/lib/prisma';
+import { logger } from '@/lib/logger';
+import { metricsCache } from '@/lib/cache';
+import { isValidContentPlanStatus } from '@/lib/metrics/content-plan';
+import { performanceCoverage } from '@/lib/metrics/publication-performance';
+import { loadDraftPublicationResults } from '@/lib/publication-results';
+import { findUserMyChannel } from '@/lib/user-channels';
+import { loadMyChannelVoiceProfile } from '@/lib/my-channel-voice';
+import {
+  MAX_DRAFT_NOTE_LENGTH,
+  MAX_DRAFT_TEXT_LENGTH,
+  MAX_DRAFT_TITLE_LENGTH,
+  POST_DRAFT_INCLUDE,
+  isValidTargetFormat,
+  loadDraftContentPlanRecommendations,
+  normalizeDraftVariantsInput,
+  parsePlannedForDate,
+  parsePositiveIntId,
+  parseReferencePostIds,
+  serializePostDraft,
+  verifyReferencePostsAccess,
+} from '@/lib/post-drafts';
+
+export const dynamic = 'force-dynamic';
+
+export async function GET(request: NextRequest): Promise<NextResponse> {
+  const auth = await verifyBearerToken(request);
+  if (!auth.authorized) return auth.response;
+
+  const days = Number(request.nextUrl.searchParams.get('coverageDays') ?? 30);
+  if (![7, 30, 90].includes(days)) {
+    return NextResponse.json({ error: 'Некорректный период' }, { status: 400 });
+  }
+
+  const rawStatus = request.nextUrl.searchParams.get('status');
+  if (rawStatus !== null && !isValidContentPlanStatus(rawStatus)) {
+    return NextResponse.json({ error: 'Некорректный статус контент-плана' }, { status: 400 });
+  }
+
+  if (auth.userId === null) {
+    return NextResponse.json({
+      drafts: [],
+      recommendations: { slots: [], formatGuidance: null },
+      coverage: performanceCoverage([], days),
+      voiceProfile: null,
+    });
+  }
+
+  try {
+    const drafts = await prisma.postDraft.findMany({
+      where: {
+        userId: auth.userId,
+        ...(rawStatus !== null ? { status: rawStatus } : {}),
+      },
+      orderBy: [{ updatedAt: 'desc' }, { id: 'desc' }],
+      include: POST_DRAFT_INCLUDE,
+    });
+
+    const now = new Date();
+    const activeAccess = { isActive: true, userChannels: { some: { userId: auth.userId, isActive: true } } };
+    const [results, recommendations, coveragePosts, voiceProfile] = await Promise.all([
+      loadDraftPublicationResults(auth.userId, drafts),
+      loadDraftContentPlanRecommendations(auth.userId, drafts),
+      prisma.post.findMany({
+        where: {
+          publishedAt: { gte: new Date(now.getTime() - days * 86_400_000), lte: now },
+          channel: activeAccess,
+          OR: [
+            { draftPublications: { some: { userId: auth.userId } } },
+            { publicationPlans: { some: { userId: auth.userId, post: { channel: activeAccess } } } },
+          ],
+        },
+        include: { performanceCheckpoints: true, snapshots: true },
+      }),
+      loadMyChannelVoiceProfile(auth.userId, now).catch((err) => {
+        logger.warn('GET /api/posts/drafts voice profile load skipped:', {
+          userId: auth.userId,
+          error: err instanceof Error ? err.message : String(err),
+        });
+        return null;
+      }),
+    ]);
+
+    return NextResponse.json({
+      drafts: drafts.map(d => serializePostDraft(d, results.get(d.id))),
+      recommendations,
+      coverage: performanceCoverage(coveragePosts, days, now),
+      voiceProfile,
+    });
+  } catch (error) {
+    logger.error('GET /api/posts/drafts error:', undefined, error);
+    return NextResponse.json({ error: 'Не удалось загрузить черновики' }, { status: 500 });
+  }
+}
+
+export async function POST(request: NextRequest): Promise<NextResponse> {
+  const auth = await verifyBearerToken(request);
+  if (!auth.authorized) return auth.response;
+  if (auth.userId === null) {
+    return NextResponse.json(
+      { error: 'Черновики студии доступны только для пользовательской учётной записи' },
+      { status: 403 },
+    );
+  }
+
+  let body: Record<string, unknown>;
+  try {
+    const parsed: unknown = await request.json();
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return NextResponse.json({ error: 'Некорректное тело запроса' }, { status: 400 });
+    }
+    body = parsed as Record<string, unknown>;
+  } catch {
+    return NextResponse.json({ error: 'Некорректный JSON' }, { status: 400 });
+  }
+
+  let title: string | null = null;
+  if (body.title !== undefined && body.title !== null) {
+    if (typeof body.title !== 'string') {
+      return NextResponse.json({ error: 'Некорректный заголовок черновика' }, { status: 400 });
+    }
+    const trimmed = body.title.trim();
+    if (trimmed.length > MAX_DRAFT_TITLE_LENGTH) {
+      return NextResponse.json(
+        { error: `Заголовок не должен превышать ${MAX_DRAFT_TITLE_LENGTH} символов` },
+        { status: 400 },
+      );
+    }
+    title = trimmed.length > 0 ? trimmed : null;
+  }
+
+  let draftText = '';
+  if (body.draftText !== undefined && body.draftText !== null) {
+    if (typeof body.draftText !== 'string') {
+      return NextResponse.json({ error: 'Некорректный текст черновика' }, { status: 400 });
+    }
+    if (body.draftText.length > MAX_DRAFT_TEXT_LENGTH) {
+      return NextResponse.json(
+        { error: `Текст черновика не должен превышать ${MAX_DRAFT_TEXT_LENGTH} символов` },
+        { status: 400 },
+      );
+    }
+    draftText = body.draftText.trim();
+  }
+
+  let status = 'idea';
+  if (body.status !== undefined) {
+    if (!isValidContentPlanStatus(body.status)) {
+      return NextResponse.json({ error: 'Некорректный статус контент-плана' }, { status: 400 });
+    }
+    status = body.status;
+  }
+
+  let plannedFor: Date | null = null;
+  if (body.plannedFor !== undefined) {
+    const parsedDate = parsePlannedForDate(body.plannedFor);
+    if (!parsedDate.valid) {
+      return NextResponse.json({ error: 'Некорректная плановая дата публикации' }, { status: 400 });
+    }
+    plannedFor = parsedDate.value;
+  }
+
+  let note: string | null = null;
+  if (body.note !== undefined && body.note !== null) {
+    if (typeof body.note !== 'string') {
+      return NextResponse.json({ error: 'Некорректный формат заметки' }, { status: 400 });
+    }
+    const trimmedNote = body.note.trim();
+    if (trimmedNote.length > MAX_DRAFT_NOTE_LENGTH) {
+      return NextResponse.json(
+        { error: `Заметка не должна превышать ${MAX_DRAFT_NOTE_LENGTH} символов` },
+        { status: 400 },
+      );
+    }
+    note = trimmedNote.length > 0 ? trimmedNote : null;
+  }
+
+  let targetFormat: 'text' | 'media' = 'text';
+  if (body.targetFormat !== undefined) {
+    if (!isValidTargetFormat(body.targetFormat)) {
+      return NextResponse.json({ error: 'Некорректный формат поста (text | media)' }, { status: 400 });
+    }
+    targetFormat = body.targetFormat;
+  }
+
+  const refParsed = parseReferencePostIds(body.referencePostIds);
+  if (!refParsed.valid) {
+    return NextResponse.json({ error: refParsed.error }, { status: 400 });
+  }
+
+  let variantsJson: string | null = null;
+  if (body.variants !== undefined) {
+    const normalizedVariants = normalizeDraftVariantsInput(body.variants);
+    if (!normalizedVariants.valid) {
+      return NextResponse.json({ error: 'Некорректный формат вариантов черновика' }, { status: 400 });
+    }
+    variantsJson = normalizedVariants.value ? JSON.stringify(normalizedVariants.value) : null;
+  }
+
+  let sourceAnalysisId: number | null = null;
+  if (body.sourceAnalysisId !== undefined && body.sourceAnalysisId !== null) {
+    const parsedAnalysisId = parsePositiveIntId(body.sourceAnalysisId);
+    if (parsedAnalysisId === null) {
+      return NextResponse.json({ error: 'Некорректный ID разбора' }, { status: 400 });
+    }
+    sourceAnalysisId = parsedAnalysisId;
+  }
+
+  let explicitTargetChannelId: number | null | undefined = undefined;
+  if (body.targetChannelId !== undefined) {
+    if (body.targetChannelId === null) {
+      explicitTargetChannelId = null;
+    } else {
+      const parsedCh = parsePositiveIntId(body.targetChannelId);
+      if (parsedCh === null) {
+        return NextResponse.json({ error: 'Некорректный ID целевого канала' }, { status: 400 });
+      }
+      explicitTargetChannelId = parsedCh;
+    }
+  }
+
+  try {
+    const refAccess = await verifyReferencePostsAccess(auth.userId, refParsed.ids);
+    if (!refAccess.ok) {
+      return NextResponse.json({ error: refAccess.error }, { status: refAccess.status });
+    }
+
+    let targetChannelId: number | null = null;
+    if (explicitTargetChannelId !== undefined) {
+      if (explicitTargetChannelId !== null) {
+        const sub = await prisma.userChannel.findUnique({
+          where: { userId_channelId: { userId: auth.userId, channelId: explicitTargetChannelId } },
+          select: { isActive: true, channel: { select: { isActive: true } } },
+        });
+        if (!sub || !sub.isActive || !sub.channel.isActive) {
+          return NextResponse.json({ error: 'Нет доступа к целевому каналу' }, { status: 403 });
+        }
+      }
+      targetChannelId = explicitTargetChannelId;
+    } else {
+      const myChannel = await findUserMyChannel(auth.userId);
+      targetChannelId = myChannel?.id ?? null;
+    }
+
+    const created = await prisma.postDraft.create({
+      data: {
+        userId: auth.userId,
+        targetChannelId,
+        title,
+        draftText,
+        status,
+        plannedFor,
+        note,
+        targetFormat,
+        variantsJson,
+        sourceAnalysisId,
+        references:
+          refParsed.ids.length > 0
+            ? {
+                create: refParsed.ids.map((postId, position) => ({
+                  postId,
+                  position,
+                })),
+              }
+            : undefined,
+      },
+      include: POST_DRAFT_INCLUDE,
+    });
+
+    metricsCache.invalidate();
+    return NextResponse.json(
+      { draft: serializePostDraft(created, { state: 'unlinked' }) },
+      { status: 201 },
+    );
+  } catch (error) {
+    logger.error('POST /api/posts/drafts error:', undefined, error);
+    return NextResponse.json({ error: 'Не удалось создать черновик' }, { status: 500 });
+  }
+}
