@@ -1,0 +1,107 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { NextRequest } from 'next/server';
+
+const mockVerifyBearerToken = vi.hoisted(() => vi.fn());
+const mockSendDraftPreviewForUser = vi.hoisted(() => vi.fn());
+
+vi.mock('@/lib/auth', () => ({
+  verifyBearerToken: mockVerifyBearerToken,
+}));
+
+vi.mock('@/lib/telegram-preview', () => ({
+  sendDraftPreviewForUser: mockSendDraftPreviewForUser,
+}));
+
+import { POST } from '../route';
+
+describe('POST /api/posts/drafts/preview', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockVerifyBearerToken.mockResolvedValue({ authorized: true, userId: 7 });
+  });
+
+  it('rejects shared-secret session without userId with 403', async () => {
+    mockVerifyBearerToken.mockResolvedValue({ authorized: true, userId: null });
+    const req = new NextRequest('http://localhost/api/posts/drafts/preview', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ draftText: 'Текст' }),
+    });
+    expect((await POST(req)).status).toBe(403);
+  });
+
+  it('validates body fields and empty draftText without draftId', async () => {
+    const reqEmpty = new NextRequest('http://localhost/api/posts/drafts/preview', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ draftText: '   ' }),
+    });
+    expect((await POST(reqEmpty)).status).toBe(400);
+
+    const reqBadFormat = new NextRequest('http://localhost/api/posts/drafts/preview', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ draftText: 'Текст', targetFormat: 'video' }),
+    });
+    expect((await POST(reqBadFormat)).status).toBe(400);
+  });
+
+  it('ignores malicious client chatId and forwards sanitized payload to sendDraftPreviewForUser', async () => {
+    mockSendDraftPreviewForUser.mockResolvedValue({
+      ok: true,
+      chatIdMasked: '***4321',
+      messageId: 501,
+      inspection: {
+        rawLength: 10,
+        visibleLength: 10,
+        limit: 1024,
+        targetFormat: 'media',
+        remainingChars: 1014,
+        fitsLimit: true,
+        isValidHtml: true,
+        issues: [],
+      },
+    });
+
+    const req = new NextRequest('http://localhost/api/posts/drafts/preview', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        chatId: '@public_channel',
+        draftId: 12,
+        title: 'Превью',
+        draftText: '<b>Тест</b>',
+        targetFormat: 'media',
+      }),
+    });
+
+    const res = await POST(req);
+    expect(res.status).toBe(200);
+    const data = await res.json();
+    expect(data).toMatchObject({ ok: true, chatIdMasked: '***4321', messageId: 501 });
+    expect(mockSendDraftPreviewForUser).toHaveBeenCalledWith(7, {
+      draftId: 12,
+      title: 'Превью',
+      draftText: '<b>Тест</b>',
+      targetFormat: 'media',
+    });
+  });
+
+  it('returns exact upstream status codes like 422 bot_not_started', async () => {
+    mockSendDraftPreviewForUser.mockResolvedValue({
+      ok: false,
+      status: 422,
+      code: 'bot_not_started',
+      error: 'Откройте бота и отправьте /start',
+    });
+
+    const req = new NextRequest('http://localhost/api/posts/drafts/preview', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ draftText: 'Текст' }),
+    });
+    const res = await POST(req);
+    expect(res.status).toBe(422);
+    expect(await res.json()).toMatchObject({ code: 'bot_not_started' });
+  });
+});
