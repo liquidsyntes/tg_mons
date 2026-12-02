@@ -1,0 +1,100 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { NextRequest } from 'next/server';
+
+const mockVerifyBearerToken = vi.hoisted(() => vi.fn());
+const mockLoadMyChannelVoiceProfile = vi.hoisted(() => vi.fn());
+const mockCallOpenRouter = vi.hoisted(() => vi.fn());
+
+vi.mock('@/lib/auth', () => ({
+  verifyBearerToken: mockVerifyBearerToken,
+}));
+
+vi.mock('@/lib/ai-operations/route', () => ({
+  withAiOperation:
+    (_kind: string, handler: (req: NextRequest) => Promise<Response>) =>
+    (req: NextRequest) =>
+      handler(req),
+}));
+
+vi.mock('@/lib/my-channel-voice', () => ({
+  loadMyChannelVoiceProfile: mockLoadMyChannelVoiceProfile,
+  formatVoiceProfileForPrompt: () => 'Voice profile mock',
+}));
+
+vi.mock('@/lib/openrouter', () => ({
+  callOpenRouter: mockCallOpenRouter,
+}));
+
+import { POST } from '../route';
+
+describe('POST /api/ai/post-studio/transform', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockVerifyBearerToken.mockResolvedValue({ authorized: true, userId: 7 });
+    mockLoadMyChannelVoiceProfile.mockResolvedValue(null);
+  });
+
+  it('validates action and draftText', async () => {
+    const reqBadAction = new NextRequest('http://localhost/api/ai/post-studio/transform', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'unknown', draftText: 'abc' }),
+    });
+    expect((await POST(reqBadAction)).status).toBe(400);
+
+    const reqEmpty = new NextRequest('http://localhost/api/ai/post-studio/transform', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'shorten', draftText: '   ' }),
+    });
+    expect((await POST(reqEmpty)).status).toBe(400);
+  });
+
+  it('transforms draftText, preserves Telegram HTML inspection and strips U+2014', async () => {
+    mockCallOpenRouter.mockResolvedValue(
+      JSON.stringify({
+        action: 'punch_hook',
+        draftText: '<b>Сильный заход \u2014 сразу к делу</b>\nКороткое тело.',
+        summary: 'Усилен первый экран \u2014 добавлена конкретика.',
+        hooks: ['Вариант зачина 1'],
+        ctas: ['Вариант CTA 1'],
+      }),
+    );
+
+    const req = new NextRequest('http://localhost/api/ai/post-studio/transform', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        action: 'punch_hook',
+        draftText: 'Старый текст черновика.',
+        targetFormat: 'text',
+      }),
+    });
+    const res = await POST(req);
+    expect(res.status).toBe(200);
+    const data = await res.json();
+    expect(data.result.action).toBe('punch_hook');
+    expect(data.result.draftText).toBe('<b>Сильный заход - сразу к делу</b>\nКороткое тело.');
+    expect(data.result.summary).toBe('Усилен первый экран - добавлена конкретика.');
+    expect(data.inspection.limit).toBe(4096);
+    expect(data.inspection.isValidHtml).toBe(true);
+  });
+
+  it('returns 500 when AI output has missing draftText', async () => {
+    mockCallOpenRouter.mockResolvedValue(
+      JSON.stringify({
+        action: 'shorten',
+        draftText: '',
+        summary: 'Пусто',
+        hooks: [],
+        ctas: [],
+      }),
+    );
+    const req = new NextRequest('http://localhost/api/ai/post-studio/transform', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'shorten', draftText: 'Исходник' }),
+    });
+    expect((await POST(req)).status).toBe(500);
+  });
+});

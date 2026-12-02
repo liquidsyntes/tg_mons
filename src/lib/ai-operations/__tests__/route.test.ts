@@ -1,8 +1,8 @@
 import {it,expect,vi,beforeEach} from 'vitest';
 import {NextRequest,NextResponse} from 'next/server';
-const mocks=vi.hoisted(()=>({auth:vi.fn(),channel:vi.fn(),channels:vi.fn(),report:vi.fn(),postCount:vi.fn(),reserve:vi.fn(),update:vi.fn(),count:vi.fn()}));
+const mocks=vi.hoisted(()=>({auth:vi.fn(),channel:vi.fn(),channels:vi.fn(),report:vi.fn(),postDraftFindFirst:vi.fn(),postCount:vi.fn(),reserve:vi.fn(),update:vi.fn(),count:vi.fn()}));
 vi.mock('@/lib/auth',()=>({verifyBearerToken:mocks.auth}));
-vi.mock('@/lib/prisma',()=>({prisma:{userChannel:{findUnique:mocks.channel,findMany:mocks.channels},aiReport:{findFirst:mocks.report},post:{count:mocks.postCount},aiOperation:{updateMany:mocks.update},aiProviderCall:{count:mocks.count}}}));
+vi.mock('@/lib/prisma',()=>({prisma:{userChannel:{findUnique:mocks.channel,findMany:mocks.channels},aiReport:{findFirst:mocks.report},postDraft:{findFirst:mocks.postDraftFindFirst},post:{count:mocks.postCount},aiOperation:{updateMany:mocks.update},aiProviderCall:{count:mocks.count}}}));
 vi.mock('../store',async original=>({...await original<typeof import('../store')>(),reserveOperation:mocks.reserve}));
 import {withAiOperation} from '../route';
 beforeEach(()=>{vi.clearAllMocks();mocks.auth.mockResolvedValue({authorized:true,userId:1,role:'USER'});mocks.channel.mockResolvedValue({});mocks.channels.mockResolvedValue([{channelId:1,isActive:true,isMine:false}]);mocks.postCount.mockResolvedValue(0);mocks.count.mockResolvedValue(0);mocks.update.mockResolvedValue({count:1});});
@@ -56,5 +56,23 @@ it('validates postIds before reserving and enforces post UserChannel access for 
  mocks.postCount.mockResolvedValueOnce(2);
  mocks.reserve.mockResolvedValueOnce({created:true,operation:{id:'op2',key:'abcdefgh',status:'RUNNING'}});
  expect((await withAiOperation('post-analysis',handler)(request({postIds:[10,20]}))).status).toBe(200);
+ expect(handler).toHaveBeenCalledTimes(1);
+});
+it('validates post-draft and post-transform payloads and enforces draftId and referencePostIds access',async()=>{
+ const handler=vi.fn().mockResolvedValue(NextResponse.json({ok:true}));
+ expect((await withAiOperation('post-draft',handler)(request({referencePostIds:[],topic:''}))).status).toBe(400);
+ expect((await withAiOperation('post-transform',handler)(request({action:'invalid',draftText:'abc'}))).status).toBe(400);
+ expect((await withAiOperation('post-transform',handler)(request({action:'shorten',draftText:'  '}))).status).toBe(400);
+
+ mocks.postDraftFindFirst.mockResolvedValueOnce(null);
+ expect((await withAiOperation('post-draft',handler)(request({draftId:12,topic:'Тема поста'}))).status).toBe(403);
+
+ mocks.postDraftFindFirst.mockResolvedValueOnce({id:12});
+ mocks.postCount.mockResolvedValueOnce(0);
+ expect((await withAiOperation('post-draft',handler)(request({draftId:12,referencePostIds:[44]}))).status).toBe(403);
+
+ mocks.postDraftFindFirst.mockResolvedValueOnce({id:12});
+ mocks.reserve.mockResolvedValueOnce({created:true,operation:{id:'op3',key:'abcdefgh',status:'RUNNING'}});
+ expect((await withAiOperation('post-draft',handler)(request({draftId:12,topic:'Пост с нуля',referencePostIds:[]}))).status).toBe(200);
  expect(handler).toHaveBeenCalledTimes(1);
 });

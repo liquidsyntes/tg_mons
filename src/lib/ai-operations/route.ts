@@ -6,12 +6,42 @@ import { prisma } from '../prisma';
 import { logger } from '../logger';
 import { AiOperationError, canonicalHash, operationContext, reserveOperation } from './store';
 import { parseAnalyzePostIds } from '../metrics/post-anatomy';
+import { isValidTargetFormat, parsePositiveIntId, parseReferencePostIds } from '../post-drafts';
 
 const MAX_POST_ACCESS_CHECK = 20;
+const STUDIO_TRANSFORM_ACTIONS = new Set([
+  'shorten',
+  'punch_hook',
+  'adapt_voice',
+  'add_cta',
+  'structure_bullets',
+]);
 
 function validateKindPayload(kind: string, body: Record<string, unknown>): string | null {
   if (kind === 'post-analysis' && parseAnalyzePostIds(body.postIds) === null) {
     return 'Выберите от 1 до 5 публикаций для AI-разбора';
+  }
+  if (kind === 'post-draft') {
+    const refs = parseReferencePostIds(body.referencePostIds);
+    if (!refs.valid) return refs.error;
+    const hasTopic = typeof body.topic === 'string' && body.topic.trim().length > 0;
+    if (refs.ids.length === 0 && !hasTopic) {
+      return 'Укажите тему поста или выберите от 1 до 5 референсных постов';
+    }
+    if (body.targetFormat !== undefined && !isValidTargetFormat(body.targetFormat)) {
+      return 'Некорректный формат поста (text | media)';
+    }
+  }
+  if (kind === 'post-transform') {
+    if (typeof body.action !== 'string' || !STUDIO_TRANSFORM_ACTIONS.has(body.action)) {
+      return 'Некорректное действие редактирования';
+    }
+    if (typeof body.draftText !== 'string' || body.draftText.trim().length === 0 || body.draftText.length > 8000) {
+      return 'Добавьте текст черновика (до 8000 символов)';
+    }
+    if (body.targetFormat !== undefined && !isValidTargetFormat(body.targetFormat)) {
+      return 'Некорректный формат поста (text | media)';
+    }
   }
   return null;
 }
@@ -24,6 +54,12 @@ export async function checkOperationAccess(userId: number | null, body: Record<s
   }
   for (const id of [body.reportId,body.reportId1,body.reportId2].filter(v=>v!==undefined).map(Number)) {
     if (!Number.isSafeInteger(id) || !await prisma.aiReport.findFirst({where:{id,userId}})) return false;
+  }
+  if (body.draftId !== undefined && body.draftId !== null) {
+    const draftId = parsePositiveIntId(body.draftId);
+    if (!draftId || !(await prisma.postDraft.findFirst({ where: { id: draftId, userId }, select: { id: true } }))) {
+      return false;
+    }
   }
   if (body.postId !== undefined || body.postIds !== undefined) {
     const rawPostIds: unknown[] = [
@@ -55,6 +91,23 @@ export async function checkOperationAccess(userId: number | null, body: Record<s
       },
     });
     if (accessibleCount !== uniquePostIds.length) return false;
+  }
+  if (body.referencePostIds !== undefined) {
+    const refs = parseReferencePostIds(body.referencePostIds);
+    if (!refs.valid) return false;
+    if (refs.ids.length > 0) {
+      const accessibleRefs = await prisma.post.count({
+        where: {
+          id: { in: refs.ids },
+          deletedAt: null,
+          channel: {
+            isActive: true,
+            userChannels: { some: { userId, isActive: true } },
+          },
+        },
+      });
+      if (accessibleRefs !== refs.ids.length) return false;
+    }
   }
   return true;
 }
