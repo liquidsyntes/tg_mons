@@ -13,6 +13,7 @@ import {
   RefreshCw,
   Save,
   Sparkles,
+  Wand2,
   X,
 } from 'lucide-react';
 import {
@@ -67,7 +68,12 @@ function buildTakeawayDraftText(takeaway: PostAnalysisAiTakeaway): string {
 }
 
 export function PostAnalysisModal() {
-  const { activeAnalysisPostIds, closeAnalysis } = usePostSelection();
+  const {
+    activeAnalysisPostIds,
+    closeAnalysis,
+    openStudioWithSelection,
+    openStudioWithBrief,
+  } = usePostSelection();
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [anatomy, setAnatomy] = useState<PostAnatomyResponse | null>(null);
@@ -232,45 +238,35 @@ export function PostAnalysisModal() {
   }
 
   async function handleSendToContentPlan(takeaway: PostAnalysisAiTakeaway, key: string) {
-    const targetPost = anatomy?.posts.find((post) => post.id === takeaway.referencePostId);
-    if (
-      targetPost?.savedState.hasDraftText &&
-      !window.confirm(
-        `У поста #${takeaway.referencePostId} уже есть черновик в контент-плане. Перезаписать его новой идеей?`,
-      )
-    ) {
-      return;
-    }
-
     setSavingTakeawayKey(key);
     setTakeawayError(null);
     try {
-      const response = await fetch('/api/posts/saved', {
+      const refIds =
+        activeAnalysisPostIds && activeAnalysisPostIds.length > 0
+          ? activeAnalysisPostIds
+          : [takeaway.referencePostId];
+      const response = await fetch('/api/posts/drafts', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          postId: takeaway.referencePostId,
-          status: 'idea',
+          title: takeaway.headline.slice(0, 200),
           draftText: buildTakeawayDraftText(takeaway),
+          status: 'idea',
+          referencePostIds: refIds,
+          ...(savedReportId ? { sourceAnalysisId: savedReportId } : {}),
         }),
       });
-      const json = (await response.json().catch(() => null)) as { error?: string } | null;
+      const json = (await response.json().catch(() => null)) as {
+        error?: string;
+        draft?: unknown;
+      } | null;
       if (!response.ok) {
         throw new Error(json?.error || 'Не удалось сохранить идею в контент-план');
       }
       setSavedTakeawayKeys((prev) => ({ ...prev, [key]: true }));
-      setAnatomy((prev) =>
-        prev
-          ? {
-              ...prev,
-              posts: prev.posts.map((post) =>
-                post.id === takeaway.referencePostId
-                  ? { ...post, savedState: { isSaved: true, hasDraftText: true } }
-                  : post,
-              ),
-            }
-          : prev,
-      );
+      if (typeof window !== 'undefined' && json?.draft) {
+        window.dispatchEvent(new CustomEvent('tgmon:draft-saved', { detail: json.draft }));
+      }
     } catch (err) {
       setTakeawayError(err instanceof Error ? err.message : 'Ошибка сохранения в контент-план');
     } finally {
@@ -302,14 +298,24 @@ export function PostAnalysisModal() {
               Сравнение с 30-дневной нормой канала, динамика LTV/импульса и AI-разбор механики
             </p>
           </div>
-          <button
-            type="button"
-            onClick={closeAnalysis}
-            aria-label="Закрыть окно разбора"
-            className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-white transition-colors"
-          >
-            <X className="w-5 h-5" />
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => openStudioWithSelection(activeAnalysisPostIds)}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-accent/50 bg-accent/15 px-3 py-1.5 text-xs font-semibold text-accent hover:bg-accent/25 transition-colors"
+            >
+              <Wand2 className="w-3.5 h-3.5" />
+              <span>Создать черновик в Студии</span>
+            </button>
+            <button
+              type="button"
+              onClick={closeAnalysis}
+              aria-label="Закрыть окно разбора"
+              className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-white transition-colors"
+            >
+              <X className="w-5 h-5" />
+            </button>
+          </div>
         </div>
 
         <div className="flex-1 overflow-y-auto p-5 space-y-6">
@@ -787,6 +793,24 @@ export function PostAnalysisModal() {
                                 <Copy className="w-3 h-3" />
                               )}
                               <span>{copiedKey === key ? 'Скопировано' : 'Скопировать'}</span>
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={() =>
+                                openStudioWithBrief({
+                                  initialTitle: takeaway.headline,
+                                  initialDraftText: buildTakeawayDraftText(takeaway),
+                                  initialTopic: takeaway.headline,
+                                  referencePostIds:
+                                    activeAnalysisPostIds ?? [takeaway.referencePostId],
+                                  sourceAnalysisId: savedReportId,
+                                })
+                              }
+                              className="inline-flex items-center gap-1 rounded-lg border border-accent/50 bg-accent/15 px-2.5 py-1 text-[11px] font-semibold text-accent hover:bg-accent/25 transition-colors"
+                            >
+                              <Wand2 className="w-3 h-3" />
+                              <span>В Студию</span>
                             </button>
 
                             <button

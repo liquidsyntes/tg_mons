@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Image from 'next/image';
 import Link from 'next/link';
-import { FileSearch, RotateCcw } from 'lucide-react';
+import { FileSearch, RotateCcw, Wand2 } from 'lucide-react';
 import { Header } from '@/components/Header';
 import { HelpPopover } from '@/components/help/HelpPopover';
 import { formatNumber, formatPercent } from '@/lib/utils';
@@ -12,7 +12,8 @@ import type {
   AdCreativePostItem,
   ContentPlanRecommendations,
   GlobalPostSearchResponse,
-  SavedPostItem,
+  MyChannelVoiceSummary,
+  PostDraftItem,
   SearchPost,
 } from '@/lib/types';
 import { ViralBadge } from '@/components/channel/ViralBadge';
@@ -20,9 +21,10 @@ import { ReactionBreakdownInline } from '@/components/channel/ReactionBreakdownI
 import { PostBookmarkButton } from '@/components/channel/PostBookmarkButton';
 import { PostReaderModal, buildTelegramPostUrl } from '@/components/channel/PostReaderModal';
 import { PostAnalysisActions } from '@/components/posts/PostAnalysisActions';
+import { usePostSelection } from '@/components/posts/PostSelectionContext';
 import { TopAdvertisersPanel } from '@/components/posts/TopAdvertisersPanel';
 import { AdCreativesPanel } from '@/components/posts/AdCreativesPanel';
-import { ContentPlanBoard, type ContentPlanBoardPatchPayload as ContentPlanPatchPayload } from '@/components/posts/ContentPlanBoard';
+import { ContentPlanBoard, type ContentPlanBoardPatchPayload } from '@/components/posts/ContentPlanBoard';
 import { AdRetentionBadge } from '@/components/AdRetentionBadge';
 import { NewsjackingWidget } from '@/components/NewsjackingWidget';
 import { isDeletedRetentionFormat } from '@/lib/adReach';
@@ -79,9 +81,11 @@ export default function PostsPage() {
   const [advertiserUsername, setAdvertiserUsername] = useState('');
   const [advertiserDays, setAdvertiserDays] = useState<7 | 30>(30);
   const [onlyViral, setOnlyViral] = useState(false);
+  const { openStudioForDraft, openStudioFromScratch, openStudioWithSelection } = usePostSelection();
   const [onlySaved, setOnlySaved] = useState(false);
   const [viewMode, setViewMode] = useState<'list' | 'board'>('list');
-  const [planMetadata, setPlanMetadata] = useState<Map<number, SavedPostItem>>(new Map());
+  const [drafts, setDrafts] = useState<PostDraftItem[]>([]);
+  const [voiceProfile, setVoiceProfile] = useState<MyChannelVoiceSummary | null>(null);
   const [recommendations, setRecommendations] = useState<ContentPlanRecommendations | null>(null);
   const [recommendationsLoading, setRecommendationsLoading] = useState(false);
   const [niche, setNiche] = useState('');
@@ -292,11 +296,8 @@ export default function PostsPage() {
   );
 
   const displayedPosts = useMemo(
-    () => (activeCluster ? activeCluster.posts.map(toSearchPost) : posts).map(post => {
-      const meta=planMetadata.get(post.id);
-      return meta ? {...post,savedStatus:meta.status,publicationResult:meta.publicationResult} : post;
-    }),
-    [activeCluster, posts, planMetadata],
+    () => (activeCluster ? activeCluster.posts.map(toSearchPost) : posts),
+    [activeCluster, posts],
   );
 
   const displayedTotal = activeCluster ? displayedPosts.length : total;
@@ -304,92 +305,77 @@ export default function PostsPage() {
   const loadPlanData = useCallback(async () => {
     setRecommendationsLoading(true);
     try {
-      const response = await fetch('/api/posts/saved');
-      if (!response.ok) throw new Error('Не удалось загрузить связи и результаты контент-плана');
+      const response = await fetch('/api/posts/drafts');
+      if (!response.ok) throw new Error('Не удалось загрузить черновики и рекомендации контент-плана');
       const data = (await response.json()) as {
-        savedPosts?: SavedPostItem[];
+        drafts?: PostDraftItem[];
         recommendations?: ContentPlanRecommendations;
+        voiceProfile?: MyChannelVoiceSummary | null;
       };
       if (data.recommendations) {
         setRecommendations(data.recommendations);
       }
-      if (Array.isArray(data.savedPosts)) {
-        const byPostId = new Map(data.savedPosts.map((item) => [item.postId, item]));
-        setPlanMetadata(byPostId);
-        setPosts((current) =>
-          current.map((post) => {
-            const meta = byPostId.get(post.id);
-            if (!meta) return {...post,publicationResult:{state:'unavailable' as const}};
-            return {
-              ...post,
-              isSaved: true,
-              savedNote: meta.note,
-              savedStatus: meta.status,
-              savedPlannedFor: meta.plannedFor,
-              savedDraftText: meta.draftText,
-              publicationResult: meta.publicationResult,
-            };
-          }),
-        );
+      if (Array.isArray(data.drafts)) {
+        setDrafts(data.drafts);
+      }
+      if (data.voiceProfile !== undefined) {
+        setVoiceProfile(data.voiceProfile);
       }
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : 'Не удалось загрузить результаты контент-плана');
+      setError(reason instanceof Error ? reason.message : 'Не удалось загрузить доску контент-плана');
     } finally {
       setRecommendationsLoading(false);
     }
   }, []);
 
   useEffect(() => {
-    if (onlySaved && viewMode === 'board' && !loading) {
+    if (viewMode === 'board' && !loading) {
       void loadPlanData();
     }
-  }, [onlySaved, viewMode, loading, loadPlanData]);
+  }, [viewMode, loading, loadPlanData]);
 
-  const handleUpdateContentPlan = useCallback(
-    async (postId: number, patch: ContentPlanPatchPayload) => {
-      const response = await fetch('/api/posts/saved', {
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const handleDraftSaved = () => {
+      if (viewMode === 'board') {
+        void loadPlanData();
+      }
+    };
+    window.addEventListener('tgmon:draft-saved', handleDraftSaved);
+    return () => window.removeEventListener('tgmon:draft-saved', handleDraftSaved);
+  }, [viewMode, loadPlanData]);
+
+  const handleUpdateDraft = useCallback(
+    async (draftId: number, patch: ContentPlanBoardPatchPayload) => {
+      const response = await fetch(`/api/posts/drafts/${draftId}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ postId, ...patch }),
+        body: JSON.stringify(patch),
       });
       const data = (await response.json().catch(() => null)) as {
         error?: string;
-        savedPost?: SavedPostItem;
+        draft?: PostDraftItem;
       } | null;
-      if (!response.ok || !data?.savedPost) {
-        throw new Error(data?.error || 'Не удалось обновить карточку');
+      if (!response.ok || !data?.draft) {
+        throw new Error(data?.error || 'Не удалось обновить черновик');
       }
-      const updated = data.savedPost;
-      setPosts((current) =>
-        current.map((item) =>
-          item.id === postId
-            ? {
-                ...item,
-                isSaved: true,
-                savedNote: updated.note,
-                savedStatus: updated.status,
-                savedPlannedFor: updated.plannedFor,
-                savedDraftText: updated.draftText,
-              }
-            : item,
-        ),
-      );
+      const updated = data.draft;
+      setDrafts(current => current.map(item => (item.id === draftId ? updated : item)));
       await loadPlanData();
     },
     [loadPlanData],
   );
 
-  const handleRemoveFromPlan = useCallback(
-    async (postId: number) => {
-      const response = await fetch(`/api/posts/saved?postId=${postId}`, {
+  const handleDeleteDraft = useCallback(
+    async (draftId: number) => {
+      const response = await fetch(`/api/posts/drafts/${draftId}`, {
         method: 'DELETE',
       });
       if (!response.ok) {
         const data = (await response.json().catch(() => null)) as { error?: string } | null;
-        throw new Error(data?.error || 'Не удалось удалить пост из закладок');
+        throw new Error(data?.error || 'Не удалось удалить черновик');
       }
-      setPosts((current) => current.filter((item) => item.id !== postId));
-      setTotal((current) => Math.max(0, current - 1));
+      setDrafts(current => current.filter(item => item.id !== draftId));
       await loadPlanData();
     },
     [loadPlanData],
@@ -418,9 +404,22 @@ export default function PostsPage() {
     <div className="min-h-screen bg-background text-slate-100">
       <Header />
       <main className="site-shell mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-6">
-        <div>
-          <h1 className="text-2xl font-bold text-white flex items-center gap-2"><FileSearch className="w-6 h-6 text-accent" /><span>Поиск и креативы</span><HelpPopover sectionId="posts-search" /></h1>
-          <p className="mt-1 text-sm text-slate-400">Публикации из отслеживаемых вами каналов.</p>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h1 className="text-2xl font-bold text-white flex items-center gap-2"><FileSearch className="w-6 h-6 text-accent" /><span>Поиск и креативы</span><HelpPopover sectionId="posts-search" /></h1>
+            <p className="mt-1 text-sm text-slate-400">Публикации из отслеживаемых вами каналов.</p>
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={openStudioFromScratch}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-accent px-3.5 py-2 text-xs font-bold text-slate-950 hover:opacity-90 transition-opacity"
+            >
+              <Wand2 className="w-4 h-4" />
+              <span>Новый пост в Студии</span>
+            </button>
+            <HelpPopover sectionId="post-studio" />
+          </div>
         </div>
 
         <section className="rounded-2xl border border-border bg-surface p-5 space-y-4" aria-label="Фильтры публикаций">
@@ -622,15 +621,16 @@ export default function PostsPage() {
           {error && <p role="alert" className="rounded-xl border border-rose-500/20 bg-rose-500/10 p-3 text-sm text-rose-400">{error}</p>}
           {loading ? <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3" aria-label="Загрузка публикаций">
             {[1, 2, 3].map(value => <div key={value} className="h-64 animate-pulse rounded-xl border border-border bg-surface" />)}
-          </div> : onlySaved && viewMode === 'board' ? (
+          </div> : viewMode === 'board' ? (
             <ContentPlanBoard
-              drafts={[]}
+              drafts={drafts}
               recommendations={recommendations}
               recommendationsLoading={recommendationsLoading}
-              onUpdateDraft={async () => {}}
-              onDeleteDraft={async () => {}}
-              onOpenStudio={() => {}}
-              onCreateFromScratch={() => {}}
+              voiceProfile={voiceProfile}
+              onUpdateDraft={handleUpdateDraft}
+              onDeleteDraft={handleDeleteDraft}
+              onOpenStudio={openStudioForDraft}
+              onCreateFromScratch={openStudioFromScratch}
             />
           ) : displayedPosts.length === 0 ?
             <p className="rounded-xl border border-border bg-surface p-8 text-center text-sm text-slate-400">Публикации не найдены. Измените фильтры или период.</p> :
@@ -662,10 +662,21 @@ export default function PostsPage() {
                     <span>Пересылки: {post.forwards ?? 'н/д'}</span>
                   </div>
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <button type="button" onClick={() => setSelectedPost(post)}
-                      className="rounded-xl border border-border px-3 py-1.5 text-xs text-white hover:bg-slate-800">
-                      Читать полностью
-                    </button>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <button type="button" onClick={() => setSelectedPost(post)}
+                        className="rounded-xl border border-border px-3 py-1.5 text-xs text-white hover:bg-slate-800">
+                        Читать полностью
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => openStudioWithSelection([post.id])}
+                        aria-label={`В Студию по публикации #${post.id}`}
+                        className="inline-flex items-center gap-1 rounded-xl border border-accent/40 bg-accent/10 px-2.5 py-1.5 text-xs font-medium text-accent hover:bg-accent/20"
+                      >
+                        <Wand2 className="w-3 h-3" />
+                        <span>В Студию</span>
+                      </button>
+                    </div>
                     <PostAnalysisActions
                       compact
                       item={{

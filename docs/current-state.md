@@ -1,33 +1,29 @@
 # Текущее состояние проекта
 
-Обновлено: **2026-12-02** (ветка `main`, по итогам Итерации 1 контура автора: точечный анализ 1..5 выбранных публикаций).
+Обновлено: **2026-12-02** (ветка `main`, завершены Итерации 1 и 2 контура автора: точечный анализ 1..5 публикаций и Студия постов для «Моего канала» на базе `PostDraft`).
 
-## Реализованная работа (Итерация 1: Точечный анализ 1..5 постов)
+## Реализованная работа (Итерации 1 и 2 контура автора)
 
-1. **Детерминированная анатомия публикаций (`src/lib/metrics/post-anatomy.ts`)**:
-   - Сравнение каждого выбранного поста (`1..5` ID) с 30-дневной медианой того же канала и признака `isAd` (`viewsMultiplier`, `viewsPercentile`, `erDelta`, `errDelta`, `forwardRatePer1k`, `commentRatePer1k`, защита от `< 5` постов и нулевых знаменателей + `DataEvidence`).
-   - Объединение кривой LTV до 72ч (`PostSnapshot`, `PostViewSnapshot`, `PostPerformanceCheckpoint`) и 48-часового импульса реакций/пересылок (`PostEngagementHour`).
-   - Анатомия текста: UTF-16 длина, лимиты Telegram (`<=1024` подпись к медиа / `<=4096` текст), абзацы, 7 структурных сигналов и сверка с форматом «Моего канала».
-2. **API и AI-контур (`withAiOperation` + `callOpenRouter`)**:
-   - `POST /api/posts/analyze`: детерминированный разбор `1..5` постов с проверкой активной подписки `UserChannel`.
-   - `src/lib/ai-operations/route.ts`: расширена `checkOperationAccess` на `postId` / `postIds` и добавлена предпроверка схемы `post-analysis` до резервирования `AiOperation`.
-   - `POST /api/ai/post-analysis` (`kind: 'post-analysis'`): AI-разбор хука, структуры, триггеров, слабых мест, сравнительного синтеза (`> 1` поста) и идей адаптации с анти-сикофансией и санитизацией `U+2014`.
-3. **Явное сохранение в `/reports` и экспорт**:
-   - `POST /api/reports/post-analysis`: идемпотентное сохранение подтверждённого ответа `AiOperation` в `AiReport` (`type: 'post_analysis'`) только по клику пользователя, поддержка в `/reports`, `/reports/[id]`, Markdown и HTML-экспорте.
-4. **UI-контур и точки входа**:
-   - Сквозная корзина отбора `PostSelectionContext` (`sessionStorage`, до 5 постов) + `PostSelectionTray` + двухслойное окно `PostAnalysisModal` (графики Recharts с `radius={[3, 3, 0, 0]}`, передача идеи в `/api/posts/saved` с подтверждением перезаписи существующего черновика).
-   - Кнопки «Разобрать», «+ В подборку» и «Разобрать сюжет» в `/posts`, `ContentPlanBoard`, `AdCreativesPanel`, `RecentPosts`, `PostReaderModal` и `NewsjackingClusterCard`, а также раздел справки `post-analysis` в `/help`.
+1. **Итерация 1 - точечный анализ 1..5 выбранных постов**:
+   - `src/lib/metrics/post-anatomy.ts` + `POST /api/posts/analyze`: сравнение с 30-дневной медианой канала, LTV до 72ч, 48-часовой импульс, UTF-16 длина, лимиты `1024`/`4096` и 7 структурных сигналов.
+   - `POST /api/ai/post-analysis` (`withAiOperation`), `POST /api/reports/post-analysis`, `PostSelectionContext`, `PostSelectionTray`, `PostAnalysisModal` и точки входа в `/posts`, карточке канала и `NewsjackingWidget`.
+2. **Итерация 2 - модель черновиков и Студия подготовки поста**:
+   - **Схема БД и миграция (`20261202213000_post_drafts`)**: модели `PostDraft` (`post_drafts`) и `PostDraftReference` (`post_draft_references`) с M:N связью `0..5` референсов, форматами `text` (`4096`) / `media` (`1024`), JSON вариантов (`hooks`, `ctas`, `alternatives`), привязкой `publishedPostId` и переносом активных карточек `user_saved_posts` в `post_drafts`; обновлены `publication-performance.ts`, `publication-summary.ts`, `publication-results.ts` и `/api/posts/saved`.
+   - **Инспектор Telegram HTML и голос канала**: `src/lib/telegram-post-limits.ts` (чистый AST-парсер Telegram HTML, UTF-16 счётчик лимитов `1024`/`4096`, блокировка `javascript:`/`data:` и неподдерживаемых тегов) и `src/lib/my-channel-voice.ts` (автопрофиль органических постов «Моего канала» за 60 дней).
+   - **CRUD и AI Студии**: `GET/POST /api/posts/drafts`, `PATCH/DELETE /api/posts/drafts/[id]`, а также `POST /api/ai/post-studio/draft` (`kind: 'post-draft'`) и `POST /api/ai/post-studio/transform` (`kind: 'post-transform'`) с проверкой владения `draftId` и доступа `UserChannel` к `referencePostIds`.
+   - **Интерфейс и мосты**: двухпанельное окно `PostStudioModal`, безопасное AST-превью `TelegramHtmlPreview` (без `dangerouslySetInnerHTML`), доска `ContentPlanBoard` на `PostDraftItem[]` («Новый пост с нуля», «Открыть в Студии»), кнопки входа в `PostSelectionTray` («В студию (K)»), `PostAnalysisModal` и `/posts`, раздел справки `post-studio`.
 
 ## Проверенные результаты на `2026-12-02`
 
+- Миграция `20261202213000_post_drafts` применена к `tgmon_ai87_test` и `tgmon`, `prisma generate` выполнен.
 - `docker compose exec -T web npx tsc --noEmit`: пройдено (`0` ошибок).
 - `docker compose exec -T web npx eslint src --max-warnings=0`: пройдено (`0` ошибок и `0` предупреждений).
-- Проверка `U+2014` в `src/`, `docs/`, `scripts/`: пройдено (`OK: 0 U+2014`).
-- `docker compose exec -T -e DATABASE_URL="postgresql://postgres:password@postgres:5432/tgmon_ai87_test?schema=public" -e RUN_DB_INTEGRATION_TESTS=true web npm test -- --maxWorkers=1`: пройдено `198 passed (198)` тест-файлов, `1233 passed (1233)` тестов (`0` пропущено, включая PostgreSQL интеграционные тесты).
-- `docker compose -f docker-compose.yml -f docker-compose.dev.yml run --rm --no-deps -e NODE_ENV=production web npm run build`: пройдено (`22/22` static pages, `61` API-маршрут).
+- Проверка `U+2014` в `src/`, `prisma/`, `docs/`, `scripts/`: пройдено (`U+2014 files: 0`).
+- Полный прогон `vitest` на `tgmon_ai87_test` (`RUN_DB_INTEGRATION_TESTS=true npx vitest run --maxWorkers=1`): пройдено `205 passed (205)` тест-файлов, `1267 passed (1267)` тестов (`0` пропущено, включая `store.integration.test.ts` и `publication-performance.integration.test.ts`).
+- `docker compose -f docker-compose.yml -f docker-compose.dev.yml run --rm --no-deps -e NODE_ENV=production web npm run build`: пройдено (`22/22` static pages, `65` API-маршрутов).
 - `curl.exe -s http://localhost:4000/api/health?scope=web`: `{"status":"ok","scope":"web"}`.
 
 ## Текущее состояние и следующий шаг
 
 - **Блокеры**: отсутствуют.
-- **Следующий шаг**: Итерация 2 - модель черновиков `PostDraft` + `PostDraftReference` (`0..5` референсов, миграция карточек контент-плана и замеров `publishedPostId`) и Студия «Моего канала» с авто-профилем голоса и контролем Telegram HTML (`1024`/`4096`), а также актуальная задача `#90`.
+- **Следующий шаг**: Итерация 3 контура автора - безопасное личное превью черновика в привязанный Telegram-бот (`/preview`) без риска отправки в публичный канал, а также актуальная задача `#90`.

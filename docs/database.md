@@ -1,6 +1,6 @@
 # База данных и схема Prisma
 
-Сверено с [schema.prisma](../prisma/schema.prisma) **24 ноября 2026 года**. СУБД проекта: **PostgreSQL 15** с расширением `pg_trgm`. SQLite кодовой базой не поддерживается.
+Сверено с [schema.prisma](../prisma/schema.prisma) **2 декабря 2026 года**. СУБД проекта: **PostgreSQL 15** с расширением `pg_trgm`. SQLite кодовой базой не поддерживается.
 
 ## Общие сведения и требования к СУБД
 
@@ -34,12 +34,17 @@
 ### `AiOperationStatus`
 Состояние идемпотентной AI-операции (`AiOperation`) и попытки провайдера (`AiProviderCall`): `RUNNING`, `SUCCEEDED`, `FAILED`, `UNKNOWN`.
 
-## ER-диаграмма схемы базы данных (30 моделей)
+## ER-диаграмма схемы базы данных (32 модели)
 
 ```mermaid
 erDiagram
     Post ||--o{ PostPerformanceCheckpoint : "контрольные точки"
     Post |o--o{ UserSavedPost : "фактическая публикация SetNull"
+    Post |o--o{ PostDraft : "фактическая публикация SetNull"
+    PostDraft ||--o{ PostDraftReference : "референсы черновика (Cascade)"
+    Post ||--o{ PostDraftReference : "упомянут как референс (Cascade)"
+    User ||--o{ PostDraft : "черновики студии (Cascade)"
+    Channel |o--o{ PostDraft : "целевой канал SetNull"
     AiOperation ||--o{ AiProviderCall : "запросы провайдеру (Cascade)"
     User ||--o{ UserChannel : "подписки (Cascade)"
     User ||--o{ AiReport : "отчёты (Cascade)"
@@ -488,6 +493,25 @@ erDiagram
   - `@@index([userId, targetChannelId])`
   - `@@index([userId, donorChannelId])`
   - `@@index([targetChannelId])`
+
+---
+
+### 5b. `PostDraft` (`post_drafts`) и `PostDraftReference` (`post_draft_references`)
+Черновики Студии автора для «Моего канала» с поддержкой создания постов с нуля (0 референсов) или по 1-5 референсным публикациям (`PostDraftReference`), хранением вариантов хуков/CTA (`variants_json`), выбором формата/лимита (`text` 4096 / `media` 1024), плановым слотом и привязкой фактической публикации (`published_post_id`) для замеров 24ч/48ч. Миграция: `20261202213000_post_drafts`.
+
+| Модель / поле | Тип Prisma | SQL колонка | Описание |
+|---|---|---|---|
+| `PostDraft.id` | `Int` | `id` | Первичный ключ |
+| `PostDraft.userId` | `Int` | `user_id` | Владелец черновика (`User.id`, `onDelete: Cascade`) |
+| `PostDraft.targetChannelId` | `Int?` | `target_channel_id` | Целевой канал (`Channel.id`, `onDelete: SetNull`) |
+| `PostDraft.title` | `String?` | `title` | Рабочий заголовок карточки |
+| `PostDraft.draftText` | `String` | `draft_text` | Текст черновика в Telegram HTML |
+| `PostDraft.status` | `String` | `status` | Статус доски: `idea`, `in_progress`, `ready`, `published` |
+| `PostDraft.targetFormat` | `String` | `target_format` | Формат лимита Telegram: `text` (4096) или `media` (1024) |
+| `PostDraft.variantsJson` | `String?` | `variants_json` | JSON вариантов хуков, CTA, альтернатив и заметок голоса |
+| `PostDraft.sourceAnalysisId` | `Int?` | `source_analysis_id` | Опциональный ID сохранённого AI-разбора `AiReport` |
+| `PostDraft.publishedPostId` | `Int?` | `published_post_id` | Привязанная фактическая публикация (`onDelete: SetNull`) |
+| `PostDraftReference` | `draftId, postId, position` | `post_draft_references` | M:N связь на референсные посты (`@@unique([draftId, postId])`) |
   - `@@index([donorChannelId])`
   - `@@index([postId])`
 - **Связи:**

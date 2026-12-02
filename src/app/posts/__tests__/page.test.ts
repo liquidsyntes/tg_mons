@@ -159,22 +159,51 @@ describe('global post filters', () => {
     };
 
     const fetchMock = vi.fn().mockImplementation(async (url: string, init?: RequestInit) => {
-      if (url === '/api/posts/saved' && (!init || !init.method || init.method === 'GET')) {
+      if (url === '/api/posts/drafts' && (!init || !init.method || init.method === 'GET')) {
         return {
           ok: true,
           json: async () => ({
-            savedPosts: [
+            drafts: [
               {
                 id: 1,
-                postId: 701,
-                note: 'Раскрыть подробнее',
+                userId: 5,
+                targetChannelId: 1,
+                targetChannelTitle: 'Мой канал',
+                targetChannelUsername: 'mych',
+                title: 'Идея по посту #701',
+                draftText: 'Текст черновика',
                 status: 'idea',
                 plannedFor: null,
-                draftText: null,
+                note: 'Раскрыть подробнее',
+                targetFormat: 'text',
+                variants: null,
+                sourceAnalysisId: null,
+                publishedPostId: null,
+                publicationLinkedAt: null,
                 createdAt: '2026-11-12T12:00:00.000Z',
                 updatedAt: '2026-11-12T12:00:00.000Z',
+                references: [
+                  {
+                    id: 10,
+                    postId: 701,
+                    position: 0,
+                    post: {
+                      id: 701,
+                      channelId: 7,
+                      channelTitle: 'Dev Channel',
+                      channelUsername: 'devchan',
+                      messageId: '88',
+                      text: savedPost.text,
+                      views: 3000,
+                      forwards: 30,
+                      publishedAt: '2026-11-10T10:00:00.000Z',
+                      contentType: 'text',
+                    },
+                  },
+                ],
               },
             ],
+            voiceProfile: null,
             recommendations: {
               slots: [
                 {
@@ -202,19 +231,29 @@ describe('global post filters', () => {
           }),
         };
       }
-      if (url === '/api/posts/saved' && init?.method === 'PATCH') {
+      if (url === '/api/posts/drafts/1' && init?.method === 'PATCH') {
         return {
           ok: true,
           json: async () => ({
-            savedPost: {
+            draft: {
               id: 1,
-              postId: 701,
-              note: 'Раскрыть подробнее',
+              userId: 5,
+              targetChannelId: 1,
+              targetChannelTitle: 'Мой канал',
+              targetChannelUsername: 'mych',
+              title: 'Идея по посту #701',
+              draftText: 'Текст черновика',
               status: 'in_progress',
               plannedFor: null,
-              draftText: null,
+              note: 'Раскрыть подробнее',
+              targetFormat: 'text',
+              variants: null,
+              sourceAnalysisId: null,
+              publishedPostId: null,
+              publicationLinkedAt: null,
               createdAt: '2026-11-12T12:00:00.000Z',
               updatedAt: '2026-11-14T06:00:00.000Z',
+              references: [],
             },
           }),
         };
@@ -232,6 +271,7 @@ describe('global post filters', () => {
     vi.stubGlobal('fetch', fetchMock);
 
     render(React.createElement(PostsPage));
+    expect(screen.getByRole('button', { name: 'Новый пост в Студии' })).toBeDefined();
     fireEvent.click(screen.getByRole('button', { name: 'В закладках' }));
     await waitFor(() => expect(screen.getByRole('button', { name: 'Контент-план (Доска)' })).toBeDefined());
 
@@ -250,7 +290,7 @@ describe('global post filters', () => {
       expect(
         fetchMock.mock.calls.some(
           ([url, init]) =>
-            url === '/api/posts/saved' &&
+            url === '/api/posts/drafts/1' &&
             (init as RequestInit | undefined)?.method === 'PATCH' &&
             String((init as RequestInit | undefined)?.body).includes('"status":"in_progress"'),
         ),
@@ -260,11 +300,12 @@ describe('global post filters', () => {
 
   it('activates ContentPlanBoard directly from the top mode button Контент-план (Доска)', async () => {
     const fetchMock = vi.fn().mockImplementation(async (url: string) => {
-      if (url === '/api/posts/saved') {
+      if (url === '/api/posts/drafts') {
         return {
           ok: true,
           json: async () => ({
-            savedPosts: [],
+            drafts: [],
+            voiceProfile: null,
             recommendations: { slots: [], formatGuidance: null },
           }),
         };
@@ -297,11 +338,12 @@ describe('global post filters', () => {
 
   it('syncs filters when receiving tgmon:posts-navigate events between /posts query modes', async () => {
     const fetchMock = vi.fn().mockImplementation(async (url: string) => {
-      if (url === '/api/posts/saved') {
+      if (url === '/api/posts/drafts') {
         return {
           ok: true,
           json: async () => ({
-            savedPosts: [],
+            drafts: [],
+            voiceProfile: null,
             recommendations: { slots: [], formatGuidance: null },
           }),
         };
@@ -451,5 +493,6 @@ describe('global post filters', () => {
       expect(screen.getByRole('button', { name: 'Разобрать публикацию #701' })).toBeDefined(),
     );
     expect(screen.getByRole('button', { name: 'Добавить публикацию #701 в подборку' })).toBeDefined();
+    expect(screen.getByRole('button', { name: 'В Студию по публикации #701' })).toBeDefined();
   });
 });

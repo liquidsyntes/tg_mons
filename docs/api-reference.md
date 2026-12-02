@@ -1,6 +1,6 @@
 # Справочник API
 
-Основные маршруты сверены с `src/app/api/**/route.ts` **2 декабря 2026 года** (61 файл `route.ts`). Базовый URL локального web: `http://localhost:4000`. `:id` обозначает внутренний ID PostgreSQL, а не Telegram ID. Типы сводных ответов: [src/lib/types.ts](../src/lib/types.ts).
+Основные маршруты сверены с `src/app/api/**/route.ts` **2 декабря 2026 года** (65 файлов `route.ts`). Базовый URL локального web: `http://localhost:4000`. `:id` обозначает внутренний ID PostgreSQL, а не Telegram ID. Типы сводных ответов: [src/lib/types.ts](../src/lib/types.ts).
 
 ## Формат и доступ
 
@@ -141,13 +141,19 @@ Activity группирует последние 48 календарных ча�
 - `POST` и `PATCH /api/posts/saved`: принимают `{postId, note?, status?, plannedFor?, draftText?}` (`note` - до 500 символов, `status` - `'idea' | 'in_progress' | 'ready' | 'published'`, `plannedFor` - ISO-дата или `null`, `draftText` - черновик адаптации до 4000 символов). При обновлении изменяются только переданные поля; при создании по умолчанию ставится `status: 'idea'`. Проверяют наличие активной подписки `UserChannel` пользователя на канал поста (иначе 403; при отсутствии поста - 404) и выполняют идемпотентный upsert по `[userId, postId]`, возвращая `{savedPost}`.
 - `DELETE /api/posts/saved?postId=123` (или `{postId}` в теле): удаляет закладку текущего пользователя и возвращает `{success: true, postId}`.
 
+`GET /api/posts/drafts`, `POST /api/posts/drafts`, `PATCH /api/posts/drafts/:id` и `DELETE /api/posts/drafts/:id` управляют черновиками Студии автора (`PostDraft` + `PostDraftReference`) для «Моего канала»:
+- `GET /api/posts/drafts`: поддерживает необязательные `?status=idea|in_progress|ready|published` и `?coverageDays=7|30|90`. Возвращает `{drafts, recommendations, coverage, voiceProfile}`, где каждый черновик может быть без референсов (пост с нуля) либо содержать от 1 до 5 референсных постов, варианты хуков/CTA (`variants`) и статус замеров `publicationResult`.
+- `POST /api/posts/drafts`: создаёт черновик `{title?, draftText?, status?, plannedFor?, note?, targetFormat?: 'text' | 'media', referencePostIds?: number[], variants?, sourceAnalysisId?, targetChannelId?}` (`201`, до 5 уникальных `referencePostIds`, `draftText` до 8000 симв.). Проверяет доступ к каждому референсу через `UserChannel` (`403`/`404`).
+- `PATCH /api/posts/drafts/:id`: частично обновляет поля черновика и/или заменяет список `referencePostIds` или привязывает вышедший пост `publishedPostId` своего `isMine` канала (переносит 24ч/48ч точки сравнения с 30д истории аналогичных постов и переводит статус в `published`).
+- `DELETE /api/posts/drafts/:id`: удаляет черновик текущего пользователя (`404` для чужих или отсутствующих записей).
+
 `GET /api/posts/advertisers?days=7|30&niche=...` требует авторизации. По умолчанию период 30 дней, `niche` необязательна. Ответ `{days,niche,advertisers}` содержит для каждого `@username` число размещений и каналов-доноров, их список, суммарный и средний известный охват, оценку `estimatedSpendUah`, первую и последнюю дату, а также `isTrackedChannel` и `channelId`. Источники ограничены активными каналами текущего пользователя; ID чужого отслеживаемого канала не возвращается. При неизвестных просмотрах охват и бюджет равны `null`.
 
 `POST /api/posts/analyze` принимает `{ "postIds": number[] }` (`1..5` положительных целых ID), проверяет активную подписку `UserChannel` на канал каждого поста (`400`, `403`, `404`) и возвращает детерминированный `PostAnatomyResponse` без обращений к LLM: сравнение каждого поста с 30-дневной медианой того же канала и признака `isAd` (при `< 5` базовых постов возвращает `baseline.status = 'insufficient'`), кривую LTV до 72ч (`PostSnapshot` / `PostViewSnapshot` / `PostPerformanceCheckpoint`), 48-часовой импульс реакций/пересылок из `PostEngagementHour`, анатомию текста (UTF-16 длина, лимиты `1024`/`4096`, структурные сигналы) и сверку с форматом «Моего канала».
 
 ## AI-отчёты
 
-Все одиннадцать маршрутов используют **POST** и явно проверяют общий гард: UI-сессию или Bearer (через `withAiOperation`). Тело JSON. Все используют сохранённый в `SystemSetting` ключ OpenRouter с резервом `OPENROUTER_API_KEY`, стандартный timeout 60 секунд и сохранённую модель с резервом `z-ai/glm-5.3-flash`.
+Все тринадцать маршрутов используют **POST** и явно проверяют общий гард: UI-сессию или Bearer (через `withAiOperation`). Тело JSON. Все используют сохранённый в `SystemSetting` ключ OpenRouter с резервом `OPENROUTER_API_KEY`, стандартный timeout 60 секунд и сохранённую модель с резервом `z-ai/glm-5.3-flash`.
 
 | Путь | Тело | Выборка / основание | Успешный ответ | Тип в AiReport |
 | --- | --- | --- | --- | --- |
@@ -162,6 +168,8 @@ Activity группирует последние 48 календарных ча�
 | `/api/ai/action-plan` | `{reportId}` | Существующий отчёт | `{summary: string}` | `action_plan` |
 | `/api/ai/compare-reports` | `{reportId1, reportId2}` | Два существующих отчёта | `{summary: string}` | `evolution` |
 | `/api/ai/post-analysis` | `{postIds: number[]}` (`1..5`) | Выбранные 1..5 постов + детерминированные отклонения от 30д нормы их каналов + ориентир «Моего канала» | `{analysis: PostAnalysisAiResult, meta: PostAnalysisReportMeta}` + заголовок `X-AI-Operation-Id` | `post_analysis` (сохраняется только явно через `POST /api/reports/post-analysis`) |
+| `/api/ai/post-studio/draft` | `{draftId?, referencePostIds?, topic?, angle?, draftText?, targetFormat?: 'text' \| 'media'}` | Профиль голоса «Моего канала» за 60д + анатомия `0..5` референсных постов | `{result: PostStudioDraftAiResult, inspection: TelegramTextInspection, voiceProfile}` | Не создаёт `AiReport` (идемпотентность `AiOperation` с `kind='post-draft'`) |
+| `/api/ai/post-studio/transform` | `{draftId?, action, draftText, targetFormat?: 'text' \| 'media', instruction?}` | Профиль голоса «Моего канала» + текущий текст черновика (`shorten` \| `punch_hook` \| `adapt_voice` \| `add_cta` \| `structure_bullets`) | `{result: PostStudioTransformAiResult, inspection: TelegramTextInspection}` | Не создаёт `AiReport` (идемпотентность `AiOperation` с `kind='post-transform'`) |
 
 Обозначение `days?: 7` в таблице означает необязательное поле с default 7; пример действительного JSON: `{ "channelId": 1, "days": 7 }`.
 

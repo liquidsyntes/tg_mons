@@ -157,10 +157,10 @@ describe('PostAnalysisModal', () => {
           json: async () => ({ reportId: 91, alreadySaved: false }),
         };
       }
-      if (url === '/api/posts/saved') {
+      if (url === '/api/posts/drafts') {
         return {
           ok: true,
-          json: async () => ({ savedPost: { id: 1, postId: 10, status: 'idea' } }),
+          json: async () => ({ draft: { id: 1, title: 'Кейс недели', status: 'idea' } }),
         };
       }
       throw new Error(`Unexpected fetch ${url}`);
@@ -238,22 +238,22 @@ describe('PostAnalysisModal', () => {
       expect(screen.getByRole('button', { name: 'В контент-плане' })).toBeDefined();
     });
 
-    const savedCall = fetchMock.mock.calls.find(([u]) => u === '/api/posts/saved');
+    const savedCall = fetchMock.mock.calls.find(([u]) => u === '/api/posts/drafts');
     expect(savedCall).toBeDefined();
   });
 
-  it('asks confirmation before overwriting an existing draft in content plan', async () => {
+  it('provides Studio entry actions in header and per-takeaway cards without overwriting bookmarks', async () => {
     const fetchMock = vi.fn().mockImplementation(async (url: string) => {
       if (url === '/api/posts/analyze') {
         return { ok: true, json: async () => makeAnatomy(true) };
       }
-      if (url === '/api/posts/saved') {
-        return { ok: true, json: async () => ({ savedPost: { id: 1, postId: 10 } }) };
+      if (url === '/api/posts/drafts') {
+        return { ok: true, json: async () => ({ draft: { id: 77 } }) };
       }
       throw new Error(`Unexpected fetch ${url}`);
     });
     vi.stubGlobal('fetch', fetchMock);
-    const confirmMock = vi.fn().mockReturnValue(false);
+    const confirmMock = vi.fn();
     vi.stubGlobal('confirm', confirmMock);
 
     mocks.aiRequest.mockResolvedValueOnce(
@@ -302,12 +302,14 @@ describe('PostAnalysisModal', () => {
     );
 
     fireEvent.click(screen.getByRole('button', { name: 'open-modal' }));
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Запустить AI-разбор' })).toBeDefined());
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Создать черновик в Студии' })).toBeDefined());
     fireEvent.click(screen.getByRole('button', { name: 'Запустить AI-разбор' }));
     await waitFor(() => expect(screen.getByRole('button', { name: 'В контент-план' })).toBeDefined());
+    expect(screen.getByRole('button', { name: 'В Студию' })).toBeDefined();
 
     fireEvent.click(screen.getByRole('button', { name: 'В контент-план' }));
-    expect(confirmMock).toHaveBeenCalledOnce();
-    expect(fetchMock.mock.calls.some(([u]) => u === '/api/posts/saved')).toBe(false);
+    await waitFor(() => expect(screen.getByRole('button', { name: 'В контент-плане' })).toBeDefined());
+    expect(confirmMock).not.toHaveBeenCalled();
+    expect(fetchMock.mock.calls.some(([u]) => u === '/api/posts/drafts')).toBe(true);
   });
 });
