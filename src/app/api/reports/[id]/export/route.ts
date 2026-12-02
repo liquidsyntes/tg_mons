@@ -2,7 +2,7 @@ import { logger } from '@/lib/logger';
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { extractRequestSession } from '@/lib/auth';
-import { AI_REPORT_TITLES } from '@/lib/ai-reports';
+import { AI_REPORT_TITLES, resolveReportChannelSubtitle } from '@/lib/ai-reports';
 import { renderAiReportErrorHtml, renderAiReportHtml } from '@/lib/ai-report-html';
 
 function errorResponse(kind: 'format' | 'render'): NextResponse {
@@ -37,7 +37,7 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
       html = renderAiReportHtml({
         type: report.type,
         content: report.content,
-        channelTitle: report.channel?.title || 'Глобальный отчет (Тренды)',
+        channelTitle: resolveReportChannelSubtitle(report),
         createdAt: report.createdAt,
         reportTitle: AI_REPORT_TITLES[report.type] || 'Отчет',
       });

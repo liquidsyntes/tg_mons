@@ -114,6 +114,7 @@ export function ReportsListClient({ reports }: Props) {
               case 'audience': return { Icon: Users, colorClass: 'text-emerald-400 bg-emerald-400/10', title: 'Анализ Целевой Аудитории' };
               case 'content-gap': return { Icon: Target, colorClass: 'text-cyan-400 bg-cyan-400/10', title: 'Упущенные темы (Content Gap)' };
               case 'persona': return { Icon: Sparkles, colorClass: 'text-rose-400 bg-rose-400/10', title: 'Психологический портрет' };
+              case 'post_analysis': return { Icon: FileText, colorClass: 'text-sky-400 bg-sky-400/10', title: 'Точечный разбор публикаций' };
               default: return { Icon: Layers, colorClass: 'text-violet-400 bg-violet-400/10', title: 'Сравнение с конкурентом' };
             }
           };

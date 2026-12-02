@@ -6,6 +6,7 @@ import { HelpPopover } from '@/components/help/HelpPopover';
 import { ReportsListClient } from '@/components/ReportsListClient';
 import { cookies } from 'next/headers';
 import { parseSessionCookieValue, SESSION_COOKIE_NAME } from '@/lib/auth';
+import { resolveReportChannelSubtitle } from '@/lib/ai-reports';
 
 export const revalidate = 0;
 
@@ -32,7 +33,7 @@ export default async function ReportsPage() {
     id: r.id,
     type: r.type,
     createdAt: r.createdAt.toISOString(),
-    channel: { title: r.channel?.title || 'Глобальный отчет (Тренды)' }
+    channel: { title: resolveReportChannelSubtitle(r) }
   }));
 
   return (

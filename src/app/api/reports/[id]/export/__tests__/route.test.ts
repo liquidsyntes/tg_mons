@@ -4,7 +4,11 @@ const mocks = vi.hoisted(() => ({ session: vi.fn(), report: vi.fn(), log: vi.fn(
 vi.mock('@/lib/auth', () => ({ extractRequestSession: mocks.session }));
 vi.mock('@/lib/prisma', () => ({ prisma: { aiReport: { findUnique: mocks.report } } }));
 vi.mock('@/lib/logger', () => ({ logger: { error: mocks.log } }));
-vi.mock('@/lib/ai-reports', () => ({ AI_REPORT_TITLES: { summary: 'Контент-анализ', persona: 'Психологический портрет' } }));
+vi.mock('@/lib/ai-reports', () => ({
+  AI_REPORT_TITLES: { summary: 'Контент-анализ', persona: 'Психологический портрет' },
+  resolveReportChannelSubtitle: (report: { channel?: { title: string } | null }) =>
+    report.channel?.title || 'Глобальный отчет (Тренды)',
+}));
 
 import { GET } from '../route';
 

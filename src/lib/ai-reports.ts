@@ -14,7 +14,8 @@ export type AiReportType =
   | 'persona'
   | 'super_report'
   | 'content-gap'
-  | 'metrics_explainer';
+  | 'metrics_explainer'
+  | 'post_analysis';
 
 export const AI_REPORT_TITLES: Readonly<Record<string, string>> = {
   metrics_explainer: 'Разбор показателей канала (SMM)',
@@ -27,7 +28,42 @@ export const AI_REPORT_TITLES: Readonly<Record<string, string>> = {
   audience: 'Анализ Целевой Аудитории',
   'content-gap': 'Упущенные темы (Content Gap)',
   persona: 'Психологический портрет',
+  post_analysis: 'Точечный разбор публикаций',
 } satisfies Record<AiReportType, string>;
+
+export function resolveReportChannelSubtitle(report: {
+  type: string;
+  channel?: { title: string } | null;
+  content?: string | null;
+}): string {
+  if (report.channel?.title) {
+    return report.channel.title;
+  }
+  if (report.type === 'post_analysis') {
+    if (report.content) {
+      try {
+        const parsed: unknown = JSON.parse(report.content);
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed) && 'meta' in parsed) {
+          const meta = (parsed as { meta?: unknown }).meta;
+          if (meta && typeof meta === 'object' && !Array.isArray(meta) && 'channelTitles' in meta) {
+            const titles = (meta as { channelTitles?: unknown }).channelTitles;
+            if (Array.isArray(titles)) {
+              const valid = titles.filter((item): item is string => typeof item === 'string' && item.trim().length > 0);
+              if (valid.length > 0) {
+                const head = valid.slice(0, 3).join(', ');
+                return valid.length > 3 ? `Подборка: ${head} (+${valid.length - 3})` : `Подборка: ${head}`;
+              }
+            }
+          }
+        }
+      } catch {
+        // Ignore unparseable report content and use neutral fallback.
+      }
+    }
+    return 'Подборка публикаций';
+  }
+  return 'Глобальный отчет (Тренды)';
+}
 
 export interface TimestampedPost {
   publishedAt: Date;

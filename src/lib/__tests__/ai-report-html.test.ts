@@ -42,6 +42,7 @@ describe('AI report HTML export', () => {
     ['persona', { summary: '<script>bad()</script>', psychologicalTraits: { strengths: ['Сила'] } }, '&lt;script&gt;bad()&lt;/script&gt;'],
     ['metrics_explainer', { overallVerdict: { headline: '<img src=x>' }, metricsBreakdown: [] }, '&lt;img src=x&gt;'],
     ['content-gap', { summary: 'Темы', missingTopics: [{ topic: 'Тема', competitorChannels: ['<b>Канал</b>'] }] }, '&lt;b&gt;Канал&lt;/b&gt;'],
+    ['post_analysis', { analysis: { verdict: '<script>x()</script>', performanceSummary: 'OK', postBreakdowns: [{ postId: 1, hookMechanism: '<b>Хук</b>', quote: 'Цитата', structureFlow: 'Поток', triggers: ['<i>Т</i>'], weaknesses: [] }], comparativeSynthesis: null, takeaways: [{ referencePostId: 1, headline: '<u>Идея</u>', format: 'Пост', hook: 'Старт', outline: 'План' }] }, meta: { postIds: [1], channelIds: [1], channelTitles: ['Канал'], generatedAt: '2026-11-20T10:00:00Z', myChannelTitle: null } }, '&lt;b&gt;Хук&lt;/b&gt;'],
     ['compare', { comparisonTable: [{ parameter: '<i>Параметр</i>', myChannel: 'Да' }] }, '&lt;i&gt;Параметр&lt;/i&gt;'],
   ] as const)('renders and escapes %s', (type, data, expected) => {
     const html = render(type, data);

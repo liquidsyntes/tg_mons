@@ -11,6 +11,7 @@ import { AIAudienceReport } from '@/components/AIAudienceReport';
 import { AIContentGapReport } from '@/components/AIContentGapReport';
 import { AIMetricsExplainerReport } from '@/components/AIMetricsExplainerReport';
 import { AIPersonaReport } from '@/components/channel/AIPersonaReport';
+import { AIPostAnalysisReport } from '@/components/AIPostAnalysisReport';
 import { GenerateActionPlanButton } from '@/components/GenerateActionPlanButton';
 import { ArrowLeft, Calendar, Download } from 'lucide-react';
 import Link from 'next/link';
@@ -19,7 +20,7 @@ import { ru } from 'date-fns/locale';
 import { cookies } from 'next/headers';
 import { parseSessionCookieValue, SESSION_COOKIE_NAME } from '@/lib/auth';
 import { findUserMyChannel } from '@/lib/user-channels';
-import { AI_REPORT_TITLES } from '@/lib/ai-reports';
+import { AI_REPORT_TITLES, resolveReportChannelSubtitle } from '@/lib/ai-reports';
 
 export default async function ReportDetailPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
@@ -51,7 +52,7 @@ export default async function ReportDetailPage({ params }: { params: Promise<{ i
     parsedData = null;
   }
 
-  const channelTitle = report.channel?.title || 'Глобальный отчет (Тренды)';
+  const channelTitle = resolveReportChannelSubtitle(report);
 
   return (
     <div className="min-h-screen flex flex-col bg-background text-slate-100">
@@ -130,6 +131,8 @@ export default async function ReportDetailPage({ params }: { params: Promise<{ i
                 <AIContentGapReport data={parsedData} />
               ) : report.type === 'persona' ? (
                 <AIPersonaReport data={parsedData} />
+              ) : report.type === 'post_analysis' ? (
+                <AIPostAnalysisReport data={parsedData} />
               ) : (
                 <AICompareReport 
                   data={parsedData} 
@@ -139,7 +142,7 @@ export default async function ReportDetailPage({ params }: { params: Promise<{ i
               )}
             </div>
 
-            {report.type !== 'action_plan' && report.type !== 'trend' && report.type !== 'audience' && report.type !== 'persona' && parsedData && (
+            {report.type !== 'action_plan' && report.type !== 'trend' && report.type !== 'audience' && report.type !== 'persona' && report.type !== 'post_analysis' && parsedData && (
               <div className="flex justify-center border-t border-border/50 pt-8 mt-8">
                 <GenerateActionPlanButton reportId={report.id} />
               </div>

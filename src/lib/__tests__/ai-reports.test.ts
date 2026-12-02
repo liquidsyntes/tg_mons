@@ -15,9 +15,11 @@ vi.mock('../logger', () => ({
 }));
 
 import {
+  AI_REPORT_TITLES,
   buildChannelContentSummaryPrompt,
   formatTimestampedPosts,
   handleAiRouteError,
+  resolveReportChannelSubtitle,
 } from '../ai-reports';
 import { parseStatsPeriod } from '../metrics/format';
 import { OpenRouterTransportError } from '../openrouter';
@@ -67,6 +69,31 @@ describe('ai-reports helpers', () => {
     const resUnknown = handleAiRouteError('unexpected');
     expect(resUnknown.status).toBe(500);
     expect(await resUnknown.json()).toEqual({ error: 'Внутренняя ошибка сервера' });
+  });
+
+  it('resolves subtitle for single, cross-channel post_analysis and trend reports', () => {
+    expect(AI_REPORT_TITLES.post_analysis).toBe('Точечный разбор публикаций');
+    expect(
+      resolveReportChannelSubtitle({
+        type: 'post_analysis',
+        channel: { title: 'Канал 1' },
+        content: '{}',
+      }),
+    ).toBe('Канал 1');
+    expect(
+      resolveReportChannelSubtitle({
+        type: 'post_analysis',
+        channel: null,
+        content: JSON.stringify({ meta: { channelTitles: ['Канал А', 'Канал Б'] } }),
+      }),
+    ).toBe('Подборка: Канал А, Канал Б');
+    expect(
+      resolveReportChannelSubtitle({
+        type: 'trend',
+        channel: null,
+        content: '{}',
+      }),
+    ).toBe('Глобальный отчет (Тренды)');
   });
 });
 

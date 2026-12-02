@@ -3,6 +3,7 @@ import type { AICompareData } from '@/components/AICompareReport';
 import type { AIAudienceData } from '@/components/AIAudienceReport';
 import type { AIContentGapData } from '@/components/AIContentGapReport';
 import type { AIMetricsExplainerData } from '@/components/AIMetricsExplainerReport';
+import type { PostAnalysisAiResult, PostAnalysisReportMeta } from '@/lib/types';
 
 export function downloadMarkdown(content: string, filename: string): void {
   const blob = new Blob([content], { type: 'text/markdown;charset=utf-8' });
@@ -213,4 +214,62 @@ ${priorities
   )
   .join('\n\n')}
   `.trim();
+}
+
+export function aiPostAnalysisToMarkdown(
+  data: PostAnalysisAiResult | null,
+  meta?: PostAnalysisReportMeta | null,
+): string {
+  if (!data) return '';
+  const channelsLine = meta?.channelTitles?.length
+    ? `**Каналы:** ${meta.channelTitles.join(', ')}\n`
+    : '';
+  const synthesisSection = data.comparativeSynthesis
+    ? [
+        '## Сравнительный синтез',
+        data.comparativeSynthesis.leaderPostId !== null
+          ? `- **Лидер подборки:** пост #${data.comparativeSynthesis.leaderPostId}`
+          : '',
+        `- **Общий паттерн:** ${data.comparativeSynthesis.sharedPattern}`,
+        `- **За счёт чего сработал лидер:** ${data.comparativeSynthesis.keyDifference}`,
+      ]
+        .filter(Boolean)
+        .join('\n')
+    : '';
+
+  const breakdownsSection = data.postBreakdowns
+    .map((item) =>
+      [
+        `### Пост #${item.postId}`,
+        `- **Механика хука:** ${item.hookMechanism}`,
+        item.quote ? `> «${item.quote}»` : '',
+        `- **Удержание и структура:** ${item.structureFlow}`,
+        item.triggers.length > 0 ? `- **Триггеры:** ${item.triggers.join(', ')}` : '',
+        item.weaknesses.length > 0 ? `- **Слабые места:** ${item.weaknesses.join('; ')}` : '',
+      ]
+        .filter(Boolean)
+        .join('\n'),
+    )
+    .join('\n\n');
+
+  const takeawaysSection = data.takeaways
+    .map(
+      (item, idx) =>
+        `### ${idx + 1}. ${item.headline} (${item.format})\n` +
+        `- **Опорный пост:** #${item.referencePostId}\n` +
+        `- **Заход:** ${item.hook}\n` +
+        `${item.outline}`,
+    )
+    .join('\n\n');
+
+  return [
+    '# Точечный разбор публикаций',
+    `${channelsLine}**Вердикт:** ${data.verdict}\n\n**Сводка по метрикам:** ${data.performanceSummary}`,
+    synthesisSection,
+    `## Разбор механики по постам\n${breakdownsSection}`,
+    `## Что забрать в свой канал\n${takeawaysSection}`,
+  ]
+    .filter(Boolean)
+    .join('\n\n')
+    .trim();
 }

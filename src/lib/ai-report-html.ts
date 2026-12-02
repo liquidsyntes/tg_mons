@@ -376,6 +376,56 @@ export function renderAiReportHtml({ type, content, channelTitle, createdAt, rep
           </div>
         </div>
       `;
+    } else if (type === 'post_analysis') {
+      const analysis =
+        parsedData && typeof parsedData === 'object' && 'analysis' in parsedData && parsedData.analysis && typeof parsedData.analysis === 'object'
+          ? (parsedData.analysis as Record<string, unknown>)
+          : (parsedData as Record<string, unknown>);
+      const breakdowns = Array.isArray(analysis.postBreakdowns) ? (analysis.postBreakdowns as Array<Record<string, unknown>>) : [];
+      const takeaways = Array.isArray(analysis.takeaways) ? (analysis.takeaways as Array<Record<string, unknown>>) : [];
+      const synth = analysis.comparativeSynthesis && typeof analysis.comparativeSynthesis === 'object'
+        ? (analysis.comparativeSynthesis as Record<string, unknown>)
+        : null;
+      contentHtml = `
+        <div class="bg-[#07111f] rounded-3xl p-6 border border-[#1b3552] text-[#edf4fb] space-y-6">
+          <div class="p-4 rounded-2xl bg-[#0d1c2f] border border-[#1b3552] space-y-2">
+            <div class="text-xs uppercase font-bold text-sky-400">Редакционный вердикт</div>
+            <div class="text-base font-bold text-white">${analysis.verdict || ''}</div>
+            <p class="text-sm text-[#91a6bc]">${analysis.performanceSummary || ''}</p>
+          </div>
+          ${synth ? `
+            <div class="p-4 rounded-2xl bg-purple-950/20 border border-purple-500/30 space-y-1">
+              <div class="text-xs uppercase font-bold text-purple-300">Сравнительный синтез</div>
+              <p class="text-sm"><strong>Общий паттерн:</strong> ${synth.sharedPattern || ''}</p>
+              <p class="text-sm"><strong>Ключевое отличие лидера:</strong> ${synth.keyDifference || ''}</p>
+            </div>
+          ` : ''}
+          <h3 class="text-xl font-bold text-white">Разбор по постам</h3>
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+            ${breakdowns.map((item) => `
+              <div class="bg-[#0d1c2f] border border-[#1b3552] rounded-2xl p-5 space-y-2">
+                <div class="text-xs font-mono text-sky-400">Пост #${item.postId ?? ''}</div>
+                <p class="text-sm"><strong>Хук:</strong> ${item.hookMechanism || ''}</p>
+                ${item.quote ? `<div class="italic text-xs bg-slate-800/70 p-3 rounded">«${item.quote}»</div>` : ''}
+                <p class="text-sm text-[#91a6bc]"><strong>Структура:</strong> ${item.structureFlow || ''}</p>
+                ${Array.isArray(item.triggers) && item.triggers.length ? `<div class="text-xs text-emerald-300">Триггеры: ${item.triggers.join(', ')}</div>` : ''}
+                ${Array.isArray(item.weaknesses) && item.weaknesses.length ? `<div class="text-xs text-rose-300">Слабые места: ${item.weaknesses.join('; ')}</div>` : ''}
+              </div>
+            `).join('')}
+          </div>
+          <h3 class="text-xl font-bold text-white">Идеи для адаптации</h3>
+          <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+            ${takeaways.map((item) => `
+              <div class="bg-[#0d1c2f] border border-[#1b3552] rounded-2xl p-4 space-y-2">
+                <div class="text-xs text-amber-400 uppercase font-bold">${item.format || ''}</div>
+                <div class="font-bold text-white">${item.headline || ''}</div>
+                <div class="text-xs text-sky-200">${item.hook || ''}</div>
+                <div class="text-xs text-[#91a6bc]">${item.outline || ''}</div>
+              </div>
+            `).join('')}
+          </div>
+        </div>
+      `;
     } else {
       contentHtml = `
         <div class="bg-[#07111f] rounded-3xl p-6 border border-[#231b52] text-[#edf4fb]">
