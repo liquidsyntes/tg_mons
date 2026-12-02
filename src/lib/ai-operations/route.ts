@@ -5,6 +5,16 @@ import { verifyBearerToken } from '../auth';
 import { prisma } from '../prisma';
 import { logger } from '../logger';
 import { AiOperationError, canonicalHash, operationContext, reserveOperation } from './store';
+import { parseAnalyzePostIds } from '../metrics/post-anatomy';
+
+const MAX_POST_ACCESS_CHECK = 20;
+
+function validateKindPayload(kind: string, body: Record<string, unknown>): string | null {
+  if (kind === 'post-analysis' && parseAnalyzePostIds(body.postIds) === null) {
+    return 'Выберите от 1 до 5 публикаций для AI-разбора';
+  }
+  return null;
+}
 
 export async function checkOperationAccess(userId: number | null, body: Record<string,unknown>): Promise<boolean> {
   if (userId===null) return true;
@@ -14,6 +24,37 @@ export async function checkOperationAccess(userId: number | null, body: Record<s
   }
   for (const id of [body.reportId,body.reportId1,body.reportId2].filter(v=>v!==undefined).map(Number)) {
     if (!Number.isSafeInteger(id) || !await prisma.aiReport.findFirst({where:{id,userId}})) return false;
+  }
+  if (body.postId !== undefined || body.postIds !== undefined) {
+    const rawPostIds: unknown[] = [
+      ...(body.postId !== undefined ? [body.postId] : []),
+      ...(body.postIds !== undefined
+        ? Array.isArray(body.postIds)
+          ? body.postIds
+          : [NaN]
+        : []),
+    ];
+    if (rawPostIds.length === 0) return false;
+    const uniquePostIds: number[] = [];
+    const seen = new Set<number>();
+    for (const raw of rawPostIds) {
+      if (typeof raw !== 'number' || !Number.isSafeInteger(raw) || raw <= 0) return false;
+      if (!seen.has(raw)) {
+        seen.add(raw);
+        uniquePostIds.push(raw);
+      }
+    }
+    if (uniquePostIds.length > MAX_POST_ACCESS_CHECK) return false;
+    const accessibleCount = await prisma.post.count({
+      where: {
+        id: { in: uniquePostIds },
+        channel: {
+          isActive: true,
+          userChannels: { some: { userId, isActive: true } },
+        },
+      },
+    });
+    if (accessibleCount !== uniquePostIds.length) return false;
   }
   return true;
 }
@@ -26,6 +67,8 @@ export function withAiOperation(kind: string, handler: (request: NextRequest)=>P
       const parsed: unknown = raw ? JSON.parse(raw) : {};
       if (!parsed || typeof parsed!=='object' || Array.isArray(parsed)) return NextResponse.json({error:'Некорректные параметры'}, {status:400});
       const body = parsed as Record<string,unknown>;
+      const payloadError = validateKindPayload(kind, body);
+      if (payloadError) return NextResponse.json({ error: payloadError }, { status: 400 });
       if (!await checkOperationAccess(auth.userId,body)) return NextResponse.json({error:'Нет доступа к исходным данным'}, {status:403});
       if(kind==='persona' && auth.role!=='ADMIN') return NextResponse.json({error:'Доступно только администратору'},{status:403});
       const access = auth.userId === null ? [] : await prisma.userChannel.findMany({where:{userId:auth.userId},select:{channelId:true,isActive:true,isMine:true},orderBy:{channelId:'asc'}});

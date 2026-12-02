@@ -1,11 +1,11 @@
 import {it,expect,vi,beforeEach} from 'vitest';
 import {NextRequest,NextResponse} from 'next/server';
-const mocks=vi.hoisted(()=>({auth:vi.fn(),channel:vi.fn(),channels:vi.fn(),report:vi.fn(),reserve:vi.fn(),update:vi.fn(),count:vi.fn()}));
+const mocks=vi.hoisted(()=>({auth:vi.fn(),channel:vi.fn(),channels:vi.fn(),report:vi.fn(),postCount:vi.fn(),reserve:vi.fn(),update:vi.fn(),count:vi.fn()}));
 vi.mock('@/lib/auth',()=>({verifyBearerToken:mocks.auth}));
-vi.mock('@/lib/prisma',()=>({prisma:{userChannel:{findUnique:mocks.channel,findMany:mocks.channels},aiReport:{findFirst:mocks.report},aiOperation:{updateMany:mocks.update},aiProviderCall:{count:mocks.count}}}));
+vi.mock('@/lib/prisma',()=>({prisma:{userChannel:{findUnique:mocks.channel,findMany:mocks.channels},aiReport:{findFirst:mocks.report},post:{count:mocks.postCount},aiOperation:{updateMany:mocks.update},aiProviderCall:{count:mocks.count}}}));
 vi.mock('../store',async original=>({...await original<typeof import('../store')>(),reserveOperation:mocks.reserve}));
 import {withAiOperation} from '../route';
-beforeEach(()=>{vi.clearAllMocks();mocks.auth.mockResolvedValue({authorized:true,userId:1,role:'USER'});mocks.channel.mockResolvedValue({});mocks.channels.mockResolvedValue([{channelId:1,isActive:true,isMine:false}]);mocks.count.mockResolvedValue(0);mocks.update.mockResolvedValue({count:1});});
+beforeEach(()=>{vi.clearAllMocks();mocks.auth.mockResolvedValue({authorized:true,userId:1,role:'USER'});mocks.channel.mockResolvedValue({});mocks.channels.mockResolvedValue([{channelId:1,isActive:true,isMine:false}]);mocks.postCount.mockResolvedValue(0);mocks.count.mockResolvedValue(0);mocks.update.mockResolvedValue({count:1});});
 const request=(body:unknown={channelId:1})=>new NextRequest('http://localhost/api/ai/summary',{method:'POST',headers:{'Idempotency-Key':'abcdefgh'},body:JSON.stringify(body)});
 it('returns stored results without rerunning the handler and checks source access first',async()=>{
  const handler=vi.fn().mockResolvedValue(NextResponse.json({summary:'new'}));
@@ -42,4 +42,19 @@ it('does not invoke a handler when admission cannot be recorded',async()=>{
  const handler=vi.fn();
  expect((await withAiOperation('summary',handler)(request())).status).toBe(503);
  expect(handler).not.toHaveBeenCalled();
+});
+it('validates postIds before reserving and enforces post UserChannel access for post-analysis',async()=>{
+ const handler=vi.fn().mockResolvedValue(NextResponse.json({analysis:{}}));
+ expect((await withAiOperation('post-analysis',handler)(request({postIds:[]}))).status).toBe(400);
+ expect((await withAiOperation('post-analysis',handler)(request({postIds:[1,2,3,4,5,6]}))).status).toBe(400);
+ expect(mocks.reserve).not.toHaveBeenCalled();
+
+ mocks.postCount.mockResolvedValueOnce(1);
+ expect((await withAiOperation('post-analysis',handler)(request({postIds:[10,20]}))).status).toBe(403);
+ expect(mocks.reserve).not.toHaveBeenCalled();
+
+ mocks.postCount.mockResolvedValueOnce(2);
+ mocks.reserve.mockResolvedValueOnce({created:true,operation:{id:'op2',key:'abcdefgh',status:'RUNNING'}});
+ expect((await withAiOperation('post-analysis',handler)(request({postIds:[10,20]}))).status).toBe(200);
+ expect(handler).toHaveBeenCalledTimes(1);
 });
