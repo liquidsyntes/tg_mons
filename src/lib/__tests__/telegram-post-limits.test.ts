@@ -6,6 +6,7 @@ import {
   inspectTelegramPostText,
   isSafeTelegramHref,
   parseTelegramHtmlToAst,
+  telegramHtmlToMarkdown,
   wrapTextSelectionWithTag,
 } from '../telegram-post-limits';
 
@@ -82,5 +83,14 @@ describe('telegram-post-limits', () => {
 
     const empty = wrapTextSelectionWithTag('Начало ', 7, 7, '<i>', '</i>');
     expect(empty.nextText).toBe('Начало <i>текст</i>');
+  });
+
+  it('converts Telegram HTML AST into Markdown cleanly', () => {
+    const md = telegramHtmlToMarkdown(
+      '<b>Заголовок</b>\n<i>Курсив</i> и <tg-spoiler>тайна</tg-spoiler>\n<blockquote>Строка 1\nСтрока 2</blockquote>\n<a href="https://t.me/demo">Канал</a>',
+    );
+    expect(md).toBe(
+      '**Заголовок**\n*Курсив* и ||тайна||\n> Строка 1\n> Строка 2\n[Канал](https://t.me/demo)',
+    );
   });
 });

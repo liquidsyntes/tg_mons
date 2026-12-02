@@ -267,3 +267,49 @@ export function wrapTextSelectionWithTag(
   const selectionEnd = selectionStart + selected.length;
   return { nextText, selectionStart, selectionEnd };
 }
+
+function astNodesToMarkdown(nodes: readonly TelegramHtmlNode[]): string {
+  return nodes
+    .map(node => {
+      if (node.type === 'text') return node.text;
+      const inner = astNodesToMarkdown(node.children);
+      switch (node.tag) {
+        case 'b':
+        case 'strong':
+          return `**${inner}**`;
+        case 'i':
+        case 'em':
+          return `*${inner}*`;
+        case 'u':
+        case 'ins':
+          return `__${inner}__`;
+        case 's':
+        case 'strike':
+        case 'del':
+          return `~~${inner}~~`;
+        case 'code':
+          return `\`${inner}\``;
+        case 'pre':
+          return `\n\`\`\`\n${inner.replace(/^`|`$/g, '')}\n\`\`\`\n`;
+        case 'blockquote':
+          return inner
+            .split(/\r?\n/)
+            .map(line => `> ${line}`)
+            .join('\n');
+        case 'tg-spoiler':
+          return `||${inner}||`;
+        case 'a':
+          return node.href ? `[${inner}](${node.href})` : inner;
+        default:
+          return inner;
+      }
+    })
+    .join('');
+}
+
+export function telegramHtmlToMarkdown(html: string): string {
+  const normalized = typeof html === 'string' ? html : '';
+  if (!normalized.trim()) return '';
+  const { nodes } = parseTelegramHtmlToAst(normalized);
+  return astNodesToMarkdown(nodes).trim();
+}
