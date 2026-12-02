@@ -165,6 +165,24 @@ export function parseTelegramBotUpdate(update: TelegramBotUpdate): ParsedBotComm
           rawCommand: `/${command}`,
         };
       }
+      case 'drafts':
+      case 'plan':
+        return {
+          type: 'drafts',
+          chatId,
+          target: rawArg || null,
+          rawCommand: `/${command}`,
+        };
+      case 'preview':
+      case 'draft': {
+        const cleanId = firstArg.replace(/^#/, '');
+        return {
+          type: 'preview',
+          chatId,
+          target: /^[1-9]\d*$/.test(cleanId) ? cleanId : null,
+          rawCommand: `/${command}`,
+        };
+      }
       default:
         return {
           type: 'unknown',

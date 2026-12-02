@@ -1,4 +1,5 @@
 import type { SyncStatus } from '@prisma/client';
+import type { TelegramPreviewResult } from '../telegram-preview';
 import type { DailyDigestSummary } from '../types';
 
 export type TelegramBotCommandType =
@@ -11,6 +12,8 @@ export type TelegramBotCommandType =
   | 'events'
   | 'event'
   | 'dismiss'
+  | 'drafts'
+  | 'preview'
   | 'unknown';
 
 export interface TelegramChatRef {
@@ -140,6 +143,17 @@ export interface DismissEventCommandResult {
   title?: string;
 }
 
+export interface BotDraftSummaryItem {
+  id: number;
+  title: string | null;
+  draftText: string;
+  status: string;
+  targetFormat: string;
+  plannedFor: Date | null;
+  updatedAt: Date;
+  referencesCount: number;
+}
+
 export interface TelegramBotCommandDeps {
   now?: () => Date;
   appBaseUrl?: string;
@@ -153,4 +167,6 @@ export interface TelegramBotCommandDeps {
   onAddChannel?: (target: string, userId: number | null) => Promise<AddChannelCommandResult>;
   listUserEvents?: (userId: number | null) => Promise<BotEventItem[]>;
   onDismissEvent?: (eventId: number, userId: number | null) => Promise<DismissEventCommandResult>;
+  listUserDrafts?: (userId: number, filter: string | null) => Promise<BotDraftSummaryItem[]>;
+  sendDraftPreview?: (userId: number, chatId: string, draftId: number) => Promise<TelegramPreviewResult>;
 }

@@ -1,5 +1,6 @@
 import { buildDailyDigest, formatDailyDigest } from '../digest';
 import { filterEvents } from '../events/calendar';
+import { isStrictPrivateTelegramChatId } from '../telegram-preview';
 import { formatNumber as formatRuNumber } from '../utils';
 import type {
   BotEventItem,
@@ -11,6 +12,7 @@ import {
   buildHelpMessage,
   buildUnauthorizedMessage,
   formatChannelCardReply,
+  formatDraftsListReply,
   formatEventDetailReply,
   formatEventsListReply,
   formatStatusReply,
@@ -24,8 +26,10 @@ import {
   defaultGetDigestExtras,
   defaultGetLatestSyncJob,
   defaultGetUserStatusSummary,
+  defaultListUserDrafts,
   defaultListUserEvents,
   defaultResolveAccess,
+  defaultSendDraftPreview,
 } from './queries';
 
 /** Handles a parsed Telegram bot command with authorization checks and returns the text reply. */
@@ -159,6 +163,32 @@ export async function handleTelegramBotCommand(
       }
       const titlePart = result.title ? ` («${result.title}»)` : '';
       return `🗑 Мероприятие #${result.eventId}${titlePart} скрыто из вашей афиши.`;
+    }
+
+    case 'drafts': {
+      if (!isStrictPrivateTelegramChatId(command.chatId) || access.userId === null) {
+        return '🔒 Команда /drafts доступна только в личном чате с ботом для пользовательского аккаунта.';
+      }
+      const listDrafts = deps.listUserDrafts ?? defaultListUserDrafts;
+      const drafts = await listDrafts(access.userId, command.target);
+      return formatDraftsListReply(drafts, appBaseUrl);
+    }
+
+    case 'preview': {
+      if (!isStrictPrivateTelegramChatId(command.chatId) || access.userId === null) {
+        return '🔒 Команда /preview разрешена только в личном чате с ботом для пользовательского аккаунта.';
+      }
+      if (!command.target) {
+        return 'Укажите ID черновика, например: /preview 12 (список ID: /drafts).';
+      }
+      const draftId = Number(command.target);
+      const sendPreview = deps.sendDraftPreview ?? defaultSendDraftPreview;
+      const result = await sendPreview(access.userId, command.chatId, draftId);
+      if (!result.ok) {
+        return `⚠️ ${result.error}`;
+      }
+      // Two-step preview (header + clean HTML post) has already been delivered directly to this private chat.
+      return '';
     }
 
     case 'unknown':

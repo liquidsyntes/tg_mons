@@ -6,10 +6,12 @@ import {
   type CalendarEventInput,
 } from '../events/calendar';
 import { formatDurationMs } from '../ops';
+import { inspectTelegramPostText } from '../telegram-post-limits';
 import { getAppTimezone } from '../timezone';
 import { formatLocalePercent, formatNumber as formatRuNumber } from '../utils';
 import type {
   BotChannelCardData,
+  BotDraftSummaryItem,
   BotEventItem,
   BotLatestSyncJob,
   BotUserStatusSummary,
@@ -113,6 +115,8 @@ export function buildHelpMessage(chatId: string, userName: string | null): strin
     '/events [today|weekend|week|free|поиск] – афиша предстоящих мероприятий',
     '/event <id> – карточка мероприятия, источники и ссылка в Google Календарь',
     '/dismiss <id> – скрыть мероприятие из афиши',
+    '/drafts [ready|work|idea|all] – черновики контент-плана для Моего канала',
+    '/preview <id> – отправить тестовое HTML-превью черновика в этот чат',
     '/help – показать эту справку',
     '',
     'Также можно просто переслать пост из публичного канала или отправить ссылку вида https://t.me/channel.',
@@ -271,5 +275,49 @@ export function formatChannelCardReply(data: BotChannelCardData, appBaseUrl: str
   if (!data.isTrackedByUser && data.username) {
     lines.push('', `💡 Канал пока не добавлен в ваш список. Отправьте /add @${data.username}, чтобы отслеживать его.`);
   }
+  return lines.join('\n');
+}
+
+const DRAFT_STATUS_LABELS: Record<string, string> = {
+  ready: 'Готово',
+  in_progress: 'В работе',
+  idea: 'Идея',
+  published: 'Опубликовано',
+};
+
+export function formatDraftsListReply(
+  drafts: BotDraftSummaryItem[],
+  appBaseUrl: string,
+): string {
+  if (drafts.length === 0) {
+    return [
+      '📝 Подходящих черновиков в контент-плане пока нет.',
+      `Создайте пост с нуля или по референсам в Студии: ${appBaseUrl}/posts?saved=1&view=board`,
+    ].join('\n');
+  }
+
+  const lines: string[] = [
+    `📝 Ваши черновики для Моего канала (${drafts.length}):`,
+  ];
+
+  drafts.forEach((draft, idx) => {
+    const title = draft.title?.trim() || `Черновик #${draft.id}`;
+    const statusLabel = DRAFT_STATUS_LABELS[draft.status] ?? draft.status;
+    const format = draft.targetFormat === 'media' ? 'media' : 'text';
+    const inspection = inspectTelegramPostText(draft.draftText, format);
+    const slotText = draft.plannedFor ? `, слот ${formatTimestamp(draft.plannedFor)}` : '';
+    const refText = draft.referencesCount > 0 ? `, реф.: ${draft.referencesCount}` : ', с нуля';
+    lines.push(
+      '',
+      `${idx + 1}. [#${draft.id}] ${title} [${statusLabel}]`,
+      `   ${format === 'media' ? 'Медиа' : 'Текст'} ${inspection.visibleLength}/${inspection.limit} симв.${refText}${slotText}`,
+    );
+  });
+
+  lines.push(
+    '',
+    'Отправить тестовое превью в этот чат: /preview <id>',
+    `Студия в вебе: ${appBaseUrl}/posts?saved=1&view=board`,
+  );
   return lines.join('\n');
 }

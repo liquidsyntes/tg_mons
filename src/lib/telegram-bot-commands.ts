@@ -19,6 +19,7 @@ export type {
   BotEventMention,
   BotEventItem,
   DismissEventCommandResult,
+  BotDraftSummaryItem,
   TelegramBotCommandDeps,
 } from './telegram-bot/types';
 

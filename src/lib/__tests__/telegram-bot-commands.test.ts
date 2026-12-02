@@ -911,3 +911,131 @@ describe('parseEventsCommandFilter', () => {
     });
   });
 });
+
+describe('/drafts and /preview private bot commands', () => {
+  it('parses /drafts, /plan, /preview <id> and /draft <id>', () => {
+    expect(parseTelegramBotUpdate({
+      update_id: 50,
+      message: { chat: { id: 12345 }, text: '/drafts ready' },
+    })).toEqual({ type: 'drafts', chatId: '12345', target: 'ready', rawCommand: '/drafts' });
+
+    expect(parseTelegramBotUpdate({
+      update_id: 51,
+      message: { chat: { id: 12345 }, text: '/preview #42' },
+    })).toEqual({ type: 'preview', chatId: '12345', target: '42', rawCommand: '/preview' });
+
+    expect(parseTelegramBotUpdate({
+      update_id: 52,
+      message: { chat: { id: 12345 }, text: '/draft 17' },
+    })).toEqual({ type: 'preview', chatId: '12345', target: '17', rawCommand: '/draft' });
+  });
+
+  it('resolves private user via telegramSub when telegramChatId is absent', async () => {
+    mocks.userFindFirst
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce({
+        id: 77,
+        username: 'tg_user',
+        telegramName: 'Иван',
+        telegramUsername: 'ivan_tg',
+        role: 'USER',
+      });
+
+    const reply = await handleTelegramBotCommand({
+      type: 'help',
+      chatId: '987654',
+      target: null,
+      rawCommand: '/help',
+    });
+
+    expect(mocks.userFindFirst).toHaveBeenNthCalledWith(2, {
+      where: { telegramSub: '987654', accessStatus: 'ACTIVE' },
+      select: expect.any(Object),
+    });
+    expect(reply).toContain('/drafts');
+    expect(reply).toContain('/preview <id>');
+  });
+
+  it('blocks /drafts and /preview in non-private group chats or system admin sessions', async () => {
+    const groupDrafts = await handleTelegramBotCommand(
+      { type: 'drafts', chatId: '-100555666', target: null, rawCommand: '/drafts' },
+      { resolveAccess: async () => ({ authorized: true, userId: 7, userName: 'User', isSystemAdmin: false }) },
+    );
+    expect(groupDrafts).toContain('только в личном чате');
+
+    const groupPreview = await handleTelegramBotCommand(
+      { type: 'preview', chatId: '-100555666', target: '12', rawCommand: '/preview' },
+      { resolveAccess: async () => ({ authorized: true, userId: 7, userName: 'User', isSystemAdmin: false }) },
+    );
+    expect(groupPreview).toContain('только в личном чате');
+
+    const systemPreview = await handleTelegramBotCommand(
+      { type: 'preview', chatId: '12345', target: '12', rawCommand: '/preview' },
+      { resolveAccess: async () => ({ authorized: true, userId: null, userName: 'admin', isSystemAdmin: true }) },
+    );
+    expect(systemPreview).toContain('только в личном чате');
+  });
+
+  it('formats /drafts list and delivers /preview silently in private chat', async () => {
+    const listReply = await handleTelegramBotCommand(
+      { type: 'drafts', chatId: '12345', target: 'ready', rawCommand: '/drafts' },
+      {
+        resolveAccess: async () => ({ authorized: true, userId: 7, userName: 'Tester', isSystemAdmin: false }),
+        listUserDrafts: async () => [
+          {
+            id: 14,
+            title: 'Пятничный кейс',
+            draftText: '<b>Хук</b>\nТекст поста',
+            status: 'ready',
+            targetFormat: 'media',
+            plannedFor: new Date('2026-12-04T15:00:00.000Z'),
+            updatedAt: new Date('2026-12-02T10:00:00.000Z'),
+            referencesCount: 2,
+          },
+        ],
+      },
+    );
+    expect(listReply).toContain('[#14] Пятничный кейс [Готово]');
+    expect(listReply).toContain('Медиа 15/1024 симв., реф.: 2');
+    expect(listReply).toContain('/preview <id>');
+
+    const sendDraftPreview = vi.fn().mockResolvedValue({
+      ok: true,
+      chatIdMasked: '***2345',
+      messageId: 700,
+      inspection: {
+        rawLength: 10,
+        visibleLength: 10,
+        limit: 1024,
+        targetFormat: 'media',
+        remainingChars: 1014,
+        fitsLimit: true,
+        isValidHtml: true,
+        issues: [],
+      },
+    });
+    const okPreview = await handleTelegramBotCommand(
+      { type: 'preview', chatId: '12345', target: '14', rawCommand: '/preview' },
+      {
+        resolveAccess: async () => ({ authorized: true, userId: 7, userName: 'Tester', isSystemAdmin: false }),
+        sendDraftPreview,
+      },
+    );
+    expect(sendDraftPreview).toHaveBeenCalledWith(7, '12345', 14);
+    expect(okPreview).toBe('');
+
+    const failPreview = await handleTelegramBotCommand(
+      { type: 'preview', chatId: '12345', target: '99', rawCommand: '/preview' },
+      {
+        resolveAccess: async () => ({ authorized: true, userId: 7, userName: 'Tester', isSystemAdmin: false }),
+        sendDraftPreview: async () => ({
+          ok: false,
+          status: 404,
+          code: 'draft_not_found',
+          error: 'Черновик #99 не найден',
+        }),
+      },
+    );
+    expect(failPreview).toContain('Черновик #99 не найден');
+  });
+});

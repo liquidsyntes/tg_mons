@@ -5,11 +5,17 @@ import { isClearlyEventDigest } from '../events/digest';
 import { isSameEvent } from '../events/matching';
 import { calculateChannelMetrics } from '../metrics';
 import { runFraudAudit } from '../fraudDetector';
+import {
+  deliverDraftPreviewToPrivateChat,
+  isStrictPrivateTelegramChatId,
+  type TelegramPreviewResult,
+} from '../telegram-preview';
 import type {
   AddChannelCommandResult,
   AuthorizedBotAccess,
   BotChannelCardData,
   BotDigestExtras,
+  BotDraftSummaryItem,
   BotEventItem,
   BotEventMention,
   BotLatestSyncJob,
@@ -20,25 +26,37 @@ import type {
 const DAY_MS = 24 * 60 * 60 * 1000;
 const THIRTY_DAYS_MS = 30 * DAY_MS;
 
+const BOT_USER_SELECT = {
+  id: true,
+  username: true,
+  telegramName: true,
+  telegramUsername: true,
+  role: true,
+} as const;
+
 export async function defaultResolveAccess(chatId: string): Promise<AuthorizedBotAccess> {
   const normalized = normalizeTelegramChatId(chatId);
   if (!normalized) {
     return { authorized: false, userId: null, userName: null, isSystemAdmin: false };
   }
 
-  const user = await prisma.user.findFirst({
+  let user = await prisma.user.findFirst({
     where: {
       telegramChatId: normalized,
       accessStatus: 'ACTIVE',
     },
-    select: {
-      id: true,
-      username: true,
-      telegramName: true,
-      telegramUsername: true,
-      role: true,
-    },
+    select: BOT_USER_SELECT,
   });
+
+  if (!user && isStrictPrivateTelegramChatId(normalized)) {
+    user = await prisma.user.findFirst({
+      where: {
+        telegramSub: normalized,
+        accessStatus: 'ACTIVE',
+      },
+      select: BOT_USER_SELECT,
+    });
+  }
 
   if (user) {
     return {
@@ -483,4 +501,108 @@ export async function defaultDismissEvent(
   }
 
   return { status: 'dismissed', eventId: event.id, title: event.title };
+}
+
+const DRAFT_PRIORITY: Record<string, number> = {
+  ready: 0,
+  in_progress: 1,
+  idea: 2,
+  published: 3,
+};
+
+function parseDraftFilterStatus(filter: string | null): string | null {
+  const normalized = (filter ?? '').trim().toLowerCase();
+  if (!normalized) return null;
+  if (normalized === 'ready' || normalized === 'готово') return 'ready';
+  if (normalized === 'work' || normalized === 'in_progress' || normalized === 'работа') return 'in_progress';
+  if (normalized === 'idea' || normalized === 'идея' || normalized === 'идеи') return 'idea';
+  if (normalized === 'published' || normalized === 'опубликовано') return 'published';
+  if (normalized === 'all' || normalized === 'все') return 'all';
+  return null;
+}
+
+export async function defaultListUserDrafts(
+  userId: number,
+  filter: string | null,
+): Promise<BotDraftSummaryItem[]> {
+  if (typeof prisma.postDraft?.findMany !== 'function') return [];
+  const parsedFilter = parseDraftFilterStatus(filter);
+  const where: Prisma.PostDraftWhereInput =
+    parsedFilter === 'all'
+      ? { userId }
+      : parsedFilter !== null
+        ? { userId, status: parsedFilter }
+        : { userId, status: { not: 'published' } };
+
+  const rows = await prisma.postDraft.findMany({
+    where,
+    orderBy: [{ updatedAt: 'desc' }, { id: 'desc' }],
+    take: 30,
+    select: {
+      id: true,
+      title: true,
+      draftText: true,
+      status: true,
+      targetFormat: true,
+      plannedFor: true,
+      updatedAt: true,
+      _count: { select: { references: true } },
+    },
+  });
+
+  return rows
+    .sort((a, b) => {
+      const rankDiff = (DRAFT_PRIORITY[a.status] ?? 9) - (DRAFT_PRIORITY[b.status] ?? 9);
+      if (rankDiff !== 0) return rankDiff;
+      return b.updatedAt.getTime() - a.updatedAt.getTime();
+    })
+    .slice(0, 10)
+    .map(row => ({
+      id: row.id,
+      title: row.title,
+      draftText: row.draftText,
+      status: row.status,
+      targetFormat: row.targetFormat,
+      plannedFor: row.plannedFor,
+      updatedAt: row.updatedAt,
+      referencesCount: row._count.references,
+    }));
+}
+
+export async function defaultSendDraftPreview(
+  userId: number,
+  chatId: string,
+  draftId: number,
+): Promise<TelegramPreviewResult> {
+  if (!isStrictPrivateTelegramChatId(chatId)) {
+    return {
+      ok: false,
+      status: 403,
+      code: 'non_private_chat',
+      error: 'Команда /preview разрешена только в личном чате с ботом.',
+    };
+  }
+  const draft =
+    typeof prisma.postDraft?.findFirst === 'function'
+      ? await prisma.postDraft.findFirst({
+          where: { id: draftId, userId },
+          select: { id: true, title: true, draftText: true, targetFormat: true },
+        })
+      : null;
+
+  if (!draft) {
+    return {
+      ok: false,
+      status: 404,
+      code: 'draft_not_found',
+      error: `Черновик #${draftId} не найден. Список доступных: /drafts.`,
+    };
+  }
+
+  return deliverDraftPreviewToPrivateChat({
+    chatId,
+    title: draft.title,
+    draftText: draft.draftText,
+    targetFormat: draft.targetFormat === 'media' ? 'media' : 'text',
+  });
 }
