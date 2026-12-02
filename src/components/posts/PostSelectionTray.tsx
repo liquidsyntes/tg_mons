@@ -1,7 +1,7 @@
 'use client';
 
 import React from 'react';
-import { BarChart2, Trash2, X } from 'lucide-react';
+import { BarChart2, Trash2, Wand2, X } from 'lucide-react';
 import { usePostSelection } from './PostSelectionContext';
 
 export function PostSelectionTray() {
@@ -13,10 +13,12 @@ export function PostSelectionTray() {
     clearSelection,
     dismissNotice,
     activeAnalysisPostIds,
+    studioSession,
     openAnalysis,
+    openStudioWithSelection,
   } = usePostSelection();
 
-  if (selectedPosts.length === 0 || activeAnalysisPostIds !== null) {
+  if (selectedPosts.length === 0 || activeAnalysisPostIds !== null || studioSession !== null) {
     return null;
   }
 
@@ -59,6 +61,14 @@ export function PostSelectionTray() {
           >
             <Trash2 className="w-3.5 h-3.5" />
             <span>Очистить</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => openStudioWithSelection(selectedPosts.map((item) => item.id))}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-accent/60 bg-accent/15 px-3 py-1.5 text-xs font-semibold text-accent hover:bg-accent/25 transition-colors"
+          >
+            <Wand2 className="w-3.5 h-3.5" />
+            <span>В студию ({selectedPosts.length})</span>
           </button>
           <button
             type="button"

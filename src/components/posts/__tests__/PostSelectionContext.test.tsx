@@ -11,6 +11,10 @@ vi.mock('../PostAnalysisModal', () => ({
   PostAnalysisModal: () => null,
 }));
 
+vi.mock('../PostStudioModal', () => ({
+  PostStudioModal: () => null,
+}));
+
 import {
   MAX_SELECTED_POSTS,
   PostSelectionProvider,
@@ -67,6 +71,7 @@ describe('PostSelectionContext and PostSelectionTray', () => {
 
     expect(screen.getByTestId('count').textContent).toBe('5');
     expect(screen.getByRole('complementary', { name: 'Подборка публикаций для разбора' })).toBeDefined();
+    expect(screen.getByRole('button', { name: 'В студию (5)' })).toBeDefined();
     expect(screen.getByRole('button', { name: 'Разобрать (5)' })).toBeDefined();
 
     // Attempting 6th selection shows limit notice and keeps count at 5.

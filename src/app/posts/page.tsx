@@ -22,7 +22,7 @@ import { PostReaderModal, buildTelegramPostUrl } from '@/components/channel/Post
 import { PostAnalysisActions } from '@/components/posts/PostAnalysisActions';
 import { TopAdvertisersPanel } from '@/components/posts/TopAdvertisersPanel';
 import { AdCreativesPanel } from '@/components/posts/AdCreativesPanel';
-import { ContentPlanBoard, type ContentPlanPatchPayload } from '@/components/posts/ContentPlanBoard';
+import { ContentPlanBoard, type ContentPlanBoardPatchPayload as ContentPlanPatchPayload } from '@/components/posts/ContentPlanBoard';
 import { AdRetentionBadge } from '@/components/AdRetentionBadge';
 import { NewsjackingWidget } from '@/components/NewsjackingWidget';
 import { isDeletedRetentionFormat } from '@/lib/adReach';
@@ -624,12 +624,13 @@ export default function PostsPage() {
             {[1, 2, 3].map(value => <div key={value} className="h-64 animate-pulse rounded-xl border border-border bg-surface" />)}
           </div> : onlySaved && viewMode === 'board' ? (
             <ContentPlanBoard
-              posts={displayedPosts}
+              drafts={[]}
               recommendations={recommendations}
               recommendationsLoading={recommendationsLoading}
-              onUpdatePlan={handleUpdateContentPlan}
-              onRemoveSaved={handleRemoveFromPlan}
-              onOpenPost={setSelectedPost}
+              onUpdateDraft={async () => {}}
+              onDeleteDraft={async () => {}}
+              onOpenStudio={() => {}}
+              onCreateFromScratch={() => {}}
             />
           ) : displayedPosts.length === 0 ?
             <p className="rounded-xl border border-border bg-surface p-8 text-center text-sm text-slate-400">Публикации не найдены. Измените фильтры или период.</p> :

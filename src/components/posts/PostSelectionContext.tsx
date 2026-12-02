@@ -2,13 +2,23 @@
 
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { usePathname } from 'next/navigation';
-import type { PostSelectionItem } from '@/lib/types';
+import type { PostDraftItem, PostSelectionItem } from '@/lib/types';
 import { PostSelectionTray } from './PostSelectionTray';
 import { PostAnalysisModal } from './PostAnalysisModal';
+import { PostStudioModal } from './PostStudioModal';
 
 export const MAX_SELECTED_POSTS = 5;
 const STORAGE_KEY = 'tgmon:post-selection:v1';
 const SUPPRESSED_PREFIXES = ['/login', '/pending', '/about'] as const;
+
+export interface StudioSessionState {
+  draft?: PostDraftItem;
+  referencePostIds?: number[];
+  initialTitle?: string;
+  initialDraftText?: string;
+  initialTopic?: string;
+  sourceAnalysisId?: number | null;
+}
 
 export interface PostSelectionContextValue {
   selectedPosts: PostSelectionItem[];
@@ -23,6 +33,12 @@ export interface PostSelectionContextValue {
   activeAnalysisPostIds: number[] | null;
   openAnalysis: (postIds: readonly number[]) => void;
   closeAnalysis: () => void;
+  studioSession: StudioSessionState | null;
+  openStudioWithSelection: (postIds?: readonly number[]) => void;
+  openStudioFromScratch: () => void;
+  openStudioForDraft: (draft: PostDraftItem) => void;
+  openStudioWithBrief: (payload: Omit<StudioSessionState, 'draft'>) => void;
+  closeStudio: () => void;
 }
 
 const DEFAULT_CONTEXT: PostSelectionContextValue = {
@@ -38,6 +54,12 @@ const DEFAULT_CONTEXT: PostSelectionContextValue = {
   activeAnalysisPostIds: null,
   openAnalysis: () => {},
   closeAnalysis: () => {},
+  studioSession: null,
+  openStudioWithSelection: () => {},
+  openStudioFromScratch: () => {},
+  openStudioForDraft: () => {},
+  openStudioWithBrief: () => {},
+  closeStudio: () => {},
 };
 
 const PostSelectionContext = createContext<PostSelectionContextValue>(DEFAULT_CONTEXT);
@@ -99,6 +121,7 @@ export function PostSelectionProvider({ children }: { children: React.ReactNode 
   const [hydrated, setHydrated] = useState(false);
   const [selectionNotice, setSelectionNotice] = useState<string | null>(null);
   const [activeAnalysisPostIds, setActiveAnalysisPostIds] = useState<number[] | null>(null);
+  const [studioSession, setStudioSession] = useState<StudioSessionState | null>(null);
 
   useEffect(() => {
     setSelectedPosts(readStoredSelection());
@@ -193,6 +216,44 @@ export function PostSelectionProvider({ children }: { children: React.ReactNode 
     setActiveAnalysisPostIds(null);
   }, []);
 
+  const openStudioWithSelection = useCallback(
+    (postIds?: readonly number[]) => {
+      const ids = normalizePostIds(
+        postIds ?? selectedPosts.map((item) => item.id),
+      );
+      setActiveAnalysisPostIds(null);
+      setStudioSession({ referencePostIds: ids });
+    },
+    [selectedPosts],
+  );
+
+  const openStudioFromScratch = useCallback(() => {
+    setActiveAnalysisPostIds(null);
+    setStudioSession({ referencePostIds: [] });
+  }, []);
+
+  const openStudioForDraft = useCallback((draft: PostDraftItem) => {
+    setActiveAnalysisPostIds(null);
+    setStudioSession({ draft });
+  }, []);
+
+  const openStudioWithBrief = useCallback(
+    (payload: Omit<StudioSessionState, 'draft'>) => {
+      setActiveAnalysisPostIds(null);
+      setStudioSession({
+        ...payload,
+        referencePostIds: payload.referencePostIds
+          ? normalizePostIds(payload.referencePostIds)
+          : [],
+      });
+    },
+    [],
+  );
+
+  const closeStudio = useCallback(() => {
+    setStudioSession(null);
+  }, []);
+
   const value = useMemo<PostSelectionContextValue>(
     () => ({
       selectedPosts,
@@ -207,6 +268,12 @@ export function PostSelectionProvider({ children }: { children: React.ReactNode 
       activeAnalysisPostIds,
       openAnalysis,
       closeAnalysis,
+      studioSession,
+      openStudioWithSelection,
+      openStudioFromScratch,
+      openStudioForDraft,
+      openStudioWithBrief,
+      closeStudio,
     }),
     [
       selectedPosts,
@@ -220,6 +287,12 @@ export function PostSelectionProvider({ children }: { children: React.ReactNode 
       activeAnalysisPostIds,
       openAnalysis,
       closeAnalysis,
+      studioSession,
+      openStudioWithSelection,
+      openStudioFromScratch,
+      openStudioForDraft,
+      openStudioWithBrief,
+      closeStudio,
     ],
   );
 
@@ -230,6 +303,7 @@ export function PostSelectionProvider({ children }: { children: React.ReactNode 
       {children}
       {!isSuppressedRoute && <PostSelectionTray />}
       {!isSuppressedRoute && <PostAnalysisModal />}
+      {!isSuppressedRoute && <PostStudioModal />}
     </PostSelectionContext.Provider>
   );
 }

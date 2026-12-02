@@ -4,39 +4,50 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { ContentPlanBoard } from '../ContentPlanBoard';
 import { PublicationCoverage } from '../PublicationCoverage';
-import type { ContentPlanRecommendations, SearchPost } from '@/lib/types';
+import type { ContentPlanRecommendations, PostDraftItem } from '@/lib/types';
 
 afterEach(() => {
   cleanup();
 });
 
-function makePost(overrides: Partial<SearchPost> = {}): SearchPost {
+function makeDraft(overrides: Partial<PostDraftItem> = {}): PostDraftItem {
   return {
     id: 1,
-    messageId: '101',
-    publishedAt: '2026-11-10T10:00:00.000Z',
-    text: 'Пример поста для контент-плана с отличным вовлечением аудитории',
-    isAd: false,
-    views: 4200,
-    reactions: 80,
-    reactionBreakdown: null,
-    comments: 14,
-    forwards: 26,
-    er: 12.5,
-    err: 2.86,
-    hasImage: true,
-    mentions: [],
-    isViral: false,
-    viralReasons: [],
-    viralPrimaryReason: null,
-    viralMultiplier: null,
-    isSaved: true,
-    savedNote: 'Адаптировать под пятничный выпуск',
-    savedAt: '2026-11-11T09:00:00.000Z',
-    savedStatus: 'idea',
-    savedPlannedFor: null,
-    savedDraftText: null,
-    channel: { id: 7, title: 'Tech News', username: 'tech_news', niche: 'tech' },
+    userId: 5,
+    targetChannelId: 1,
+    targetChannelTitle: 'Мой канал',
+    targetChannelUsername: 'mych',
+    title: 'Пост-разбор #1',
+    draftText: 'Пример текста черновика для контент-плана',
+    status: 'idea',
+    plannedFor: null,
+    note: 'Адаптировать под пятничный выпуск',
+    targetFormat: 'media',
+    variants: { hooks: ['Хук 1'], ctas: ['CTA 1'] },
+    sourceAnalysisId: null,
+    publishedPostId: null,
+    publicationLinkedAt: null,
+    createdAt: '2026-11-11T09:00:00.000Z',
+    updatedAt: '2026-11-11T09:00:00.000Z',
+    references: [
+      {
+        id: 10,
+        postId: 101,
+        position: 0,
+        post: {
+          id: 101,
+          channelId: 7,
+          channelTitle: 'Tech News',
+          channelUsername: 'tech_news',
+          messageId: '101',
+          text: 'Исходный текст референса',
+          views: 4200,
+          forwards: 26,
+          publishedAt: '2026-11-10T10:00:00.000Z',
+          contentType: 'photo',
+        },
+      },
+    ],
     ...overrides,
   };
 }
@@ -68,13 +79,16 @@ const recommendations: ContentPlanRecommendations = {
 };
 
 describe('ContentPlanBoard', () => {
-  it('renders empty state and recommendation banner when there are no saved posts', () => {
+  it('renders empty state, scratch CTA and recommendation banner when there are no drafts', () => {
+    const onCreateFromScratch = vi.fn();
     render(
       React.createElement(ContentPlanBoard, {
-        posts: [],
+        drafts: [],
         recommendations,
-        onUpdatePlan: vi.fn(),
-        onRemoveSaved: vi.fn(),
+        onUpdateDraft: vi.fn(),
+        onDeleteDraft: vi.fn(),
+        onOpenStudio: vi.fn(),
+        onCreateFromScratch,
       }),
     );
 
@@ -86,32 +100,40 @@ describe('ContentPlanBoard', () => {
     expect(screen.getByText('Лучший приём: Вопрос в зачине')).toBeDefined();
     expect(
       screen.getByText(
-        'В избранном пока нет постов. Сохраните идеи из ленты поиска, чтобы вести здесь контент-план.',
+        'В контент-плане пока нет черновиков. Нажмите «Новый пост с нуля» или выберите до 5 постов-референсов и отправьте их в Студию.',
       ),
     ).toBeDefined();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Новый пост с нуля' }));
+    expect(onCreateFromScratch).toHaveBeenCalledTimes(1);
   });
 
-  it('groups cards across 4 columns and triggers status, slot, draft, and remove callbacks', async () => {
-    const onUpdatePlan = vi.fn().mockResolvedValue(undefined);
-    const onRemoveSaved = vi.fn().mockResolvedValue(undefined);
+  it('groups drafts across 4 columns and triggers slot, inline save, status, studio and delete callbacks', async () => {
+    const onUpdateDraft = vi.fn().mockResolvedValue(undefined);
+    const onDeleteDraft = vi.fn().mockResolvedValue(undefined);
+    const onOpenStudio = vi.fn();
 
-    const posts: SearchPost[] = [
-      makePost({ id: 11, savedStatus: 'idea' }),
-      makePost({
+    const drafts: PostDraftItem[] = [
+      makeDraft({ id: 11, status: 'idea', title: 'Идея из референса' }),
+      makeDraft({
         id: 12,
-        savedStatus: 'ready',
-        savedPlannedFor: '2026-11-19T15:00:00.000Z',
-        savedDraftText: 'Готовый заход',
-        channel: { id: 8, title: 'Design Daily', username: 'design_daily', niche: 'design' },
+        status: 'ready',
+        title: 'Пост с нуля для пятницы',
+        plannedFor: '2026-11-19T15:00:00.000Z',
+        draftText: 'Готовый заход',
+        targetFormat: 'text',
+        references: [],
       }),
     ];
 
     render(
       React.createElement(ContentPlanBoard, {
-        posts,
+        drafts,
         recommendations,
-        onUpdatePlan,
-        onRemoveSaved,
+        onUpdateDraft,
+        onDeleteDraft,
+        onOpenStudio,
+        onCreateFromScratch: vi.fn(),
       }),
     );
 
@@ -120,40 +142,47 @@ describe('ContentPlanBoard', () => {
     expect(screen.getByLabelText('Колонка: Готово к публикации')).toBeDefined();
     expect(screen.getByLabelText('Колонка: Опубликовано')).toBeDefined();
 
+    expect(screen.getByText('Идея из референса')).toBeDefined();
+    expect(screen.getByText('Пост с нуля для пятницы')).toBeDefined();
     expect(screen.getByText('Tech News')).toBeDefined();
-    expect(screen.getByText('Design Daily')).toBeDefined();
+    expect(screen.getByText('С нуля')).toBeDefined();
+    expect(screen.getByText('Реф.: 1')).toBeDefined();
     expect(screen.getAllByText('Заметка:')).toHaveLength(2);
-    expect(screen.getAllByText('Медиа')).toHaveLength(2);
 
-    // Assign best slot for post 11
+    // Assign best slot for draft 11
     fireEvent.click(screen.getByRole('button', { name: 'Поставить в лучший слот: Чт, 18:00' }));
     await waitFor(() =>
-      expect(onUpdatePlan).toHaveBeenCalledWith(11, { plannedFor: '2026-11-19T15:00:00.000Z' }),
+      expect(onUpdateDraft).toHaveBeenCalledWith(11, { plannedFor: '2026-11-19T15:00:00.000Z' }),
     );
 
-    // Edit and save draft text for post 11
-    const textareas = screen.getAllByLabelText('Черновик адаптации');
+    // Edit and save draft text for draft 11
+    const textareas = screen.getAllByLabelText('Текст черновика');
     fireEvent.change(textareas[0], { target: { value: 'Новый черновик поста' } });
     fireEvent.click(screen.getByRole('button', { name: 'Сохранить' }));
     await waitFor(() =>
-      expect(onUpdatePlan).toHaveBeenCalledWith(11, { draftText: 'Новый черновик поста' }),
+      expect(onUpdateDraft).toHaveBeenCalledWith(11, { draftText: 'Новый черновик поста' }),
     );
 
-    // Change status of post 11
+    // Change status of draft 11
     const selects = screen.getAllByLabelText('Статус карточки');
     fireEvent.change(selects[0], { target: { value: 'in_progress' } });
-    await waitFor(() => expect(onUpdatePlan).toHaveBeenCalledWith(11, { status: 'in_progress' }));
+    await waitFor(() => expect(onUpdateDraft).toHaveBeenCalledWith(11, { status: 'in_progress' }));
 
-    // Remove post 11 from saved
-    const deleteButtons = screen.getAllByRole('button', { name: 'Удалить из закладок' });
+    // Open draft in Studio
+    const studioButtons = screen.getAllByRole('button', { name: 'Открыть в Студии' });
+    fireEvent.click(studioButtons[0]);
+    expect(onOpenStudio).toHaveBeenCalledWith(drafts[0]);
+
+    // Delete draft 11
+    const deleteButtons = screen.getAllByRole('button', { name: 'Удалить черновик' });
     fireEvent.click(deleteButtons[0]);
-    await waitFor(() => expect(onRemoveSaved).toHaveBeenCalledWith(11));
+    await waitFor(() => expect(onDeleteDraft).toHaveBeenCalledWith(11));
   });
 });
 it('keeps the publication picker open when saving a link fails',async()=>{
  vi.stubGlobal('fetch',vi.fn().mockResolvedValue({ok:true,json:async()=>({posts:[{id:20,text:'Целевая публикация',publishedAt:'2026-11-10T12:00:00Z'}],hasMore:false,noMyChannel:false})}));
  try {
-  render(React.createElement(ContentPlanBoard,{posts:[makePost()],recommendations:null,onUpdatePlan:vi.fn().mockRejectedValue(new Error('Связь отклонена')),onRemoveSaved:vi.fn()}));
+  render(React.createElement(ContentPlanBoard,{drafts:[makeDraft()],recommendations:null,onUpdateDraft:vi.fn().mockRejectedValue(new Error('Связь отклонена')),onDeleteDraft:vi.fn(),onOpenStudio:vi.fn(),onCreateFromScratch:vi.fn()}));
   fireEvent.click(screen.getByText('Связать с публикацией'));
   fireEvent.click(await screen.findByText(/Целевая публикация/));
   await waitFor(()=>expect(screen.getAllByText('Связь отклонена').length).toBeGreaterThan(0));
