@@ -1,6 +1,6 @@
 # Справочник API
 
-Основные маршруты сверены с `src/app/api/**/route.ts` **2 декабря 2026 года** (65 файлов `route.ts`). Базовый URL локального web: `http://localhost:4000`. `:id` обозначает внутренний ID PostgreSQL, а не Telegram ID. Типы сводных ответов: [src/lib/types.ts](../src/lib/types.ts).
+Основные маршруты сверены с `src/app/api/**/route.ts` **2 декабря 2026 года** (67 файлов `route.ts`). Базовый URL локального web: `http://localhost:4000`. `:id` обозначает внутренний ID PostgreSQL, а не Telegram ID. Типы сводных ответов: [src/lib/types.ts](../src/lib/types.ts).
 
 ## Формат и доступ
 
@@ -146,6 +146,7 @@ Activity группирует последние 48 календарных ча�
 - `POST /api/posts/drafts`: создаёт черновик `{title?, draftText?, status?, plannedFor?, note?, targetFormat?: 'text' | 'media', referencePostIds?: number[], variants?, sourceAnalysisId?, targetChannelId?}` (`201`, до 5 уникальных `referencePostIds`, `draftText` до 8000 симв.). Проверяет доступ к каждому референсу через `UserChannel` (`403`/`404`).
 - `PATCH /api/posts/drafts/:id`: частично обновляет поля черновика и/или заменяет список `referencePostIds` или привязывает вышедший пост `publishedPostId` своего `isMine` канала (переносит 24ч/48ч точки сравнения с 30д истории аналогичных постов и переводит статус в `published`).
 - `DELETE /api/posts/drafts/:id`: удаляет черновик текущего пользователя (`404` для чужих или отсутствующих записей).
+- `POST /api/posts/drafts/preview` и `POST /api/posts/drafts/:id/preview`: безопасно отправляют двухшаговое тестовое HTML-превью (служебная строка + чистый пост) строго в личный диалог (`chat.type === 'private'`) текущего пользователя в Telegram-боте (`User.telegramChatId` либо `User.telegramSub`, без чтения `chatId` из тела и без fallback на `TELEGRAM_CHAT_ID`). Проверяют лимит `1024`/`4096`, корректность Telegram HTML и `getChat` (`400`, `403`, `404`, `422` если пользователь ещё не нажал `/start`, `502`/`503`). В Telegram-боте для этого также доступны личные команды `/drafts [ready|work|idea|all]` и `/preview <id>`.
 
 `GET /api/posts/advertisers?days=7|30&niche=...` требует авторизации. По умолчанию период 30 дней, `niche` необязательна. Ответ `{days,niche,advertisers}` содержит для каждого `@username` число размещений и каналов-доноров, их список, суммарный и средний известный охват, оценку `estimatedSpendUah`, первую и последнюю дату, а также `isTrackedChannel` и `channelId`. Источники ограничены активными каналами текущего пользователя; ID чужого отслеживаемого канала не возвращается. При неизвестных просмотрах охват и бюджет равны `null`.
 

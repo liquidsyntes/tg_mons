@@ -1,21 +1,25 @@
 'use client';
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import Link from 'next/link';
 import {
   AlertTriangle,
   Calendar,
   Check,
   Copy,
+  Download,
   Eye,
   FileCode2,
   Link2,
   Loader2,
   Plus,
+  Send,
   Sparkles,
   Trash2,
   Wand2,
   X,
 } from 'lucide-react';
+import { downloadMarkdown } from '@/lib/ai-markdown';
 import { aiRequest } from '@/lib/ai-request';
 import {
   ALL_CONTENT_PLAN_STATUSES,
@@ -24,6 +28,7 @@ import {
 import {
   inspectTelegramPostText,
   parseTelegramHtmlToAst,
+  telegramHtmlToMarkdown,
   wrapTextSelectionWithTag,
 } from '@/lib/telegram-post-limits';
 import { HelpPopover } from '@/components/help/HelpPopover';
@@ -86,8 +91,11 @@ export function PostStudioModal() {
   const [aiStatusNote, setAiStatusNote] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [sendingPreview, setSendingPreview] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [previewErrorCode, setPreviewErrorCode] = useState<string | null>(null);
   const [saveNotice, setSaveNotice] = useState<string | null>(null);
+  const [previewNotice, setPreviewNotice] = useState<string | null>(null);
   const [copiedMode, setCopiedMode] = useState<'html' | 'plain' | null>(null);
   const [linkInputOpen, setLinkInputOpen] = useState(false);
   const [linkUrlInput, setLinkUrlInput] = useState('https://');
@@ -97,7 +105,9 @@ export function PostStudioModal() {
   useEffect(() => {
     if (!studioSession) return;
     setError(null);
+    setPreviewErrorCode(null);
     setSaveNotice(null);
+    setPreviewNotice(null);
     setAiStatusNote(null);
     setActiveTab('editor');
     setLinkInputOpen(false);
@@ -333,6 +343,55 @@ export function PostStudioModal() {
       setTimeout(() => setCopiedMode(current => (current === mode ? null : current)), 1500);
     } catch {
       setError('Не удалось скопировать текст в буфер обмена');
+    }
+  }
+
+  function handleDownloadMarkdown() {
+    if (!draftText.trim()) {
+      setError('Добавьте текст черновика перед выгрузкой в Markdown');
+      return;
+    }
+    setError(null);
+    const markdown = telegramHtmlToMarkdown(draftText);
+    const body = title.trim() ? `# ${title.trim()}\n\n${markdown}` : markdown;
+    downloadMarkdown(body, `post-draft-${draftId ?? 'new'}.md`);
+  }
+
+  async function handleSendTelegramPreview() {
+    if (!draftText.trim()) {
+      setError('Добавьте текст черновика перед отправкой превью в бот.');
+      return;
+    }
+    setSendingPreview(true);
+    setError(null);
+    setPreviewErrorCode(null);
+    setPreviewNotice(null);
+    try {
+      const response = await fetch('/api/posts/drafts/preview', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          ...(draftId !== null ? { draftId } : {}),
+          title: title.trim() || null,
+          draftText,
+          targetFormat,
+        }),
+      });
+      const data = (await response.json().catch(() => null)) as {
+        error?: string;
+        code?: string;
+        chatIdMasked?: string;
+      } | null;
+      if (!response.ok) {
+        setPreviewErrorCode(data?.code ?? null);
+        throw new Error(data?.error || 'Не удалось отправить превью в Telegram-бот');
+      }
+      const chatLabel = data?.chatIdMasked ? ` (чат ${data.chatIdMasked})` : '';
+      setPreviewNotice(`Тестовое превью отправлено в ваш Telegram-бот${chatLabel}.`);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'Ошибка отправки превью в Telegram-бот');
+    } finally {
+      setSendingPreview(false);
     }
   }
 
@@ -992,9 +1051,24 @@ export function PostStudioModal() {
                   {saveNotice}
                 </p>
               )}
+              {previewNotice && (
+                <p role="status" className="rounded-lg border border-emerald-500/35 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-300">
+                  {previewNotice}
+                </p>
+              )}
               {error && (
                 <p role="alert" className="rounded-lg border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-300">
-                  {error}
+                  <span>{error}</span>
+                  {(previewErrorCode === 'telegram_not_linked' ||
+                    previewErrorCode === 'non_private_chat') && (
+                    <Link
+                      href="/settings"
+                      onClick={closeStudio}
+                      className="ml-2 font-semibold text-accent underline hover:text-white"
+                    >
+                      Перейти в Настройки
+                    </Link>
+                  )}
                 </p>
               )}
             </div>
@@ -1019,6 +1093,23 @@ export function PostStudioModal() {
             >
               {copiedMode === 'plain' ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
               <span>{copiedMode === 'plain' ? 'Скопировано' : 'Копировать текст'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleDownloadMarkdown}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-border bg-slate-900 px-3 py-1.5 text-xs text-slate-200 hover:border-slate-500"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span>Скачать .md</span>
+            </button>
+            <button
+              type="button"
+              disabled={sendingPreview || saving || deleting}
+              onClick={() => void handleSendTelegramPreview()}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-accent/45 bg-accent/10 px-3 py-1.5 text-xs font-semibold text-accent hover:bg-accent/20 disabled:opacity-50"
+            >
+              {sendingPreview ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Send className="w-3.5 h-3.5" />}
+              <span>{sendingPreview ? 'Отправляю...' : 'Тест в Telegram-бот'}</span>
             </button>
             {draftId !== null && (
               <button

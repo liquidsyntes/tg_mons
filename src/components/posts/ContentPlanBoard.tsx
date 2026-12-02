@@ -6,6 +6,7 @@ import {
   Check,
   FileText,
   Plus,
+  Send,
   Sparkles,
   Trash2,
   Wand2,
@@ -71,7 +72,9 @@ export function ContentPlanBoard({
 }: ContentPlanBoardProps) {
   const [textByDraftId, setTextByDraftId] = useState<Record<number, string>>({});
   const [savingDraftId, setSavingDraftId] = useState<number | null>(null);
+  const [previewingDraftId, setPreviewingDraftId] = useState<number | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [previewNotice, setPreviewNotice] = useState<string | null>(null);
   const prevServerTextRef = useRef<Record<number, string>>({});
 
   useEffect(() => {
@@ -123,6 +126,32 @@ export function ContentPlanBoard({
       );
     } finally {
       setSavingDraftId(current => (current === draftId ? null : current));
+    }
+  }
+
+  async function runDraftPreview(draft: PostDraftItem) {
+    setPreviewingDraftId(draft.id);
+    setActionError(null);
+    setPreviewNotice(null);
+    try {
+      const response = await fetch(`/api/posts/drafts/${draft.id}/preview`, {
+        method: 'POST',
+      });
+      const data = (await response.json().catch(() => null)) as {
+        error?: string;
+        chatIdMasked?: string;
+      } | null;
+      if (!response.ok) {
+        throw new Error(data?.error || 'Не удалось отправить превью в Telegram-бот');
+      }
+      const chatLabel = data?.chatIdMasked ? ` (чат ${data.chatIdMasked})` : '';
+      setPreviewNotice(`Превью черновика #${draft.id} отправлено в Telegram-бот${chatLabel}.`);
+    } catch (error) {
+      setActionError(
+        error instanceof Error ? error.message : 'Ошибка отправки превью в Telegram-бот',
+      );
+    } finally {
+      setPreviewingDraftId(current => (current === draft.id ? null : current));
     }
   }
 
@@ -194,6 +223,14 @@ export function ContentPlanBoard({
           className="rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-300"
         >
           {actionError}
+        </p>
+      )}
+      {previewNotice && (
+        <p
+          role="status"
+          className="rounded-xl border border-emerald-500/35 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-300"
+        >
+          {previewNotice}
         </p>
       )}
 
@@ -395,14 +432,26 @@ export function ContentPlanBoard({
                               )
                             )}
 
-                            <div className="flex items-center gap-2">
+                            <div className="flex items-center gap-1.5">
                               <button
                                 type="button"
                                 onClick={() => onOpenStudio(draft)}
-                                className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-accent/50 bg-accent/15 px-2.5 py-1.5 text-[11px] font-semibold text-accent hover:bg-accent/25 shrink-0"
+                                className="inline-flex items-center justify-center gap-1 rounded-lg border border-accent/50 bg-accent/15 px-2.5 py-1.5 text-[11px] font-semibold text-accent hover:bg-accent/25 shrink-0"
                               >
                                 <Wand2 className="w-3 h-3" />
                                 <span>Открыть в Студии</span>
+                              </button>
+
+                              <button
+                                type="button"
+                                disabled={isBusy || previewingDraftId === draft.id || !textValue.trim()}
+                                onClick={() => void runDraftPreview(draft)}
+                                aria-label="Отправить превью в Telegram-бот"
+                                title="Отправить превью в Telegram-бот"
+                                className="inline-flex items-center justify-center gap-1 rounded-lg border border-border bg-slate-900 px-2 py-1.5 text-[11px] font-medium text-slate-200 hover:border-accent/50 hover:text-white disabled:opacity-50 shrink-0"
+                              >
+                                <Send className="w-3 h-3 text-accent" />
+                                <span>В бот</span>
                               </button>
 
                               <label className="block flex-1 min-w-0">

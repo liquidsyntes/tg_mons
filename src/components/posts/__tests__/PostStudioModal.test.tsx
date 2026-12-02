@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 
 const mockAiRequest = vi.hoisted(() => vi.fn());
+const mockDownloadMarkdown = vi.hoisted(() => vi.fn());
 const mockCloseStudio = vi.hoisted(() => vi.fn());
 const mockSelectionState = vi.hoisted(() => ({
   studioSession: null as {
@@ -23,6 +24,10 @@ const mockSelectionState = vi.hoisted(() => ({
 
 vi.mock('@/lib/ai-request', () => ({
   aiRequest: mockAiRequest,
+}));
+
+vi.mock('@/lib/ai-markdown', () => ({
+  downloadMarkdown: mockDownloadMarkdown,
 }));
 
 vi.mock('@/components/help/HelpPopover', () => ({
@@ -186,5 +191,56 @@ describe('PostStudioModal', () => {
     } finally {
       window.removeEventListener('tgmon:draft-saved', listener);
     }
+  });
+
+  it('exports draft to Markdown and sends preview to personal Telegram bot or links to settings', async () => {
+    mockSelectionState.studioSession = {
+      referencePostIds: [],
+      initialTitle: 'Пятничный отчёт',
+      initialDraftText: '<b>Жирный заголовок</b> и <i>деталь</i>',
+    };
+
+    const fetchMock = vi.fn().mockImplementation(async (url: string, init?: RequestInit) => {
+      if (url === '/api/posts/drafts' && (!init?.method || init.method === 'GET')) {
+        return {
+          ok: true,
+          json: async () => ({ recommendations: { slots: [], formatGuidance: null }, voiceProfile: null }),
+        };
+      }
+      if (url === '/api/posts/drafts/preview' && init?.method === 'POST') {
+        if (fetchMock.mock.calls.filter(([u]) => u === '/api/posts/drafts/preview').length === 1) {
+          return {
+            ok: false,
+            json: async () => ({
+              code: 'telegram_not_linked',
+              error: 'Сначала привяжите личный Telegram в Настройках.',
+            }),
+          };
+        }
+        return {
+          ok: true,
+          json: async () => ({ ok: true, chatIdMasked: '***4321', messageId: 900 }),
+        };
+      }
+      return { ok: false, json: async () => ({}) };
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    render(<PostStudioModal />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Скачать .md' }));
+    expect(mockDownloadMarkdown).toHaveBeenCalledWith(
+      '# Пятничный отчёт\n\n**Жирный заголовок** и *деталь*',
+      'post-draft-new.md',
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Тест в Telegram-бот' }));
+    expect(await screen.findByText('Сначала привяжите личный Telegram в Настройках.')).toBeDefined();
+    expect(screen.getByRole('link', { name: 'Перейти в Настройки' })).toBeDefined();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Тест в Telegram-бот' }));
+    expect(
+      await screen.findByText('Тестовое превью отправлено в ваш Telegram-бот (чат ***4321).'),
+    ).toBeDefined();
   });
 });

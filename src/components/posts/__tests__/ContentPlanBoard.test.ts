@@ -178,6 +178,48 @@ describe('ContentPlanBoard', () => {
     fireEvent.click(deleteButtons[0]);
     await waitFor(() => expect(onDeleteDraft).toHaveBeenCalledWith(11));
   });
+
+  it('sends saved draft preview to Telegram bot from board card button', async () => {
+    const fetcher = vi.fn().mockImplementation(async (url: string, init?: RequestInit) => {
+      if (url === '/api/posts/drafts/11/preview' && init?.method === 'POST') {
+        return {
+          ok: true,
+          json: async () => ({ ok: true, chatIdMasked: '***4321', messageId: 120 }),
+        };
+      }
+      return { ok: true, json: async () => ({ summary: null }) };
+    });
+    vi.stubGlobal('fetch', fetcher);
+
+    try {
+      render(
+        React.createElement(ContentPlanBoard, {
+          drafts: [makeDraft({ id: 11, status: 'ready', draftText: 'Готовый текст' })],
+          recommendations: null,
+          onUpdateDraft: vi.fn(),
+          onDeleteDraft: vi.fn(),
+          onOpenStudio: vi.fn(),
+          onCreateFromScratch: vi.fn(),
+        }),
+      );
+
+      fireEvent.click(screen.getByRole('button', { name: 'Отправить превью в Telegram-бот' }));
+      await waitFor(() =>
+        expect(
+          fetcher.mock.calls.some(
+            ([url, init]) =>
+              url === '/api/posts/drafts/11/preview' &&
+              (init as RequestInit | undefined)?.method === 'POST',
+          ),
+        ).toBe(true),
+      );
+      expect(
+        await screen.findByText('Превью черновика #11 отправлено в Telegram-бот (чат ***4321).'),
+      ).toBeDefined();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 });
 it('keeps the publication picker open when saving a link fails',async()=>{
  vi.stubGlobal('fetch',vi.fn().mockResolvedValue({ok:true,json:async()=>({posts:[{id:20,text:'Целевая публикация',publishedAt:'2026-11-10T12:00:00Z'}],hasMore:false,noMyChannel:false})}));
