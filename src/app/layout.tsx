@@ -1,5 +1,6 @@
 import type { Metadata } from 'next';
 import './globals.css';
+import { PostSelectionProvider } from '@/components/posts/PostSelectionContext';
 
 export const metadata: Metadata = {
   title: 'TG Monitor - Мониторинг и сравнение Telegram-каналов',
@@ -14,7 +15,7 @@ export default function RootLayout({
   return (
     <html lang="ru" className="dark">
       <body className="bg-background text-slate-100 min-h-screen flex flex-col antialiased selection:bg-accent/30 selection:text-white">
-        {children}
+        <PostSelectionProvider>{children}</PostSelectionProvider>
       </body>
     </html>
   );
