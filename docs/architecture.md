@@ -1,6 +1,6 @@
 # Архитектура TgMon
 
-Состояние реализации сверено **24 ноября 2026 года**. Источники: [Prisma-схема](../prisma/schema.prisma), [база данных](database.md), [worker](../src/worker/index.ts), [коллектор](../src/worker/collector.ts), [запросы метрик](../src/lib/metrics/queries.ts) и [Compose](../docker-compose.yml).
+Состояние реализации сверено **3 декабря 2026 года**. Источники: [Prisma-схема](../prisma/schema.prisma), [база данных](database.md), [worker](../src/worker/index.ts), [коллектор](../src/worker/collector.ts), [запросы метрик](../src/lib/metrics/queries.ts) и [Compose](../docker-compose.yml).
 
 ## 1. Контекст и контейнерная архитектура
 
@@ -15,7 +15,7 @@ flowchart TB
         subgraph WebContainer["Контейнер Web App и REST API (:4000)"]
             MW["Middleware (Cookie v2/v1, Origin CSRF, Bearer)"]
             UI["Next.js 15 App Router UI (React 19, Recharts)"]
-            API["Route Handlers (/api/channels, /stats, /posts, /analytics, /ai, /events, /alerts, /settings, /ops)"]
+            API["Route Handlers (/api/channels, /stats, /posts, /analytics, /ai, /reports, /events, /alerts, /settings, /ops)"]
             Cache["In-memory Cache (metricsCache 5м, bestTimeCache 30м, AI config 30с)"]
         end
 
@@ -27,12 +27,12 @@ flowchart TB
             Collector["Сборщик teleproto (collector, fetcher, persister, retry-policy)"]
         end
 
-        DB[("PostgreSQL 15 + pg_trgm (30 таблиц, Advisory Lock)")]
+        DB[("PostgreSQL 15 + pg_trgm (32 таблицы, Advisory Lock)")]
     end
 
     subgraph External["Внешние системы"]
         TG["Telegram MTProto API (TG_SESSION на сервере / TG_SESSION_LOCAL локально)"]
-        Bot["Telegram Bot API (Алерты, дайджесты и команды)"]
+        Bot["Telegram Bot API (Алерты, дайджесты, команды и превью черновиков)"]
         OR["OpenRouter API (LLM z-ai/glm-5.3-flash + Jev ~typesafe/jev-latest)"]
     end
 
@@ -42,7 +42,8 @@ flowchart TB
     MW --> API
     API <--> Cache
     API -->|"Prisma ORM"| DB
-    API -->|"Генерация 10 AI-отчётов и скан событий"| OR
+    API -->|"13 AI-маршрутов (отчёты, разбор постов, Студия) и скан событий"| OR
+    API -->|"Безопасное личное превью черновиков (private)"| Bot
     API -->|"POST /collect, /channels/add (Bearer)"| WServer
 
     Cron --> Coord
@@ -54,7 +55,7 @@ flowchart TB
     Poller -->|"Prisma ORM + вызовы Bot API"| DB
     Collector -->|"POST /api/internal/invalidate-cache (Bearer)"| API
     Collector -->|"Уведомления AlertRule и дайджесты"| Bot
-    Poller <-->|"Команды /start, /status, /digest, /channel, /add, /events, /event, /dismiss"| Bot
+    Poller <-->|"Команды /start, /status, /digest, /channel, /add, /drafts, /preview, /events, /event, /dismiss"| Bot
 ```
 
 Web и worker работают отдельными Node.js-процессами. Web передаёт добавление канала и ручной сбор в закрытый HTTP API worker на порту 4001 с Bearer-токеном; порт не публикуется из Compose. Только worker использует MTProto-сессию:
@@ -67,9 +68,9 @@ Web и worker работают отдельными Node.js-процессами
 
 | Слой | Модули и ответственность |
 | --- | --- |
-| UI | `src/app/`, `src/components/`: страницы, интерактивные таблицы, графики, отчёты, медиакит PDF (`ChannelPdfTemplate.tsx`), канбан контент-плана (`ContentPlanBoard.tsx`), креативы Ad Spy (`AdCreativesPanel.tsx`) и инфоповоды (`NewsjackingWidget.tsx`); главная и детализация загружают метрики через API |
-| API | `src/app/api/`: чтение и управление каналами, мульти-сравнение, сделки `ad-placements`, статистика, инфоповоды (`/api/analytics/newsjacking`), AI (10 маршрутов), события, закладки/контент-план (`/api/posts/saved`), сохранённые изображения постов, удаление отчётов, настройки, алерты, дайджест, health и экспорт |
-| Метрики и аналитика | `src/lib/metrics/queries.ts`, `aggregate.ts`, `calculate.ts`, `engagement.ts`, `adShare.ts`, `post-length.ts`, `subscriber-events.ts`, `ad-creatives.ts`, `content-plan.ts`, `newsjacking.ts` + `src/lib/metrics/newsjacking/*`; публичные реэкспорты в `src/lib/metrics.ts`, `src/lib/compare.ts`, `src/lib/channel-pdf-report.ts` |
+| UI | `src/app/`, `src/components/`: страницы (включая `/help` и `HelpPopover`), интерактивные таблицы, графики, отчёты, медиакит PDF (`ChannelPdfTemplate.tsx`), сквозной выбор и разбор постов (`PostSelectionContext`, `PostSelectionTray`, `PostAnalysisModal`), двухпанельная Студия поста (`PostStudioModal`, `TelegramHtmlPreview`), канбан-доска черновиков (`ContentPlanBoard.tsx`), креативы Ad Spy (`AdCreativesPanel.tsx`) и инфоповоды (`NewsjackingWidget.tsx`); главная и детализация загружают метрики через API |
+| API | `src/app/api/`: чтение и управление каналами, мульти-сравнение, сделки `ad-placements`, статистика, инфоповоды (`/api/analytics/newsjacking`), AI (`13` маршрутов), явное сохранение `post-analysis` (`/api/reports/post-analysis`), учёт и бюджеты AI (`/api/admin/ai-usage`), события, анализ выбранных постов (`/api/posts/analyze`), закладки (`/api/posts/saved`), черновики Студии и личное превью (`/api/posts/drafts*`), сохранённые изображения постов, удаление отчётов, настройки, алерты, дайджест, health и экспорт |
+| Метрики и Студия | `src/lib/metrics/queries.ts`, `aggregate.ts`, `calculate.ts`, `engagement.ts`, `adShare.ts`, `post-length.ts`, `post-anatomy.ts`, `subscriber-events.ts`, `ad-creatives.ts`, `content-plan.ts`, `newsjacking.ts` + `src/lib/metrics/newsjacking/*`; Студия автора: `post-drafts.ts`, `my-channel-voice.ts`, `telegram-post-limits.ts`, `telegram-preview.ts`, `ai-studio-prompts.ts`, `ai-operations/*`; публичные реэкспорты в `src/lib/metrics.ts`, `src/lib/compare.ts`, `src/lib/channel-pdf-report.ts` |
 | Производные оценки | `ep.ts`, `scoring.ts`, `fraudDetector.ts` + `src/lib/fraud/*`, `src/lib/citations/*`, `adAttribution.ts`, `adReach.ts`, `pricing.ts`, `silenceDetector.ts`, `viralPosts.ts` |
 | События и календарь | `src/lib/events/jev.ts`, `digest.ts`, `matching.ts`, `calendar.ts` (`.ics` и Google Calendar) |
 | Уведомления, дайджест и бот | `src/lib/alerts/*`, `src/lib/digest.ts`, `src/lib/telegram.ts`, `src/lib/telegram-bot-commands.ts` + `src/lib/telegram-bot/*` |
@@ -82,8 +83,8 @@ Web и worker работают отдельными Node.js-процессами
 ```mermaid
 flowchart TB
     subgraph Presentation["Слой представления (src/app, src/components)"]
-        Pages["Страницы App Router (/, /channel/:id, /posts, /compare, /reports, /events, /settings, /login)"]
-        Widgets["Виджеты и графики (ChannelsTable, MyChannelCard, CitationNetworkWidget, AIReportsSection, ContentPlanBoard, AdCreativesPanel, NewsjackingWidget, EventCard)"]
+        Pages["Страницы App Router (/, /channel/:id, /posts, /compare, /reports, /events, /settings, /help, /login)"]
+        Widgets["Виджеты и студии (ChannelsTable, PostSelectionContext, PostAnalysisModal, PostStudioModal, TelegramHtmlPreview, ContentPlanBoard, AdCreativesPanel, NewsjackingWidget, EventCard)"]
     end
 
     subgraph Security["Контур безопасности и ролей"]
@@ -93,18 +94,19 @@ flowchart TB
 
     subgraph Routes["Маршруты API (src/app/api)"]
         StatsAPI["/api/stats/*, /api/channels/* и /api/analytics/newsjacking"]
-        PostsAPI["/api/posts/search, /api/posts/saved и /api/posts/advertisers"]
-        AiAPI["/api/ai/* (10 генераторов отчётов)"]
+        PostsAPI["/api/posts/search, /analyze, /saved, /drafts*, /advertisers"]
+        AiAPI["/api/ai/* (13 маршрутов) + /api/reports/post-analysis"]
         EventsAPI["/api/events/* (Список, скан, скрытие)"]
-        AdminOpsAPI["/api/settings, /api/admin/registrations, /api/ops/status, /api/alerts"]
+        AdminOpsAPI["/api/settings, /api/admin/registrations, /api/admin/ai-usage, /api/ops/status, /api/alerts"]
     end
 
     subgraph Domain["Доменное ядро и аналитика (src/lib)"]
-        MetricsEngine["metrics/* (queries, aggregate, calculate, post-length, ad-creatives, content-plan, newsjacking), compare.ts"]
+        MetricsEngine["metrics/* (queries, aggregate, calculate, post-length, post-anatomy, ad-creatives, content-plan, newsjacking), compare.ts"]
+        StudioEngine["post-drafts.ts, my-channel-voice.ts, telegram-post-limits.ts, telegram-preview.ts"]
         ScoringEngine["ep.ts, scoring.ts, silenceDetector.ts, viralPosts.ts"]
         FraudCitation["fraud/* (6 эвристик + checkLowCitationGrowth), citations/*, adAttribution.ts, adReach.ts, pricing.ts"]
         EventsEngine["events/jev.ts, digest.ts, matching.ts, calendar.ts"]
-        OpenRouterClient["openrouter.ts + ai-reports.ts + ai-markdown.ts"]
+        OpenRouterClient["openrouter.ts + ai-operations/* + ai-studio-prompts.ts + ai-reports.ts + ai-markdown.ts"]
         InMemCache["cache.ts (metricsCache, bestTimeCache)"]
     end
 
@@ -118,7 +120,9 @@ flowchart TB
 
     StatsAPI --> Scope
     PostsAPI --> Scope
+    PostsAPI --> StudioEngine
     AiAPI --> Scope
+    AiAPI --> StudioEngine
     EventsAPI --> Scope
 
     StatsAPI --> InMemCache
@@ -127,6 +131,7 @@ flowchart TB
     MetricsEngine --> FraudCitation
     PostsAPI --> FraudCitation
     PostsAPI --> MetricsEngine
+    AiAPI --> MetricsEngine
     AiAPI --> OpenRouterClient
     EventsAPI --> EventsEngine
     EventsEngine --> OpenRouterClient
@@ -205,12 +210,13 @@ flowchart TB
 
     subgraph PersonalWorkspace["Персональное пространство пользователя (изоляция по userId)"]
         UC["UserChannel (список каналов, isMine, isFavorite, niche, tags, customAdPriceUah, customCpmUah)"]
-        USP["UserSavedPost (закладки, заметки и канбан контент-плана)"]
+        USP["UserSavedPost (лёгкие закладки 1:1 к Post)"]
+        PD["PostDraft + PostDraftReference (черновики Студии, 0..5 референсов, publishedPostId)"]
         ADP["AdPlacement (рекламные закупки, бюджет и фактические вступления)"]
-        AIR["AiReport (личная история отчётов; persona скрыт от USER)"]
+        AIR["AiReport (личная история отчётов, включая post_analysis; persona скрыт от USER)"]
         AR["AlertRule + AlertRuleFire + AlertRulePostFire (личные правила уведомлений)"]
         UDE["UserDismissedEvent (персонально скрытые карточки Афиши)"]
-        UDigest["User.telegramChatId + digestEnabled + digestHour (личный дайджест и бот)"]
+        UDigest["User.telegramChatId + telegramSub + digestEnabled + digestHour (личный дайджест, бот и превью)"]
     end
 
     subgraph SharedPool["Общий пул данных системы (собирается один раз для всех)"]
@@ -235,7 +241,7 @@ flowchart TB
 
 Полная спецификация моделей PostgreSQL 15, типов полей, вторичных индексов, перечислений и каскадов приведена в документе [База данных и схема Prisma](database.md).
 
-Схема `prisma/schema.prisma` включает **30 моделей** и четыре перечисления (`AiOperationStatus`, `AiBudgetMode`, `SyncStatus` для заданий worker и `UserAccessStatus` для заявок и блокировок). Роль пользователя хранится строкой `User.role` (`ADMIN` или `USER`):
+Схема `prisma/schema.prisma` включает **32 модели** и четыре перечисления (`AiOperationStatus`, `AiBudgetMode`, `SyncStatus` для заданий worker и `UserAccessStatus` для заявок и блокировок). Роль пользователя хранится строкой `User.role` (`ADMIN` или `USER`):
 
 | Prisma-модель | Таблица | Назначение |
 | --- | --- | --- |
@@ -243,7 +249,9 @@ flowchart TB
 | `InviteCode` | `invite_codes` | Исторические коды; новая регистрация их не использует |
 | `UserChannel` | `user_channels` | Персональные подписки пользователя на каналы (`isMine`, `isFavorite`, `niche`, `tags`, `customAdPriceUah`, `customCpmUah`, `isActive`); unique `(userId, channelId)` |
 | `UserDismissedEvent` | `user_dismissed_events` | Персонально скрытые пользователем карточки событий; unique `(userId, eventId)` |
-| `UserSavedPost` | `user_saved_posts` | Персональные закладки, заметки и карточки контент-плана (`status`, `plannedFor`, `draftText`); unique `(userId, postId)` |
+| `UserSavedPost` | `user_saved_posts` | Персональные лёгкие закладки `1:1` к `Post` с заметкой и обратной совместимостью привязки `publishedPostId`; unique `(userId, postId)` |
+| `PostDraft` | `post_drafts` | Черновики Студии контент-плана для «Моего канала» (`title`, `draftText`, `targetFormat`, `variantsJson`, `plannedFor`, `status`, `publishedPostId`) |
+| `PostDraftReference` | `post_draft_references` | M:N связь `PostDraft` с `0..5` референсными постами; unique `(draftId, postId)` |
 | `Channel` | `channels` | Общий пул Telegram-каналов: идентификаторы, тип, ниша, статус и ошибки сбора |
 | `Snapshot` | `snapshots` | История численности аудитории |
 | `Post` | `posts` | Текущие счётчики, разбивка реакций (`reactionBreakdown`), формат (`contentType`), удаление рекламы (`deletedAt`, `deletedAfterHours`) и текст; unique `(channelId, messageId)` |
@@ -255,7 +263,7 @@ flowchart TB
 | `SyncJob` | `sync_jobs` | Начало/конец цикла, статус (`SyncStatus`), счётчики и краткая ошибка |
 | `ChannelMetricDaily` | `channel_metrics_daily` | Дневные агрегаты UTC; unique `(channelId, date)` |
 | `AudienceDemographics` | `audience_demographics` | Языковые доли, доля включённых уведомлений (`notificationsEnabledPercent`), дата снимка, nullable JSONB `countryBreakdown` |
-| `AiReport` | `ai_reports` | Тип (10 видов отчётов) и строковый JSON-ответ LLM, необязательный `channelId` и `userId` владельца отчёта |
+| `AiReport` | `ai_reports` | Тип (11 видов отчётов, включая `post_analysis`) и строковый JSON-ответ LLM, необязательный `channelId` и `userId` владельца отчёта |
 | `Event` | `events` | Мероприятия и события, извлечённые из публикаций Telegram |
 | `EventMention` | `event_mentions` | Связи M:N событий с исходными постами; unique `(eventId, postId)` |
 | `PostPerformanceCheckpoint` | `post_performance_checkpoints` | Долговременные просмотры в окнах 24/48 ч |
@@ -270,7 +278,8 @@ flowchart TB
 | `FraudSignal` | `fraud_signals` | Тип (6 эвристик), значение, причина и время срабатывания эвристики |
 | `AdPlacement` | `ad_placements` | Зафиксированные рекламные сделки пользователя (бюджет, формат, статус, `inviteLink`, `actualJoins`, связка с постом/донором) |
 
-Миграции находятся в `prisma/migrations/` (**37 миграций**). Последние миграции в репозитории:
+Миграции находятся в `prisma/migrations/` (**38 миграций**). Последние миграции в репозитории:
+- `20261202213000_post_drafts`: таблицы `post_drafts` и `post_draft_references` для Студии поста (с переносом активных карточек из `user_saved_posts`);
 - `20261117090000_ai_budgets`: бюджеты AI в `system_settings`, enum `AiBudgetMode` и таблица `ai_budget_notices`;
 - `20261116100000_publication_collection_runs`: диагностика проходов адресных замеров `publication_collection_runs`;
 - `20261116050000_publication_performance`: связь контент-плана и контрольные точки;
@@ -408,7 +417,7 @@ Worker анализирует до 30 дневных строк и до 30 по�
 - **Ежедневные Telegram-дайджесты**: вне локального режима worker каждые 5 минут (`*/5 * * * *`) вызывает:
   1. `sendDailyDigestIfDue()` - глобальный дайджест из `SystemSetting` (отправляется на системный `TELEGRAM_CHAT_ID` в выбранный час UTC по всем активным каналам);
   2. `sendUserDigestsIfDue()` - персональные дайджесты для всех пользователей с `User.digestEnabled = true` и непустым `User.telegramChatId` в их `User.digestHour` UTC строго по их активным `UserChannel`. Повторная отправка в те же UTC-сутки блокируется через `lastDigestAt`.
-- **Интерактивный поллинг команд бота** (`src/worker/bot-poller.ts` + `src/lib/telegram-bot-commands.ts`): при наличии `TELEGRAM_BOT_TOKEN` и `TELEGRAM_BOT_POLLING_ENABLED !== "false"` worker запускает фоновый long-polling `getUpdates`, авторизует чаты по `User.telegramChatId` (`ACTIVE`) или системному `TELEGRAM_CHAT_ID` и обрабатывает `/start`, `/help`, `/status`, `/digest`, `/channel`, `/add`, `/events` (`/afisha`), `/event <id>` и `/dismiss <id>` (`/hide <id>`). Ошибки сети и `409 Conflict` логируются с маскированием токена и не влияют на сбор MTProto.
+- **Интерактивный поллинг команд бота** (`src/worker/bot-poller.ts` + `src/lib/telegram-bot/`): при наличии `TELEGRAM_BOT_TOKEN` и `TELEGRAM_BOT_POLLING_ENABLED !== "false"` worker запускает фоновый long-polling `getUpdates`, авторизует чаты по `User.telegramChatId` (`ACTIVE`), резервно по `User.telegramSub` для приватных чатов (`chat.type === 'private'`) либо по системному `TELEGRAM_CHAT_ID` и обрабатывает `/start`, `/help`, `/status`, `/digest`, `/channel`, `/add`, приватные команды `/drafts` (`/plan`) и `/preview <id>` (`/draft <id>`), а также `/events` (`/afisha`), `/event <id>` и `/dismiss <id>` (`/hide <id>`). Ошибки сети и `409 Conflict` логируются с маскированием токена и не влияют на сбор MTProto. Отправка тестового превью из Студии (`src/lib/telegram-preview.ts`) идёт напрямую через Bot API в `web` строго в личный чат пользователя без MTProto и без fallback на `TELEGRAM_CHAT_ID`.
 - Дополнительные задания не запускаются автоматически при старте: `COLLECT_ON_STARTUP` относится только к основному циклу.
 
 Тепловые карты канала, почасовое распределение и рекомендация времени публикации используют `APP_TIMEZONE` (по умолчанию `Europe/Moscow`) независимо от часового пояса процесса. Cron по-прежнему использует часовой пояс Node.js-процесса; материализация использует UTC.
@@ -424,30 +433,36 @@ flowchart LR
     subgraph ClientUI["Интерфейс пользователя"]
         ChPage["Страница канала (/channel/:id)"]
         Dash["Виджет трендов (/)"]
+        PostsStudio["Поиск, PostAnalysisModal и Студия (/posts)"]
         CompPage["Сравнение (/compare)"]
         RepPage["Архив отчётов (/reports)"]
     end
 
-    subgraph AIRoutes["10 маршрутов /api/ai/*"]
+    subgraph AIRoutes["13 маршрутов /api/ai/*"]
         R1["metrics-explainer, summary, super-report, audience, action-plan"]
         R2["compare, compare-reports"]
         R3["trends (все активные каналы за 48ч)"]
         R4["content-gap (Мой канал vs топ-60 постов конкурентов)"]
         R5["persona (только для role = ADMIN, 403 для USER)"]
+        R6["post-analysis (1..5 постов, timeout 150с -> явное сохранение)"]
+        R7["post-studio/draft (150с) и post-studio/transform (120с)"]
     end
 
-    subgraph Execution["Выполнение и хранение"]
-        Config["getAiConfig (SystemSetting кэш 30с -> fallback .env)"]
+    subgraph Execution["Выполнение, учёт и хранение"]
+        Config["withAiOperation + getAiConfig (AiOperation / AiBudgetNotice -> OpenRouter)"]
         OR["OpenRouter API (z-ai/glm-5.3-flash)"]
-        Save["saveAiReport -> таблица ai_reports"]
+        Save["saveAiReport / POST /api/reports/post-analysis -> ai_reports"]
         Export["Markdown / HTML экспорт (/api/reports/:id/export) и удаление"]
     end
 
     ChPage --> R1
     ChPage --> R4
     ChPage --> R5
+    ChPage --> R6
     Dash --> R3
     Dash --> R4
+    PostsStudio --> R6
+    PostsStudio --> R7
     CompPage --> R2
     RepPage --> R2
 
@@ -456,13 +471,15 @@ flowchart LR
     R3 --> Config
     R4 --> Config
     R5 --> Config
+    R6 --> Config
+    R7 --> Config
 
     Config --> OR
-    OR --> Save
+    OR -->|"Канальные и post-analysis (по кнопке)"| Save
     Save --> Export
 ```
 
-AI-обработчики формируют промпты из сохранённых данных, вызывают `callOpenRouter` и сохраняют ответ через `saveAiReport`. Десять типов отчётов описаны в [API](api-reference.md). Отчёт `persona` («Психологический портрет») защищён проверкой роли: он виден в UI и доступен на сервере только администратору (`role = 'ADMIN'`). Для анализа рыночных трендов (`/api/ai/trends`) берутся все активные каналы из списка пользователя за последние 48 часов, до 10 текстовых постов на канал. Для анализа упущенных тем конкурентов (`/api/ai/content-gap`) сопоставляются до 40 последних текстовых постов «Моего канала» и топ-60 наиболее эффективных постов активных конкурентов за выбранный период (по умолчанию 14 дней).
+AI-обработчики проходят единый контур резервирования, лимитов и UTC-бюджетов `withAiOperation` (`src/lib/ai-operations/`), формируют промпты из сохранённых данных и вызывают `callOpenRouter` (таймаут `60` с по умолчанию, `OPENROUTER_LONG_TIMEOUT_MS = 150` с для `post-analysis` и `post-studio/draft`, `OPENROUTER_EDIT_TIMEOUT_MS = 120` с для `post-studio/transform` - все в пределах 180-секундного lease `AiProviderCall`). Все 13 маршрутов описаны в [API](api-reference.md). Канальные отчёты сохраняются в `AiReport` автоматически через `saveAiReport`, `post-analysis` сохраняется только по явному действию через `POST /api/reports/post-analysis`, а Студия работает через `PostDraft`. Отчёт `persona` («Психологический портрет») защищён проверкой роли: он виден в UI и доступен на сервере только администратору (`role = 'ADMIN'`). Для анализа рыночных трендов (`/api/ai/trends`) берутся все активные каналы из списка пользователя за последние 48 часов, до 10 текстовых постов на канал. Для анализа упущенных тем конкурентов (`/api/ai/content-gap`) сопоставляются до 40 последних текстовых постов «Моего канала» и топ-60 наиболее эффективных постов активных конкурентов за выбранный период (по умолчанию 14 дней). При пересечении порогов бюджета AI создаётся `AiBudgetNotice` (`#93`).
 
 ### Двухэтапный пайплайн сканера событий и «Афиши»
 

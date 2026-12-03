@@ -1,6 +1,6 @@
 # База данных и схема Prisma
 
-Сверено с [schema.prisma](../prisma/schema.prisma) **2 декабря 2026 года**. СУБД проекта: **PostgreSQL 15** с расширением `pg_trgm`. SQLite кодовой базой не поддерживается.
+Сверено с [schema.prisma](../prisma/schema.prisma) **3 декабря 2026 года**. СУБД проекта: **PostgreSQL 15** с расширением `pg_trgm`. SQLite кодовой базой не поддерживается.
 
 ## Общие сведения и требования к СУБД
 
@@ -283,19 +283,21 @@ erDiagram
 Персональное скрытие карточек мероприятий на странице `/events` (`@@unique([userId, eventId])`). При удалении `User` или `Event` записи удаляются каскадно.
 
 #### `UserSavedPost` (`user_saved_posts`)
-Персональные закладки, рабочие заметки и карточки контент-плана к публикациям (`@@unique([userId, postId])`, `@@index([userId, createdAt])`, `@@index([userId, status])`).
+Персональные лёгкие закладки `1:1` к постам (`@@unique([userId, postId])`, `@@index([userId, createdAt])`, `@@index([userId, status])`, `@@index([publishedPostId])`). После миграции `20261202213000_post_drafts` рабочие черновики и доска Студии ведутся в `PostDraft`, а в `UserSavedPost` сохранена обратная совместимость полей контент-плана и привязки фактических публикаций (`publishedPostId`).
 
 | Поле | Тип Prisma | SQL колонка | Nullable | По умолчанию | Описание |
 |---|---|---|---|---|---|
 | `id` | `Int` | `id` | Нет | `autoincrement()` | Первичный ключ |
 | `userId` | `Int` | `user_id` | Нет | - | Внешний ключ на `User.id` (`onDelete: Cascade`) |
-| `postId` | `Int` | `post_id` | Нет | - | Внешний ключ на `Post.id` (`onDelete: Cascade`) |
+| `postId` | `Int` | `post_id` | Нет | - | Внешний ключ на `Post.id` (`onDelete: Cascade`, связь `PlanReference`) |
 | `note` | `String` | `note` | Да | - | Персональная заметка пользователя к посту (до 500 символов) |
-| `status` | `String` | `status` | Нет | `"idea"` | Статус в контент-плане: `idea`, `in_progress`, `ready`, `published` |
-| `plannedFor` | `DateTime` | `planned_for` | Да | - | Плановая дата и время публикации в «Моём канале» |
-| `draftText` | `String` | `draft_text` | Да | - | Черновик адаптированного поста или тезисы |
+| `status` | `String` | `status` | Нет | `"idea"` | Статус совместимости контент-плана: `idea`, `in_progress`, `ready`, `published` |
+| `plannedFor` | `DateTime` | `planned_for` | Да | - | Плановая дата и время публикации |
+| `draftText` | `String` | `draft_text` | Да | - | Legacy-текст черновика до переноса в `PostDraft` |
+| `publishedPostId` | `Int` | `published_post_id` | Да | - | Необязательная привязка вышедшего поста (`onDelete: SetNull`, связь `PlanPublication`) |
+| `publicationLinkedAt` | `DateTime` | `publication_linked_at` | Да | - | Время привязки фактической публикации |
 | `createdAt` | `DateTime` | `created_at` | Нет | `now()` | Время сохранения поста в закладки |
-| `updatedAt` | `DateTime` | `updated_at` | Нет | `now()` / `@updatedAt` | Время последнего обновления карточки контент-плана |
+| `updatedAt` | `DateTime` | `updated_at` | Нет | `now()` / `@updatedAt` | Время последнего обновления записи |
 
 ---
 
@@ -493,25 +495,6 @@ erDiagram
   - `@@index([userId, targetChannelId])`
   - `@@index([userId, donorChannelId])`
   - `@@index([targetChannelId])`
-
----
-
-### 5b. `PostDraft` (`post_drafts`) и `PostDraftReference` (`post_draft_references`)
-Черновики Студии автора для «Моего канала» с поддержкой создания постов с нуля (0 референсов) или по 1-5 референсным публикациям (`PostDraftReference`), хранением вариантов хуков/CTA (`variants_json`), выбором формата/лимита (`text` 4096 / `media` 1024), плановым слотом и привязкой фактической публикации (`published_post_id`) для замеров 24ч/48ч. Миграция: `20261202213000_post_drafts`.
-
-| Модель / поле | Тип Prisma | SQL колонка | Описание |
-|---|---|---|---|
-| `PostDraft.id` | `Int` | `id` | Первичный ключ |
-| `PostDraft.userId` | `Int` | `user_id` | Владелец черновика (`User.id`, `onDelete: Cascade`) |
-| `PostDraft.targetChannelId` | `Int?` | `target_channel_id` | Целевой канал (`Channel.id`, `onDelete: SetNull`) |
-| `PostDraft.title` | `String?` | `title` | Рабочий заголовок карточки |
-| `PostDraft.draftText` | `String` | `draft_text` | Текст черновика в Telegram HTML |
-| `PostDraft.status` | `String` | `status` | Статус доски: `idea`, `in_progress`, `ready`, `published` |
-| `PostDraft.targetFormat` | `String` | `target_format` | Формат лимита Telegram: `text` (4096) или `media` (1024) |
-| `PostDraft.variantsJson` | `String?` | `variants_json` | JSON вариантов хуков, CTA, альтернатив и заметок голоса |
-| `PostDraft.sourceAnalysisId` | `Int?` | `source_analysis_id` | Опциональный ID сохранённого AI-разбора `AiReport` |
-| `PostDraft.publishedPostId` | `Int?` | `published_post_id` | Привязанная фактическая публикация (`onDelete: SetNull`) |
-| `PostDraftReference` | `draftId, postId, position` | `post_draft_references` | M:N связь на референсные посты (`@@unique([draftId, postId])`) |
   - `@@index([donorChannelId])`
   - `@@index([postId])`
 - **Связи:**
@@ -519,6 +502,35 @@ erDiagram
   - `targetChannel`: `Channel` (`AdPlacementTarget`, `onDelete: Cascade`)
   - `donorChannel`: `Channel` (`AdPlacementDonor`, `onDelete: Cascade`)
   - `post`: `Post?` (`fields: [postId], references: [id], onDelete: SetNull`)
+
+---
+
+### 5b. `PostDraft` (`post_drafts`) и `PostDraftReference` (`post_draft_references`)
+Черновики Студии автора для «Моего канала» с поддержкой создания постов с нуля (0 референсов) или по 1-5 референсным публикациям (`PostDraftReference`), хранением вариантов хуков/CTA (`variants_json`), выбором формата/лимита (`text` 4096 / `media` 1024), заметки, планового слота и привязки фактической публикации (`published_post_id`) для замеров 24ч/48ч. Миграция: `20261202213000_post_drafts`.
+
+| Поле `PostDraft` | Тип Prisma | SQL колонка | Nullable | По умолчанию | Описание |
+|---|---|---|---|---|---|
+| `id` | `Int` | `id` | Нет | `autoincrement()` | Первичный ключ |
+| `userId` | `Int` | `user_id` | Нет | - | Владелец черновика (`User.id`, `onDelete: Cascade`) |
+| `targetChannelId` | `Int` | `target_channel_id` | Да | - | Целевой канал (`Channel.id`, `onDelete: SetNull`, `PostDraftTargetChannel`) |
+| `title` | `String` | `title` | Да | - | Рабочий заголовок карточки |
+| `draftText` | `String` | `draft_text` | Нет | `""` | Текст черновика в Telegram HTML (до 8000 симв. в API) |
+| `status` | `String` | `status` | Нет | `"idea"` | Статус доски: `idea`, `in_progress`, `ready`, `published` |
+| `plannedFor` | `DateTime` | `planned_for` | Да | - | Плановая дата и время публикации |
+| `note` | `String` | `note` | Да | - | Заметка автора по карточке черновика |
+| `targetFormat` | `String` | `target_format` | Нет | `"text"` | Формат лимита Telegram: `text` (4096) или `media` (1024) |
+| `variantsJson` | `String` | `variants_json` | Да | - | JSON вариантов хуков, CTA, альтернатив и заметок голоса |
+| `sourceAnalysisId` | `Int` | `source_analysis_id` | Да | - | Опциональный ID сохранённого AI-разбора `AiReport` |
+| `publishedPostId` | `Int` | `published_post_id` | Да | - | Привязанная фактическая публикация (`onDelete: SetNull`, `DraftPublication`) |
+| `publicationLinkedAt` | `DateTime` | `publication_linked_at` | Да | - | Время привязки фактической публикации |
+| `createdAt` | `DateTime` | `created_at` | Нет | `now()` | Время создания черновика |
+| `updatedAt` | `DateTime` | `updated_at` | Нет | `now()` / `@updatedAt` | Время последнего обновления черновика |
+
+- **Таблица `PostDraftReference` (`post_draft_references`)**: `id` (PK), `draftId` (`draft_id`, `onDelete: Cascade`), `postId` (`post_id`, `onDelete: Cascade`, связь `DraftReference`), `position` (`Int`, default `0`), `createdAt` (`created_at`).
+- **Индексы и ограничения:**
+  - `PostDraft`: `@@index([userId, status])`, `@@index([userId, updatedAt])`, `@@index([publishedPostId])`;
+  - `PostDraftReference`: `@@unique([draftId, postId])`, `@@index([postId])`.
+- **Связи `PostDraft`:** `user` (`Cascade`), `targetChannel` (`Channel?`, `SetNull`), `publishedPost` (`Post?`, `SetNull`), `references` (`PostDraftReference[]`, `Cascade`).
 
 ---
 
@@ -614,7 +626,7 @@ erDiagram
 | `id` | `Int` | `id` | Нет | `autoincrement()` | Первичный ключ |
 | `userId` | `Int` | `user_id` | Да | – | Внешний ключ на владельца отчёта `User.id` |
 | `channelId` | `Int` | `channel_id` | Да | – | Внешний ключ на `Channel.id` (null для общих трендов и эволюции) |
-| `type` | `String` | `type` | Нет | Нет | Строковый тип: `metrics_explainer`, `summary`, `super_report`, `compare`, `trend`, `content-gap`, `audience`, `persona`, `action_plan` или `evolution` |
+| `type` | `String` | `type` | Нет | Нет | Строковый тип: `metrics_explainer`, `summary`, `super_report`, `compare`, `trend`, `content-gap`, `audience`, `persona`, `action_plan`, `evolution` или `post_analysis` |
 | `content` | `String` | `content` | Нет | – | JSON-строка полезной нагрузки отчёта |
 | `createdAt` | `DateTime` | `created_at` | Нет | `now()` | Время создания отчёта |
 
@@ -767,23 +779,25 @@ Worker сохраняет не более одного актуального с
 flowchart TD
     DelCh["DELETE Channel (permanent=true, только ADMIN)"] --> C1["snapshots, channel_metrics_daily, audience_demographics, fraud_signals"]
     DelCh --> C2["user_channels, ai_reports, alert_rules, alert_rule_fires, ad_placements"]
+    DelCh -.->|"onDelete: SetNull"| C3["post_drafts (target_channel_id -> NULL)"]
     DelCh --> DelPost["posts (все публикации канала)"]
-    DelPost --> P1["post_images, post_snapshots, post_engagement_hours, post_view_snapshots"]
-    DelPost --> P2["mentions, event_mentions, alert_rule_post_fires, user_saved_posts"]
-    DelPost -.->|"onDelete: SetNull"| P3["ad_placements (post_id -> NULL)"]
+    DelPost --> P1["post_images, post_snapshots, post_engagement_hours, post_view_snapshots, post_performance_checkpoints"]
+    DelPost --> P2["mentions, event_mentions, alert_rule_post_fires, user_saved_posts, post_draft_references"]
+    DelPost -.->|"onDelete: SetNull"| P3["ad_placements (post_id -> NULL), user_saved_posts / post_drafts (published_post_id -> NULL)"]
 
-    DelUser["DELETE User"] --> U1["user_channels, ai_reports, alert_rules, user_dismissed_events, user_saved_posts, ad_placements"]
+    DelUser["DELETE User"] --> U1["user_channels, ai_reports, alert_rules, user_dismissed_events, user_saved_posts, post_drafts, ad_placements"]
     DelUser --> U2["invite_codes (createdBy -> Cascade, usedBy -> SetNull)"]
 
     DelEvent["DELETE Event (или слияние дублей)"] --> E1["event_mentions, user_dismissed_events"]
 ```
 
-Все внешние ключи (`foreign key`) в Prisma-схеме спроектированы с политикой `onDelete: Cascade` (за исключением `InviteCode.usedById` и `AdPlacement.postId` со стратегией `SetNull`):
+Все внешние ключи (`foreign key`) в Prisma-схеме спроектированы с политикой `onDelete: Cascade` (за исключением `InviteCode.usedById`, `AdPlacement.postId`, `PostDraft.targetChannelId` и `publishedPostId` в `UserSavedPost`/`PostDraft` со стратегией `SetNull`):
 1. **Удаление канала (`Channel`):**
    При физическом удалении канала из таблицы `channels` PostgreSQL автоматически и каскадно удаляет все связанные с ним записи:
    - Подписки пользователей (`user_channels`);
    - Снимки аудитории (`snapshots`);
-   - Посты (`posts`) и все их дочерние сущности (`post_images`, `post_snapshots`, `post_engagement_hours`, `post_view_snapshots`, `mentions`, `event_mentions`, `alert_rule_post_fires`, `user_saved_posts`; у `ad_placements` ссылка `post_id` при удалении только поста обнуляется, а при удалении самого канала сделки удаляются каскадно);
+   - Посты (`posts`) и все их дочерние сущности (`post_images`, `post_snapshots`, `post_engagement_hours`, `post_view_snapshots`, `post_performance_checkpoints`, `mentions`, `event_mentions`, `alert_rule_post_fires`, `user_saved_posts`, `post_draft_references`; в `ad_placements.post_id` и `published_post_id` у `user_saved_posts`/`post_drafts` ссылка обнуляется, а сделки `ad_placements` по каналу удаляются каскадно);
+   - Целевая привязка `post_drafts.target_channel_id` сбрасывается в `NULL` без удаления черновика;
    - Исходящие упоминания (`mentions`), где данный канал выступал источником (`sourceChannelId`);
    - Суточные агрегаты метрик (`channel_metrics_daily`);
    - Снимки демографии (`audience_demographics`);
@@ -792,14 +806,15 @@ flowchart TD
    - Зафиксированные сигналы накрутки (`fraud_signals`);
    - Зафиксированные рекламные закупки (`ad_placements`), где канал выступал целью или донором.
 2. **Удаление постов (`Post`):**
-   Каскадно удаляет замеры просмотров (`post_snapshots`), почасовую активность (`post_engagement_hours`), рекламные точки (`post_view_snapshots`), упоминания (`mentions`), связи с мероприятиями (`event_mentions`), срабатывания постовых алертов (`alert_rule_post_fires`), личные закладки (`user_saved_posts`) и сохранённое изображение (`post_images`); в связанных `ad_placements` сбрасывает `post_id` в `NULL`.
+   Каскадно удаляет замеры просмотров (`post_snapshots`), почасовую активность (`post_engagement_hours`), рекламные точки (`post_view_snapshots`), контрольные точки (`post_performance_checkpoints`), упоминания (`mentions`), связи с мероприятиями (`event_mentions`), срабатывания постовых алертов (`alert_rule_post_fires`), личные закладки (`user_saved_posts`), ссылки референсов (`post_draft_references`) и сохранённое изображение (`post_images`); в связанных `ad_placements`, `user_saved_posts.published_post_id` и `post_drafts.published_post_id` сбрасывает ссылку в `NULL`, сохраняя черновики и карточки.
 3. **Удаление событий (`Event`):**
    Каскадно удаляет промежуточные связующие записи `event_mentions` и персональные скрытия `user_dismissed_events`.
 
 ## Миграции и версионирование схемы
 
 Файлы миграций расположены в каталоге `prisma/migrations/`.
-- На **24 ноября 2026 года** в проекте **37 миграций**; последние миграции (от новых к более ранним):
+- На **3 декабря 2026 года** в проекте **38 миграций**; последние миграции (от новых к более ранним):
+  - `20261202213000_post_drafts` - таблицы `post_drafts` и `post_draft_references` для Студии автора (с переносом активных карточек контент-плана из `user_saved_posts`);
   - `20261117090000_ai_budgets` – поля бюджетов AI в `system_settings`, enum `AiBudgetMode` и таблица `ai_budget_notices`;
   - `20261116100000_publication_collection_runs` – журнал диагностических проходов адресных замеров `publication_collection_runs`;
   - `20261116050000_publication_performance` – поля привязки фактической публикации в `user_saved_posts` и таблица `post_performance_checkpoints`;
@@ -854,12 +869,14 @@ erDiagram
 
 ## Фактические публикации и контрольные точки (#88)
 
-Миграция `20261116050000_publication_performance` добавляет nullable `UserSavedPost.publishedPostId` с индексом и FK SetNull, `publicationLinkedAt` и модель `PostPerformanceCheckpoint` (`post_performance_checkpoints`). Исходная связь `postId` остаётся референсом с прежним Cascade. Обе связи Prisma получили отдельные имена PlanReference/PlanPublication.
+Миграция `20261116050000_publication_performance` добавляет nullable `UserSavedPost.publishedPostId` с индексом и FK SetNull, `publicationLinkedAt` и модель `PostPerformanceCheckpoint` (`post_performance_checkpoints`). Исходная связь `postId` остаётся референсом с прежним Cascade. Обе связи Prisma получили отдельные имена PlanReference/PlanPublication. После миграции `20261202213000_post_drafts` аналогичная связь `PostDraft.publishedPostId` (`DraftPublication`, `onDelete: SetNull`) используется для черновиков Студии.
 
 ```mermaid
 erDiagram
     Post ||--o{ UserSavedPost : "reference Cascade"
     Post |o--o{ UserSavedPost : "publication SetNull"
+    Post ||--o{ PostDraftReference : "draft reference Cascade"
+    Post |o--o{ PostDraft : "draft publication SetNull"
     Post ||--o{ PostPerformanceCheckpoint : "Cascade"
     PostPerformanceCheckpoint {
         int id PK

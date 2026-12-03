@@ -1,6 +1,6 @@
 # Запуск и эксплуатация
 
-Сверено **25 ноября 2026 года** с [package.json](../package.json), [dev-web.sh](../dev-web.sh), [update.sh](../update.sh), [Compose](../docker-compose.yml), [prod override](../docker-compose.prod.yml), [dev override](../docker-compose.dev.yml), [Dockerfile.web](../Dockerfile.web), [Dockerfile.worker](../Dockerfile.worker), [CI](../.github/workflows/ci.yml) и [GHCR Publish](../.github/workflows/docker-publish.yml).
+Сверено **3 декабря 2026 года** с [package.json](../package.json), [dev-web.sh](../dev-web.sh), [update.sh](../update.sh), [Compose](../docker-compose.yml), [prod override](../docker-compose.prod.yml), [dev override](../docker-compose.dev.yml), [Dockerfile.web](../Dockerfile.web), [Dockerfile.worker](../Dockerfile.worker), [CI](../.github/workflows/ci.yml) и [GHCR Publish](../.github/workflows/docker-publish.yml).
 
 ## Среды проекта и изоляция Telegram-авторизации (`AuthKeyDuplicated`)
 
@@ -123,7 +123,7 @@ cp .env.example .env
 | WORKER_INTERNAL_HOST, WORKER_INTERNAL_PORT | worker | По умолчанию `127.0.0.1:4001`; Compose привязывает `0.0.0.0:4001` только внутри своей сети |
 | TELEGRAM_REQUEST_TIMEOUT_MS | fetcher в worker и CLI-утилитах | 30000 мс |
 | CHANNEL_MAX_CONSECUTIVE_ERRORS | retry-policy | 10; отключение при достижении порога |
-| TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID | worker | Отправка пользовательских AlertRule, уведомлений об автоотключении и работа интерактивного бота команд |
+| TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID | worker, web (`TELEGRAM_BOT_TOKEN`) | Worker: уведомления AlertRule, дайджесты, автоотключение и интерактивные команды бота; Web (`TELEGRAM_BOT_TOKEN`): проверка Bot API и отправка личного превью черновиков строго в приватный чат пользователя без использования `TELEGRAM_CHAT_ID` |
 | TELEGRAM_BOT_POLLING_ENABLED | worker | При значении `false` отключает фоновый `getUpdates` поллинг команд бота в worker (по умолчанию `true` при наличии `TELEGRAM_BOT_TOKEN`) |
 | TELEGRAM_LOGIN_CLIENT_ID, TELEGRAM_LOGIN_CLIENT_SECRET | web | OIDC Client ID и Secret из BotFather > Login Widget; это отдельные значения, не токен бота |
 | TELEGRAM_LOGIN_REDIRECT_URI | web | Точный HTTPS callback, зарегистрированный в BotFather, например `https://tgmons.online/api/auth/telegram/callback` |
@@ -229,7 +229,8 @@ curl -i http://localhost:4000/api/health
 - `npm run seed` удаляет посты, снимки и каналы, затем создаёт демонстрационные данные. Только для отдельной тестовой базы!
 - Для Windows `EPERM` при `prisma generate` проверьте запущенные Node-процессы этого проекта, которые могут удерживать Prisma Query Engine, и остановите их перед генерацией.
 
-Последние миграции включают (всего 37 миграций в `prisma/migrations/`):
+Последние миграции включают (всего 38 миграций в `prisma/migrations/`):
+- `20261202213000_post_drafts` - таблицы `post_drafts` и `post_draft_references` для Студии автора (с переносом активных карточек из `user_saved_posts`);
 - `20261117090000_ai_budgets` – поля суточных/месячных бюджетов в `system_settings`, enum `AiBudgetMode` и таблица `ai_budget_notices`;
 - `20261116100000_publication_collection_runs` – журнал диагностических проходов адресных замеров `publication_collection_runs`;
 - `20261116050000_publication_performance` – поля привязки фактической публикации в `user_saved_posts` и таблица `post_performance_checkpoints`;
@@ -264,13 +265,14 @@ curl -i http://localhost:4000/api/health
 
 При наличии `TELEGRAM_BOT_TOKEN` и `TELEGRAM_BOT_POLLING_ENABLED !== "false"` worker в фоновом режиме (`src/worker/bot-poller.ts`) запускает неблокирующий long-polling (`getUpdates`) для обработки интерактивных команд без открытия входящих портов для webhook.
 
-- **Авторизация по Chat ID**: доступ предоставляется активным пользователям (`User.accessStatus = ACTIVE`), у которых в `/settings` указан соответствующий `Telegram Chat ID`, либо чату из переменной `TELEGRAM_CHAT_ID`. Неизвестным чатам бот возвращает только их числовой `Chat ID` и инструкцию по привязке без раскрытия данных системы.
-- **Поддерживаемые команды** (`src/lib/telegram-bot-commands.ts`):
+- **Авторизация по Chat ID**: доступ предоставляется активным пользователям (`User.accessStatus = ACTIVE`), у которых в `/settings` указан соответствующий `Telegram Chat ID`, либо (резервно в личных диалогах `chat.type === 'private'`) совпадает `User.telegramSub`, либо системному чату из переменной `TELEGRAM_CHAT_ID`. Неизвестным чатам бот возвращает только их числовой `Chat ID` и инструкцию по привязке без раскрытия данных системы.
+- **Поддерживаемые команды** (`src/lib/telegram-bot/`):
   - `/start`, `/help` – справка по командам и статус привязки чата;
   - `/status` – статус последнего цикла сбора `SyncJob`, число активных каналов и сводка по «Моему каналу»;
   - `/digest` – внеочередной дайджест за последние 24 часа, включая лучший пост по ERR и счётчик антифрод-сигналов;
   - `/channel @username` (а также пересланный пост из публичного канала или сообщение со ссылкой `t.me/...`) – экспресс-карточка метрик (подписчики, динамика 7д/30д, ER, ERR, доля рекламы, Trust Score) со ссылкой в веб-интерфейс;
   - `/add @username` – постановка нового канала на мониторинг через очередь `TaskCoordinator` worker и привязка к `UserChannel`;
+  - `/drafts [ready|work|idea|all]` (алиас `/plan`) и `/preview <id>` (алиас `/draft <id>`) - работают только в личном чате (`chat.type === 'private'`) для чтения и предпросмотра собственных черновиков Студии;
   - `/events` (алиас `/afisha`) с необязательными фильтрами (`today`/`сегодня`, `weekend`/`выходные`, `week`/`неделя`, `month`/`месяц`, `free`/`бесплатно` и текстовый запрос) – список ближайших мероприятий афиши с дедупликацией и отсеиванием анонсов-дайджестов;
   - `/event <id>` – подробная карточка мероприятия, ссылки на источники и кнопка добавления в Google Calendar;
   - `/dismiss <id>` (алиас `/hide <id>`) – скрытие мероприятия из афиши (`UserDismissedEvent` для привязанного пользователя или глобально в системном админ-режиме).
@@ -340,7 +342,7 @@ docker compose exec worker npx tsx scripts/backfill-articles.ts --channel-id=N -
 
 ## AI и настройки
 
-Для генерации задайте ключ на `/settings` или OPENROUTER_API_KEY web-процессу. `callOpenRouter` использует сохранённую модель либо `z-ai/glm-5.3-flash`, JSON response format и timeout 60 секунд; scanner использует 120 секунд. Перед извлечением событий Jev вызывается через OpenRouter Decisions API с тем же ключом и моделью `~typesafe/jev-latest`: до 2000 постов за запуск, до 10 постов за запрос, не более четырёх одновременных запросов, таймаут каждого 15 секунд, повтор при 429/529. При недоступности Jev сканер использует прежний отбор по ключевым словам и сообщает об этом в интерфейсе. Посты отправляются внешнему провайдеру при ручном сканировании. Фактическая доступность моделей зависит от провайдера. Сохранённые ключ и модель применяются к запросам OpenRouter. Jev использует сохранённый или резервный ключ и модель `~typesafe/jev-latest`. Кэш настроек живёт до 30 секунд в каждом web-процессе; сохранение сбрасывает кэш текущего процесса.
+Для генерации задайте ключ на `/settings` или OPENROUTER_API_KEY web-процессу. `callOpenRouter` использует сохранённую модель либо `z-ai/glm-5.3-flash`, JSON response format и стандартный timeout 60 секунд; для `post-analysis` и `post-studio/draft` используется timeout 150 секунд (`OPENROUTER_LONG_TIMEOUT_MS`), для `post-studio/transform` и scanner событий - 120 секунд (`OPENROUTER_EDIT_TIMEOUT_MS`), в пределах 180-секундного lease `AiProviderCall`. Перед извлечением событий Jev вызывается через OpenRouter Decisions API с тем же ключом и моделью `~typesafe/jev-latest`: до 2000 постов за запуск, до 10 постов за запрос, не более четырёх одновременных запросов, таймаут каждого 15 секунд, повтор при 429/529. При недоступности Jev сканер использует прежний отбор по ключевым словам и сообщает об этом в интерфейсе. Посты отправляются внешнему провайдеру при ручном сканировании. Фактическая доступность моделей зависит от провайдера. Сохранённые ключ и модель применяются к запросам OpenRouter. Jev использует сохранённый или резервный ключ и модель `~typesafe/jev-latest`. Кэш настроек живёт до 30 секунд в каждом web-процессе; сохранение сбрасывает кэш текущего процесса.
 
 При заданном `EVENTS_SCAN_CRON` серверный worker проверяет через защищённый web API наличие ключа OpenRouter и запускает тот же сканер по расписанию. Это отдельная задача, её ошибка логируется и не останавливает сбор Telegram. В локальном режиме фоновый сканер выключен. Изменения схемы `eventsScannedAt` требуют применения миграции и генерации Prisma Client в web и worker; сам сканер не запускайте ради smoke-проверки, так как он обращается к внешним моделям и меняет `Event` в БД.
 
@@ -382,7 +384,7 @@ CI использует Node 22: Prisma generate, `npx tsc --noEmit`, `npm run l
 
 ### Сбор результатов контент-плана
 
-После миграции `20261116050000_publication_performance` сгенерировать Prisma-клиенты web/worker. Обычный collector сохраняет контрольные точки всех собранных постов в окнах 24-26 и 48-50 часов, постепенно формируя базу сравнения. Связанные публикации дополнительно проверяются адресно в существующем часовом проходе ad-reach (минута 15) через TaskCoordinator, без нового cron. За проход выбирается до 500 кандидатов, запросы группируются по каналу пакетами до 100 сообщений. При большой очереди, выключенном cron или сетевых ошибках окно может быть пропущено; поздний результат не записывается как исторический.
+После миграции `20261116050000_publication_performance` и `20261202213000_post_drafts` сгенерировать Prisma-клиенты web/worker. Обычный collector сохраняет контрольные точки всех собранных постов в окнах 24-26 и 48-50 часов, постепенно формируя базу сравнения. Связанные публикации из `PostDraft` и `UserSavedPost` дополнительно проверяются адресно в существующем часовом проходе ad-reach (минута 15) через TaskCoordinator, без нового cron. За проход выбирается до 500 кандидатов, запросы группируются по каналу пакетами до 100 сообщений. При большой очереди, выключенном cron или сетевых ошибках окно может быть пропущено; поздний результат не записывается как исторический.
 
 Адресный сбор подтверждает удаление только по явному MessageEmpty; отсутствие сообщения/сетевая ошибка сами по себе не помечают пост удалённым. Ошибки контрольных точек изолированы от основного сбора. Исторические замеры остаются после 30-дневной очистки PostSnapshot.
 

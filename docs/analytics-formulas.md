@@ -1,6 +1,6 @@
 # Метрики и формулы
 
-Предметная сверка формул с исполняемым кодом выполнена **24 ноября 2026 года**. Основные источники: [aggregate.ts](../src/lib/metrics/aggregate.ts), [calculate.ts](../src/lib/metrics/calculate.ts), [engagement.ts](../src/lib/metrics/engagement.ts), [queries.ts](../src/lib/metrics/queries.ts), [history.ts](../src/lib/metrics/history.ts), [best-time.ts](../src/lib/metrics/best-time.ts), [post-length.ts](../src/lib/metrics/post-length.ts), [subscriber-events.ts](../src/lib/metrics/subscriber-events.ts), [ad-creatives.ts](../src/lib/metrics/ad-creatives.ts), [content-plan.ts](../src/lib/metrics/content-plan.ts), [newsjacking.ts](../src/lib/metrics/newsjacking.ts) ([подмодули](../src/lib/metrics/newsjacking/)), [compare.ts](../src/lib/compare.ts), [materialize.ts](../src/lib/materialize.ts), [ep.ts](../src/lib/ep.ts), [scoring.ts](../src/lib/scoring.ts), [fraudDetector.ts](../src/lib/fraudDetector.ts), [нормализация индекса](../src/lib/citations/normalization.ts), [расчёт индекса](../src/lib/citations/calculate.ts), [запросы индекса](../src/lib/citations/queries.ts), [adAttribution.ts](../src/lib/adAttribution.ts), [adReach.ts](../src/lib/adReach.ts), [pricing.ts](../src/lib/pricing.ts), [channel-activity.ts](../src/lib/channel-activity.ts).
+Предметная сверка формул с исполняемым кодом выполнена **3 декабря 2026 года**. Основные источники: [aggregate.ts](../src/lib/metrics/aggregate.ts), [calculate.ts](../src/lib/metrics/calculate.ts), [engagement.ts](../src/lib/metrics/engagement.ts), [queries.ts](../src/lib/metrics/queries.ts), [history.ts](../src/lib/metrics/history.ts), [best-time.ts](../src/lib/metrics/best-time.ts), [post-length.ts](../src/lib/metrics/post-length.ts), [post-anatomy.ts](../src/lib/metrics/post-anatomy.ts), [subscriber-events.ts](../src/lib/metrics/subscriber-events.ts), [ad-creatives.ts](../src/lib/metrics/ad-creatives.ts), [content-plan.ts](../src/lib/metrics/content-plan.ts), [newsjacking.ts](../src/lib/metrics/newsjacking.ts) ([подмодули](../src/lib/metrics/newsjacking/)), [my-channel-voice.ts](../src/lib/my-channel-voice.ts), [telegram-post-limits.ts](../src/lib/telegram-post-limits.ts), [compare.ts](../src/lib/compare.ts), [materialize.ts](../src/lib/materialize.ts), [ep.ts](../src/lib/ep.ts), [scoring.ts](../src/lib/scoring.ts), [fraudDetector.ts](../src/lib/fraudDetector.ts), [нормализация индекса](../src/lib/citations/normalization.ts), [расчёт индекса](../src/lib/citations/calculate.ts), [запросы индекса](../src/lib/citations/queries.ts), [adAttribution.ts](../src/lib/adAttribution.ts), [adReach.ts](../src/lib/adReach.ts), [pricing.ts](../src/lib/pricing.ts), [channel-activity.ts](../src/lib/channel-activity.ts).
 
 Обозначения: $V$ – просмотры, $R$ – реакции, $C$ – комментарии, $F$ – пересылки, $S$ – аудитория, $E=R+C+F$. Пропущенные взаимодействия в формулах принимаются за 0, но отсутствующий знаменатель обычно даёт null. Процентные метрики хранятся как проценты (например, 2.5 означает 2.5%).
 
@@ -400,9 +400,26 @@ Database helpers берут Mention.createdAt за 30 дней, сопостав
 
 Сравнение предупреждает, если известные `coverageDays` дельт 7/30 дней отличаются более чем на сутки. Неизвестное покрытие и агрегированный бенчмарк папки отмечаются отдельно. Статус свежести берётся из существующего `ChannelStatus`. Индекс доверия не вычисляется при неподтверждённой полноте аудита; остальные KPI сохраняются.
 
+## Анатомия выбранных постов и Студия автора
+
+### Точечная анатомия постов
+
+Источник: [post-anatomy.ts](../src/lib/metrics/post-anatomy.ts). Для выборки `1..5` публикаций (с проверкой `UserChannel`) строится детерминированный профиль относительно 30-дневной базы того же канала и того же признака `isAd` (исключая сам пост и `deletedAt != null`):
+
+- **Достаточность базы**: при наличии минимум `5` базовых постов с `views > 0` статус равен `'ready'`, иначе `'insufficient'` (множитель и перцентиль не вычисляются).
+- **Отклонения от медианы канала**: `viewsMultiplier = views / medianViews` (при `medianViews > 0`, округление до 2 знаков), `viewsPercentile` (доля базовых постов с просмотрами `<=` текущего, %), `erDelta = ER - medianEr`, `errDelta = ERR - medianErr`, а также пересылки и комментарии на 1000 просмотров:
+  $$forwardRatePer1k = \frac{1000 \cdot F}{V}, \qquad commentRatePer1k = \frac{1000 \cdot C}{V}$$
+- **LTV до 72ч и 48-часовой импульс**: объединённая кривая динамики собирается по `PostSnapshot`, `PostViewSnapshot` и `PostPerformanceCheckpoint` (`deltaPercent` от базового замера до итоговых `views`); отдельно из `PostEngagementHour` агрегируются приросты реакций и пересылок по часам за 48ч.
+- **Текстовая и структурная анатомия**: видимая длина в UTF-16 code units сопоставляется с лимитами Telegram (`1024` для `hasImage = true`, `4096` для текста), определяются длина лида, плотность абзацев и 7 сигналов структуры (`question_hook`, `numbers_hook`, `structured_body`, наличие списка, заголовка, ссылки и финального CTA).
+
+### Профиль голоса «Моего канала» и инспектор Telegram HTML
+
+- **Профиль голоса** ([my-channel-voice.ts](../src/lib/my-channel-voice.ts)): анализируются до `120` органических (`isAd = false`, `deletedAt = null`) непустых публикаций активного `isMine` канала за `60` дней. Вычисляются `medianLength`, лучшая корзина длины (`optimalLengthLabel`) по максимальным средним просмотрам среди корзин с минимум `2` постами, доли в процентах для вопросительных заходов, списков, финальных CTA и ссылок, а также до 3 лучших примеров для промпта.
+- **Инспектор Telegram HTML и экспорт Markdown** ([telegram-post-limits.ts](../src/lib/telegram-post-limits.ts)): разрешённое подмножество тегов (`<b>`, `<i>`, `<u>`, `<s>`, `<code>`, `<pre>`, `<blockquote>`, `<a href>`, `<tg-spoiler>`) разбирается по стеку открывающих/закрывающих тегов, HTML-сущности декодируются в обычный текст, и видимая длина считается в **UTF-16 code units** (`<= 1024` при `targetFormat = 'media'`, `<= 4096` при `'text'`). Здесь же работает детерминированный конвертер `telegramHtmlToMarkdown` без `U+2014`.
+
 ## Результаты публикаций контент-плана (#88)
 
-`PostPerformanceCheckpoint` сохраняет отдельные контрольные точки 24/48 ч. Допустимые окна возраста: [24,26] и [48,50] часов включительно, по абсолютным timestamp, независимо от часового пояса отображения. Выбирается первый сохранённый валидный checkpoint. Если его нет, допустим самый ранний PostSnapshot в соответствующем окне. Рекламные PostViewSnapshot и текущий Post.views не подставляются в исторические значения.
+`PostPerformanceCheckpoint` сохраняет отдельные контрольные точки 24/48 ч. Допустимые окна возраста: [24,26] и [48,50] часов включительно, по абсолютным timestamp, независимо от часового пояса отображения. Выбирается первый сохранённый валидный checkpoint. Если его нет, допустим самый ранний PostSnapshot в соответствующем окне. Рекламные PostViewSnapshot и текущий Post.views не подставляются в исторические значения. Привязанные публикации (`publishedPostId`) агрегируются одинаково по таблицам `PostDraft` и `UserSavedPost` с дедупликацией по уникальному `Post.id`.
 
 Контрольная точка уникальна по postId/часу, существующий замер не перезаписывается поздним. При привязке доступные исторические замеры целевого поста и подходящих предшественников переносятся в долговременные checkpoints через createMany/skipDuplicates. Очистка PostSnapshot через 30 дней их не затрагивает. Отсутствующую историю восстановить задним числом нельзя.
 
@@ -412,7 +429,7 @@ Database helpers берут Mention.createdAt за 30 дней, сопостав
 
 ## Сводка эффективности (#91)
 
-Скользящий период [now - days * 24 часа, now] включителен по фактической дате публикации. Границы передаются в UTC, отображение использует явно подписанный часовой пояс приложения. Посты дедуплицируются по ID.
+Скользящий период [now - days * 24 часа, now] включителен по фактической дате публикации. Границы передаются в UTC, отображение использует явно подписанный часовой пояс приложения. Посты дедуплицируются по ID среди всех доступных привязанных карточек (`PostDraft` и `UserSavedPost`).
 
 Каждая точка сравнивается с индивидуальной медианой по правилам #88. Выше: views > median; на уровне: views = median; ниже: views < median. `comparable` требует валидного замера и базы минимум 5 точек. `withoutBaseline` учитывает измеренные точки без такой базы. Доли равны 100 * count / comparable, при нулевом знаменателе не выводятся. Окна 24/48 ч и isAd разделены, средний процент прироста не вычисляется. Медиана 0 допускает абсолютное сравнение, нулевые просмотры валидны. Полнота сохраняет отдельный знаменатель #90: только завершённые измеренные и пропущенные окна, без удалённых без точки.
 
