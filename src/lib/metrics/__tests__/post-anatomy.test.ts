@@ -333,4 +333,23 @@ describe('loadPostsAnatomy', () => {
       expect(res.data.posts[0]?.myChannelFit?.matchesBestLength).toBe(true);
     }
   });
+
+  it('scopes userChannels, savedByUsers and findUserMyChannel by nicheId when passed', async () => {
+    mocks.postFindMany.mockResolvedValueOnce([]);
+    await loadPostsAnatomy([10], 1, new Date('2026-11-21T12:00:00Z'), 5);
+    expect(mocks.postFindMany).toHaveBeenCalledWith(expect.objectContaining({
+      include: expect.objectContaining({
+        channel: expect.objectContaining({
+          select: expect.objectContaining({
+            userChannels: expect.objectContaining({
+              where: { userId: 1, nicheId: 5 },
+            }),
+          }),
+        }),
+        savedByUsers: expect.objectContaining({
+          where: { userId: 1, nicheId: 5 },
+        }),
+      }),
+    }));
+  });
 });

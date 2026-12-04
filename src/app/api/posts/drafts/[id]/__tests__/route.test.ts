@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { NextRequest } from 'next/server';
 
 const mockVerifyBearerToken = vi.hoisted(() => vi.fn());
+const mockResolveRequestNiche = vi.hoisted(() => vi.fn());
 const mockDraftFindFirst = vi.hoisted(() => vi.fn());
 const mockDraftUpdate = vi.hoisted(() => vi.fn());
 const mockDraftDeleteMany = vi.hoisted(() => vi.fn());
@@ -14,6 +15,10 @@ const mockCacheInvalidate = vi.hoisted(() => vi.fn());
 
 vi.mock('@/lib/auth', () => ({
   verifyBearerToken: mockVerifyBearerToken,
+}));
+
+vi.mock('@/lib/user-niches', () => ({
+  resolveRequestNiche: mockResolveRequestNiche,
 }));
 
 vi.mock('@/lib/cache', () => ({
@@ -81,6 +86,7 @@ describe('/api/posts/drafts/[id]', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mockVerifyBearerToken.mockResolvedValue({ authorized: true, userId: 5 });
+    mockResolveRequestNiche.mockResolvedValue({ userId: 5, nicheId: 2, niche: { id: 2 } });
     mockLoadDraftPublicationResults.mockResolvedValue(new Map());
   });
 
@@ -195,5 +201,19 @@ describe('/api/posts/drafts/[id]', () => {
     expect(resOk.status).toBe(200);
     const data = await resOk.json();
     expect(data).toEqual({ success: true, id: 15 });
+    expect(mockDraftDeleteMany).toHaveBeenCalledWith({
+      where: { id: 15, userId: 5, nicheId: 2 },
+    });
+
+    mockResolveRequestNiche.mockResolvedValueOnce({ userId: 5, nicheId: null, niche: null });
+    const noNicheRes = await PATCH(
+      new NextRequest('http://localhost/api/posts/drafts/15', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ status: 'ready' }),
+      }),
+      { params: Promise.resolve({ id: '15' }) },
+    );
+    expect(noNicheRes.status).toBe(404);
   });
 });

@@ -95,6 +95,7 @@ export async function getTopAdvertisers(
   days: 7 | 30,
   niche: string | null,
   now: Date = new Date(),
+  nicheId: number | null = null,
 ): Promise<TopAdvertisersResponse> {
   let donors: AdvertiserChannel[];
   let tracked: Array<Pick<AdvertiserChannel, 'id' | 'username'>>;
@@ -106,7 +107,11 @@ export async function getTopAdvertisers(
     donors = niche ? channels.filter(channel => channel.niche === niche) : channels;
   } else {
     const subscriptions = await prisma.userChannel.findMany({
-      where: { userId }, select: { isActive: true, niche: true,
+      where: {
+        userId,
+        ...(nicheId !== null ? { nicheId } : {}),
+      },
+      select: { isActive: true, niche: true,
         customAdPriceUah: true, customCpmUah: true,
         channel: { select: { id: true, title: true, username: true, isActive: true } } },
     });

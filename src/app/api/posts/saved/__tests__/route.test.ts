@@ -269,7 +269,7 @@ describe('/api/posts/saved', () => {
     expect(getRes.status).toBe(200);
     expect(mocks.savedPostFindMany).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: expect.objectContaining({ userId: 3 }),
+        where: expect.objectContaining({ userId: 3, nicheId: 1 }),
       }),
     );
     const getBody = await getRes.json();
@@ -289,14 +289,14 @@ describe('/api/posts/saved', () => {
     );
     expect(delRes.status).toBe(200);
     expect(mocks.savedPostDeleteMany).toHaveBeenCalledWith({
-      where: { userId: 3, postId: 42 },
+      where: { userId: 3, nicheId: 1, postId: 42 },
     });
   });
   it('links only an accessible own-channel post and preserves the reference',async()=>{
     mocks.postFindFirst.mockResolvedValue({id:88,channelId:9,publishedAt:new Date('2026-11-10'),snapshots:[],performanceCheckpoints:[]});
     const response=await PATCH(makeJsonRequest('PATCH',{postId:42,publishedPostId:88}));
     expect(response.status).toBe(200);
-    expect(mocks.postFindFirst).toHaveBeenCalledWith(expect.objectContaining({where:expect.objectContaining({id:88,deletedAt:null,channel:expect.objectContaining({userChannels:{some:{userId:3,isActive:true,isMine:true}}})})}));
+    expect(mocks.postFindFirst).toHaveBeenCalledWith(expect.objectContaining({where:expect.objectContaining({id:88,deletedAt:null,channel:expect.objectContaining({userChannels:{some:{userId:3,nicheId:1,isActive:true,isMine:true}}})})}));
     expect(mocks.savedPostUpsert).toHaveBeenCalledWith(expect.objectContaining({where:{nicheId_postId:{nicheId:1,postId:42}},update:expect.objectContaining({publishedPostId:88,status:'published'})}));
   });
   it('rejects inaccessible publications and permits explicit unlink without resetting status',async()=>{
@@ -306,6 +306,14 @@ describe('/api/posts/saved', () => {
     expect((await PATCH(makeJsonRequest('PATCH',{postId:42,publishedPostId:null}))).status).toBe(200);
     const update=mocks.savedPostUpsert.mock.calls[0][0].update;
     expect(update).toMatchObject({publishedPostId:null,publicationLinkedAt:null});expect(update).not.toHaveProperty('status');
+  });
+
+  it('returns empty savedPosts when user has no active niche', async () => {
+    mocks.resolveRequestNiche.mockResolvedValueOnce({ userId: 3, nicheId: null, niche: null });
+    const res = await GET(new NextRequest('http://localhost:4000/api/posts/saved'));
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ savedPosts: [], coverage: { publications: 0 } });
+    expect(mocks.savedPostFindMany).not.toHaveBeenCalled();
   });
 
 });
@@ -319,7 +327,7 @@ it('loads summary only with access filters and without recommendations', async (
   const data=await response.json();
   expect(response.status).toBe(200);
   expect(data.summary).toMatchObject({unavailable:1,removedLinks:1,groups:[],coverage:{publications:0}});
-  expect(mocks.postFindMany).toHaveBeenCalledWith(expect.objectContaining({where:expect.objectContaining({channel:{isActive:true,userChannels:{some:{userId:3,isActive:true}}}})}));
+  expect(mocks.postFindMany).toHaveBeenCalledWith(expect.objectContaining({where:expect.objectContaining({channel:{isActive:true,userChannels:{some:{userId:3,nicheId:1,isActive:true}}}})}));
   expect(mocks.getBestTimeRecommendation).not.toHaveBeenCalled();
 });
 it('rejects invalid summary periods',async()=>{

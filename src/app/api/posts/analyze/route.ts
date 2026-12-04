@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { verifyBearerToken } from '@/lib/auth';
 import { logger } from '@/lib/logger';
 import { loadPostsAnatomy, parseAnalyzePostIds } from '@/lib/metrics/post-anatomy';
+import { resolveRequestNiche } from '@/lib/user-niches';
 
 export const dynamic = 'force-dynamic';
 
@@ -29,7 +30,19 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
   }
 
   try {
-    const result = await loadPostsAnatomy(postIds, auth.userId);
+    let nicheId: number | null = null;
+    if (auth.userId !== null) {
+      const nicheCtx = await resolveRequestNiche(request, auth.userId);
+      if (nicheCtx.nicheId === null) {
+        return NextResponse.json({ error: 'Нет доступа к каналу публикации' }, { status: 403 });
+      }
+      nicheId = nicheCtx.nicheId;
+    }
+
+    const result =
+      auth.userId !== null
+        ? await loadPostsAnatomy(postIds, auth.userId, new Date(), nicheId)
+        : await loadPostsAnatomy(postIds, auth.userId);
     if (result.status === 'not_found') {
       return NextResponse.json({ error: 'Одна или несколько публикаций не найдены' }, { status: 404 });
     }

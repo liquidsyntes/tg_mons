@@ -92,4 +92,12 @@ describe('getTopAdvertisers access scope', () => {
     expect(await getTopAdvertisers(4, 7, null)).toEqual({ days: 7, niche: null, advertisers: [] });
     expect(db.mentions).not.toHaveBeenCalled();
   });
+
+  it('filters subscriptions by nicheId when provided', async () => {
+    db.subscriptions.mockResolvedValue([]);
+    await getTopAdvertisers(3, 30, null, new Date('2026-10-26T12:00:00Z'), 7);
+    expect(db.subscriptions).toHaveBeenCalledWith(expect.objectContaining({
+      where: { userId: 3, nicheId: 7 },
+    }));
+  });
 });

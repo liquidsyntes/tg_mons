@@ -443,6 +443,7 @@ export async function loadPostsAnatomy(
   postIds: readonly number[],
   userId: number | null,
   now: Date = new Date(),
+  nicheId: number | null = null,
 ): Promise<
   | { status: 'ok'; data: PostAnatomyResponse }
   | { status: 'not_found' }
@@ -462,7 +463,10 @@ export async function loadPostsAnatomy(
           userChannels:
             userId !== null
               ? {
-                  where: { userId },
+                  where: {
+                    userId,
+                    ...(nicheId !== null ? { nicheId } : {}),
+                  },
                   select: { isActive: true, isMine: true, niche: true },
                 }
               : false,
@@ -471,7 +475,13 @@ export async function loadPostsAnatomy(
       image: { select: { postId: true } },
       savedByUsers:
         userId !== null
-          ? { where: { userId }, select: { id: true, draftText: true } }
+          ? {
+              where: {
+                userId,
+                ...(nicheId !== null ? { nicheId } : {}),
+              },
+              select: { id: true, draftText: true },
+            }
           : false,
       snapshots: {
         select: { views: true, collectedAt: true },
@@ -539,7 +549,7 @@ export async function loadPostsAnatomy(
           select: { channelId: true, membersCount: true },
         })
       : Promise.resolve([]),
-    findUserMyChannel(userId),
+    findUserMyChannel(userId, nicheId),
   ]);
 
   const subscribersByChannel = new Map(

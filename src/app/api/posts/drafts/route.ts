@@ -50,9 +50,21 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
   }
 
   try {
+    const nicheCtx = await resolveRequestNiche(request, auth.userId);
+    if (nicheCtx.nicheId === null) {
+      return NextResponse.json({
+        drafts: [],
+        recommendations: { slots: [], formatGuidance: null },
+        coverage: performanceCoverage([], days),
+        voiceProfile: null,
+      });
+    }
+    const nicheId = nicheCtx.nicheId;
+
     const drafts = await prisma.postDraft.findMany({
       where: {
         userId: auth.userId,
+        nicheId,
         ...(rawStatus !== null ? { status: rawStatus } : {}),
       },
       orderBy: [{ updatedAt: 'desc' }, { id: 'desc' }],
@@ -60,22 +72,25 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
     });
 
     const now = new Date();
-    const activeAccess = { isActive: true, userChannels: { some: { userId: auth.userId, isActive: true } } };
+    const activeAccess = {
+      isActive: true,
+      userChannels: { some: { userId: auth.userId, nicheId, isActive: true } },
+    };
     const [results, recommendations, coveragePosts, voiceProfile] = await Promise.all([
-      loadDraftPublicationResults(auth.userId, drafts),
-      loadDraftContentPlanRecommendations(auth.userId, drafts),
+      loadDraftPublicationResults(auth.userId, drafts, nicheId),
+      loadDraftContentPlanRecommendations(auth.userId, drafts, nicheId),
       prisma.post.findMany({
         where: {
           publishedAt: { gte: new Date(now.getTime() - days * 86_400_000), lte: now },
           channel: activeAccess,
           OR: [
-            { draftPublications: { some: { userId: auth.userId } } },
-            { publicationPlans: { some: { userId: auth.userId, post: { channel: activeAccess } } } },
+            { draftPublications: { some: { userId: auth.userId, nicheId } } },
+            { publicationPlans: { some: { userId: auth.userId, nicheId, post: { channel: activeAccess } } } },
           ],
         },
         include: { performanceCheckpoints: true, snapshots: true },
       }),
-      loadMyChannelVoiceProfile(auth.userId, now).catch((err) => {
+      loadMyChannelVoiceProfile(auth.userId, now, undefined, nicheId).catch((err) => {
         logger.warn('GET /api/posts/drafts voice profile load skipped:', {
           userId: auth.userId,
           error: err instanceof Error ? err.message : String(err),
@@ -231,7 +246,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
       );
     }
 
-    const refAccess = await verifyReferencePostsAccess(auth.userId, refParsed.ids);
+    const refAccess = await verifyReferencePostsAccess(auth.userId, refParsed.ids, nicheCtx.nicheId);
     if (!refAccess.ok) {
       return NextResponse.json({ error: refAccess.error }, { status: refAccess.status });
     }

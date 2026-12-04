@@ -2,10 +2,15 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { NextRequest } from 'next/server';
 
 const mockVerifyBearerToken = vi.hoisted(() => vi.fn());
+const mockResolveRequestNiche = vi.hoisted(() => vi.fn());
 const mockSendDraftPreviewForUser = vi.hoisted(() => vi.fn());
 
 vi.mock('@/lib/auth', () => ({
   verifyBearerToken: mockVerifyBearerToken,
+}));
+
+vi.mock('@/lib/user-niches', () => ({
+  resolveRequestNiche: mockResolveRequestNiche,
 }));
 
 vi.mock('@/lib/telegram-preview', () => ({
@@ -18,6 +23,7 @@ describe('POST /api/posts/drafts/preview', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mockVerifyBearerToken.mockResolvedValue({ authorized: true, userId: 7 });
+    mockResolveRequestNiche.mockResolvedValue({ userId: 7, nicheId: 4, niche: { id: 4 } });
   });
 
   it('rejects shared-secret session without userId with 403', async () => {
@@ -80,6 +86,7 @@ describe('POST /api/posts/drafts/preview', () => {
     const data = await res.json();
     expect(data).toMatchObject({ ok: true, chatIdMasked: '***4321', messageId: 501 });
     expect(mockSendDraftPreviewForUser).toHaveBeenCalledWith(7, {
+      nicheId: 4,
       draftId: 12,
       title: 'Превью',
       draftText: '<b>Тест</b>',

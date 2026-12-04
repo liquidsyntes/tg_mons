@@ -183,6 +183,7 @@ export function parseVariantsJson(raw: string | null): PostDraftVariants | null 
 export async function verifyReferencePostsAccess(
   userId: number,
   postIds: number[],
+  nicheId: number | null = null,
 ): Promise<{ ok: true } | { ok: false; status: 403 | 404; error: string }> {
   if (postIds.length === 0) return { ok: true };
 
@@ -210,6 +211,7 @@ export async function verifyReferencePostsAccess(
   const subscriptions = await prisma.userChannel.findMany({
     where: {
       userId,
+      ...(nicheId !== null ? { nicheId } : {}),
       isActive: true,
       channelId: { in: channelIds },
     },
@@ -231,6 +233,7 @@ export async function preservePeerCheckpointsForPublication(
   tx: Prisma.TransactionClient,
   userId: number,
   publishedPostId: number,
+  nicheId: number | null = null,
 ): Promise<{ id: number } | null> {
   const target = await tx.post.findFirst({
     where: {
@@ -238,7 +241,14 @@ export async function preservePeerCheckpointsForPublication(
       deletedAt: null,
       channel: {
         isActive: true,
-        userChannels: { some: { userId, isActive: true, isMine: true } },
+        userChannels: {
+          some: {
+            userId,
+            ...(nicheId !== null ? { nicheId } : {}),
+            isActive: true,
+            isMine: true,
+          },
+        },
       },
     },
     include: { snapshots: true, performanceCheckpoints: true },
@@ -280,6 +290,7 @@ export function serializePostDraft(
   return {
     id: row.id,
     userId: row.userId,
+    ...(typeof row.nicheId === 'number' ? { nicheId: row.nicheId } : {}),
     targetChannelId: row.targetChannelId,
     targetChannelTitle: row.targetChannel?.title ?? null,
     targetChannelUsername: row.targetChannel?.username ?? null,
@@ -319,11 +330,12 @@ export function serializePostDraft(
 export async function loadDraftContentPlanRecommendations(
   userId: number,
   drafts: ReadonlyArray<{ plannedFor: Date | string | null }>,
+  nicheId: number | null = null,
 ): Promise<ContentPlanRecommendations> {
   const existingPlannedDates = drafts.map(item => item.plannedFor);
   let bestTime = null;
   try {
-    bestTime = await getBestTimeRecommendation(userId);
+    bestTime = await getBestTimeRecommendation(userId, nicheId ?? undefined);
   } catch (error) {
     logger.warn('Failed to load best-time recommendations for drafts:', {
       userId,
@@ -335,7 +347,7 @@ export async function loadDraftContentPlanRecommendations(
 
   let formatGuidance = null;
   try {
-    const myChannel = await findUserMyChannel(userId);
+    const myChannel = await findUserMyChannel(userId, nicheId);
     if (myChannel && typeof prisma.post?.findMany === 'function') {
       const since = new Date(Date.now() - MY_CHANNEL_LOOKBACK_DAYS * 86_400_000);
       const [myPosts, latestSnapshot] = await Promise.all([

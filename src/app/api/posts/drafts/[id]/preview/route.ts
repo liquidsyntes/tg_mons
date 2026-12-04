@@ -3,6 +3,7 @@ import { verifyBearerToken } from '@/lib/auth';
 import { logger } from '@/lib/logger';
 import { parsePositiveIntId } from '@/lib/post-drafts';
 import { sendDraftPreviewForUser } from '@/lib/telegram-preview';
+import { resolveRequestNiche } from '@/lib/user-niches';
 
 export const dynamic = 'force-dynamic';
 
@@ -26,7 +27,17 @@ export async function POST(
   }
 
   try {
-    const result = await sendDraftPreviewForUser(auth.userId, { draftId });
+    const nicheCtx = await resolveRequestNiche(request, auth.userId);
+    if (nicheCtx.nicheId === null) {
+      return NextResponse.json(
+        { error: 'Черновик не найден', code: 'draft_not_found' },
+        { status: 404 },
+      );
+    }
+    const result = await sendDraftPreviewForUser(auth.userId, {
+      draftId,
+      nicheId: nicheCtx.nicheId,
+    });
     if (!result.ok) {
       return NextResponse.json(
         {

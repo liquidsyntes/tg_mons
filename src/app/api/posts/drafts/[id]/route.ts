@@ -6,6 +6,7 @@ import { logger } from '@/lib/logger';
 import { metricsCache } from '@/lib/cache';
 import { isValidContentPlanStatus } from '@/lib/metrics/content-plan';
 import { loadDraftPublicationResults } from '@/lib/publication-results';
+import { resolveRequestNiche } from '@/lib/user-niches';
 import {
   MAX_DRAFT_NOTE_LENGTH,
   MAX_DRAFT_TEXT_LENGTH,
@@ -143,8 +144,14 @@ export async function PATCH(
   }
 
   try {
+    const nicheCtx = await resolveRequestNiche(request, auth.userId);
+    if (nicheCtx.nicheId === null) {
+      return NextResponse.json({ error: 'Черновик не найден' }, { status: 404 });
+    }
+    const nicheId = nicheCtx.nicheId;
+
     const existing = await prisma.postDraft.findFirst({
-      where: { id: draftId, userId: auth.userId },
+      where: { id: draftId, userId: auth.userId, nicheId },
       select: { id: true },
     });
     if (!existing) {
@@ -152,7 +159,7 @@ export async function PATCH(
     }
 
     if (nextReferenceIds !== null) {
-      const refAccess = await verifyReferencePostsAccess(auth.userId, nextReferenceIds);
+      const refAccess = await verifyReferencePostsAccess(auth.userId, nextReferenceIds, nicheId);
       if (!refAccess.ok) {
         return NextResponse.json({ error: refAccess.error }, { status: refAccess.status });
       }
@@ -161,7 +168,7 @@ export async function PATCH(
     const userId = auth.userId;
     const updated = await prisma.$transaction(async tx => {
       if (hasPublication && publishedPostId !== null) {
-        const target = await preservePeerCheckpointsForPublication(tx, userId, publishedPostId);
+        const target = await preservePeerCheckpointsForPublication(tx, userId, publishedPostId, nicheId);
         if (!target) return null;
       }
 
@@ -202,7 +209,7 @@ export async function PATCH(
       );
     }
 
-    const results = await loadDraftPublicationResults(auth.userId, [updated]);
+    const results = await loadDraftPublicationResults(auth.userId, [updated], nicheId);
     metricsCache.invalidate();
     return NextResponse.json({
       draft: serializePostDraft(updated, results.get(updated.id)),
@@ -233,8 +240,12 @@ export async function DELETE(
   }
 
   try {
+    const nicheCtx = await resolveRequestNiche(request, auth.userId);
+    if (nicheCtx.nicheId === null) {
+      return NextResponse.json({ error: 'Черновик не найден' }, { status: 404 });
+    }
     const deleted = await prisma.postDraft.deleteMany({
-      where: { id: draftId, userId: auth.userId },
+      where: { id: draftId, userId: auth.userId, nicheId: nicheCtx.nicheId },
     });
     if (deleted.count === 0) {
       return NextResponse.json({ error: 'Черновик не найден' }, { status: 404 });

@@ -135,19 +135,26 @@ export function parsePostSearchParams(query: URLSearchParams): PostSearchParams 
   };
 }
 
-export function buildPostSearchWhere(params: PostSearchParams, userId: number | null, now: Date): Prisma.PostWhereInput {
+export function buildPostSearchWhere(
+  params: PostSearchParams,
+  userId: number | null,
+  now: Date,
+  nicheId: number | null = null,
+): Prisma.PostWhereInput {
   const where: Prisma.PostWhereInput = {
     channel: userId === null
       ? { isActive: true, ...(params.niche ? { niche: params.niche } : {}), ...(params.tag ? { id: -1 } : {}) }
       : { isActive: true, userChannels: { some: {
-        userId, isActive: true,
+        userId,
+        ...(nicheId !== null ? { nicheId } : {}),
+        isActive: true,
         ...(params.niche ? { niche: params.niche } : {}),
         ...(params.tag ? { tags: { has: params.tag } } : {}),
       } } },
   };
   if (params.onlySaved) {
     if (userId === null) where.id = -1;
-    else where.savedByUsers = { some: { userId } };
+    else where.savedByUsers = { some: { userId, ...(nicheId !== null ? { nicheId } : {}) } };
   }
   if (params.channelId !== null) where.channelId = params.channelId;
   if (params.q) where.text = { contains: params.q, mode: 'insensitive' };
@@ -173,10 +180,15 @@ export function buildPostSearchWhere(params: PostSearchParams, userId: number | 
   return where;
 }
 
-export function buildMetricSortQuery(params: PostSearchParams, userId: number | null, now: Date): Prisma.Sql {
+export function buildMetricSortQuery(
+  params: PostSearchParams,
+  userId: number | null,
+  now: Date,
+  nicheId: number | null = null,
+): Prisma.Sql {
   const filters: Prisma.Sql[] = [Prisma.sql`c."isActive" = true`];
   if (userId !== null) {
-    filters.push(Prisma.sql`EXISTS (SELECT 1 FROM "user_channels" uc WHERE uc."channel_id" = p."channel_id" AND uc."user_id" = ${userId} AND uc."is_active" = true${params.niche ? Prisma.sql` AND uc."niche" = ${params.niche}` : Prisma.empty}${params.tag ? Prisma.sql` AND ${params.tag} = ANY(uc."tags")` : Prisma.empty})`);
+    filters.push(Prisma.sql`EXISTS (SELECT 1 FROM "user_channels" uc WHERE uc."channel_id" = p."channel_id" AND uc."user_id" = ${userId} AND uc."is_active" = true${nicheId !== null ? Prisma.sql` AND uc."niche_id" = ${nicheId}` : Prisma.empty}${params.niche ? Prisma.sql` AND uc."niche" = ${params.niche}` : Prisma.empty}${params.tag ? Prisma.sql` AND ${params.tag} = ANY(uc."tags")` : Prisma.empty})`);
   } else {
     if (params.niche) {
       filters.push(Prisma.sql`c."niche" = ${params.niche}`);
@@ -193,7 +205,7 @@ export function buildMetricSortQuery(params: PostSearchParams, userId: number | 
   if (params.onlyAds || params.type === 'ads' || params.advertiser) filters.push(Prisma.sql`p."is_ad" = true`);
   if (params.onlySaved) {
     if (userId !== null) {
-      filters.push(Prisma.sql`EXISTS (SELECT 1 FROM "user_saved_posts" usp WHERE usp."post_id" = p."id" AND usp."user_id" = ${userId})`);
+      filters.push(Prisma.sql`EXISTS (SELECT 1 FROM "user_saved_posts" usp WHERE usp."post_id" = p."id" AND usp."user_id" = ${userId}${nicheId !== null ? Prisma.sql` AND usp."niche_id" = ${nicheId}` : Prisma.empty})`);
     } else {
       filters.push(Prisma.sql`1 = 0`);
     }
@@ -268,7 +280,7 @@ function sortViralCandidates(posts: ViralCandidate[], sortBy: SortBy): ViralCand
   });
 }
 
-async function loadChannelOptions(userId: number | null): Promise<ChannelOption[]> {
+async function loadChannelOptions(userId: number | null, nicheId: number | null = null): Promise<ChannelOption[]> {
   if (userId === null) {
     const channels = await prisma.channel.findMany({
       where: { isActive: true },
@@ -279,7 +291,12 @@ async function loadChannelOptions(userId: number | null): Promise<ChannelOption[
       username: channel.username, niche: channel.niche, tags: [] }));
   }
   const subscriptions = await prisma.userChannel.findMany({
-    where: { userId, isActive: true, channel: { isActive: true } },
+    where: {
+      userId,
+      ...(nicheId !== null ? { nicheId } : {}),
+      isActive: true,
+      channel: { isActive: true },
+    },
     select: { niche: true, tags: true, channel: { select: { id: true, title: true, username: true } } },
     orderBy: { channel: { title: 'asc' } },
   });
@@ -290,14 +307,23 @@ async function loadChannelOptions(userId: number | null): Promise<ChannelOption[
   }));
 }
 
-function postSearchInclude(userId: number | null) {
+function postSearchInclude(userId: number | null, nicheId: number | null = null) {
   return {
     channel: { select: { id: true, title: true, username: true, niche: true,
-      userChannels: { where: { userId: userId ?? -1 }, select: { niche: true } } } },
+      userChannels: {
+        where: {
+          userId: userId ?? -1,
+          ...(userId !== null && nicheId !== null ? { nicheId } : {}),
+        },
+        select: { niche: true },
+      } } },
     image: { select: { postId: true } },
     mentions: { where: { type: 'mention', targetUsername: { not: null } }, select: { targetUsername: true } },
     savedByUsers: {
-      where: { userId: userId ?? -1 },
+      where: {
+        userId: userId ?? -1,
+        ...(userId !== null && nicheId !== null ? { nicheId } : {}),
+      },
       select: { note: true, status: true, plannedFor: true, draftText: true, createdAt: true },
     },
     viewSnapshots: { select: { hoursAfterPost: true, viewsCount: true }, orderBy: { hoursAfterPost: 'asc' } },
@@ -388,16 +414,20 @@ export type PostSearchResult =
   | { posts: EnrichedPost[]; total: number; absoluteTotal: number | null; creativeClusters?: AdCreativeCluster[] }
   | { posts: EnrichedPost[]; total: number; channels: ChannelOption[]; niches: string[]; tags: string[]; creativeClusters?: AdCreativeCluster[] };
 
-export async function searchPosts(params: PostSearchParams, userId: number | null): Promise<PostSearchResult> {
+export async function searchPosts(
+  params: PostSearchParams,
+  userId: number | null,
+  nicheId: number | null = null,
+): Promise<PostSearchResult> {
   const now = new Date();
-  const where = buildPostSearchWhere(params, userId, now);
-  const include = postSearchInclude(userId);
+  const where = buildPostSearchWhere(params, userId, now, nicheId);
+  const include = postSearchInclude(userId, nicheId);
   const [baseTotal, absoluteTotal, channelOptions] = await Promise.all([
     params.onlyViral ? Promise.resolve(0) : prisma.post.count({ where }),
     params.legacy && params.channelId !== null
       ? prisma.post.count({ where: { channelId: params.channelId, channel: where.channel } })
       : Promise.resolve(null),
-    params.legacy ? Promise.resolve<ChannelOption[]>([]) : loadChannelOptions(userId),
+    params.legacy ? Promise.resolve<ChannelOption[]>([]) : loadChannelOptions(userId, nicheId),
   ]);
   let total = baseTotal;
   let viralBaselines: Map<number, ViralBaseline | null> | null = null;
@@ -420,7 +450,7 @@ export async function searchPosts(params: PostSearchParams, userId: number | nul
     })()
     : params.sortBy === 'er' || params.sortBy === 'err'
     ? await (async () => {
-      const ids = (await prisma.$queryRaw<Array<{ id: number }>>(buildMetricSortQuery(params, userId, now)))
+      const ids = (await prisma.$queryRaw<Array<{ id: number }>>(buildMetricSortQuery(params, userId, now, nicheId)))
         .map(row => row.id);
       if (ids.length === 0) return [];
       const fetched = await prisma.post.findMany({ where: { AND: [where, { id: { in: ids } }] }, include });

@@ -8,6 +8,7 @@ import {
   parsePositiveIntId,
 } from '@/lib/post-drafts';
 import { sendDraftPreviewForUser } from '@/lib/telegram-preview';
+import { resolveRequestNiche } from '@/lib/user-niches';
 
 export const dynamic = 'force-dynamic';
 
@@ -86,8 +87,21 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
   }
 
   try {
+    let nicheId: number | undefined;
+    if (draftId !== null) {
+      const nicheCtx = await resolveRequestNiche(request, auth.userId);
+      if (nicheCtx.nicheId === null) {
+        return NextResponse.json(
+          { error: 'Черновик не найден', code: 'draft_not_found' },
+          { status: 404 },
+        );
+      }
+      nicheId = nicheCtx.nicheId;
+    }
+
     // Intentionally ignore any client-supplied chatId; recipient is resolved strictly from User profile.
     const result = await sendDraftPreviewForUser(auth.userId, {
+      ...(nicheId !== undefined ? { nicheId } : {}),
       draftId,
       title,
       draftText,

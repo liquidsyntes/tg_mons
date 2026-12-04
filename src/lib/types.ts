@@ -1146,6 +1146,7 @@ export interface PostDraftReferenceItem {
 export interface PostDraftItem {
   id: number;
   userId: number;
+  nicheId?: number;
   targetChannelId: number | null;
   targetChannelTitle: string | null;
   targetChannelUsername: string | null;

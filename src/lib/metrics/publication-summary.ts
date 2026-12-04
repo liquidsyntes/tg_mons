@@ -50,15 +50,36 @@ const select = {
   performanceCheckpoints: { select: { hoursAfterPost: true, views: true, capturedAt: true } },
   snapshots: { select: { views: true, collectedAt: true } },
 } as const;
-export async function loadPublicationSummary(userId: number, days: number, now = new Date()): Promise<PublicationSummary> {
-  const access = { isActive: true, userChannels: { some: { userId, isActive: true } } };
+export async function loadPublicationSummary(
+  userId: number,
+  days: number,
+  now = new Date(),
+  nicheId: number | null = null,
+): Promise<PublicationSummary> {
+  const access = {
+    isActive: true,
+    userChannels: {
+      some: {
+        userId,
+        isActive: true,
+        ...(nicheId !== null ? { nicheId } : {}),
+      },
+    },
+  };
   const savedLinks = await prisma.userSavedPost.findMany({
-    where: { userId, post: { channel: access } },
+    where: {
+      userId,
+      ...(nicheId !== null ? { nicheId } : {}),
+      post: { channel: access },
+    },
     select: { publishedPostId: true, publicationLinkedAt: true },
   });
   const draftLinks = typeof prisma.postDraft?.findMany === 'function'
     ? await prisma.postDraft.findMany({
-        where: { userId },
+        where: {
+          userId,
+          ...(nicheId !== null ? { nicheId } : {}),
+        },
         select: { publishedPostId: true, publicationLinkedAt: true },
       })
     : [];

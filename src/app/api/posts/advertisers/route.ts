@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { verifyBearerToken } from '@/lib/auth';
 import { getTopAdvertisers } from '@/lib/metrics/advertisers';
 import { logger } from '@/lib/logger';
+import { resolveRequestNiche } from '@/lib/user-niches';
 
 export const dynamic = 'force-dynamic';
 
@@ -18,6 +19,13 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
   }
 
   try {
+    if (auth.userId !== null) {
+      const nicheCtx = await resolveRequestNiche(request, auth.userId);
+      if (nicheCtx.nicheId === null) {
+        return NextResponse.json({ days, niche, advertisers: [] });
+      }
+      return NextResponse.json(await getTopAdvertisers(auth.userId, days, niche, new Date(), nicheCtx.nicheId));
+    }
     return NextResponse.json(await getTopAdvertisers(auth.userId, days, niche));
   } catch (error) {
     logger.error('GET /api/posts/advertisers error:', undefined, error);

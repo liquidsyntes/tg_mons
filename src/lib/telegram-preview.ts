@@ -341,6 +341,7 @@ export async function deliverDraftPreviewToPrivateChat(params: {
 export async function sendDraftPreviewForUser(
   userId: number,
   input: {
+    nicheId?: number | null;
     draftId?: number | null;
     title?: string | null;
     draftText?: string;
@@ -376,7 +377,13 @@ export async function sendDraftPreviewForUser(
 
   if (input.draftId !== undefined && input.draftId !== null) {
     const draft = await prisma.postDraft.findFirst({
-      where: { id: input.draftId, userId },
+      where: {
+        id: input.draftId,
+        userId,
+        ...(input.nicheId !== undefined
+          ? { nicheId: input.nicheId !== null ? input.nicheId : -1 }
+          : {}),
+      },
       select: {
         id: true,
         title: true,

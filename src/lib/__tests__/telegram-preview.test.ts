@@ -165,7 +165,7 @@ describe('telegram-preview', () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it('returns 404 when draftId does not belong to current user', async () => {
+  it('returns 404 when draftId does not belong to current user or niche', async () => {
     mockUserFindUnique.mockResolvedValue({
       id: 7,
       accessStatus: 'ACTIVE',
@@ -174,7 +174,10 @@ describe('telegram-preview', () => {
     });
     mockDraftFindFirst.mockResolvedValue(null);
 
-    const res = await sendDraftPreviewForUser(7, { draftId: 999 });
+    const res = await sendDraftPreviewForUser(7, { draftId: 999, nicheId: 4 });
     expect(res).toMatchObject({ ok: false, status: 404, code: 'draft_not_found' });
+    expect(mockDraftFindFirst).toHaveBeenCalledWith(expect.objectContaining({
+      where: { id: 999, userId: 7, nicheId: 4 },
+    }));
   });
 });

@@ -59,11 +59,12 @@ function parsePlannedFor(raw: unknown): { valid: true; value: Date | null } | { 
 async function loadContentPlanRecommendations(
   userId: number,
   savedPosts: ReadonlyArray<{ plannedFor: Date | string | null }>,
+  nicheId: number | null = null,
 ): Promise<ContentPlanRecommendations> {
   const existingPlannedDates = savedPosts.map((item) => item.plannedFor);
   let bestTime = null;
   try {
-    bestTime = await getBestTimeRecommendation(userId);
+    bestTime = await getBestTimeRecommendation(userId, nicheId ?? undefined);
   } catch (error) {
     logger.warn('GET /api/posts/saved failed to load best-time recommendations:', {
       userId,
@@ -75,7 +76,7 @@ async function loadContentPlanRecommendations(
 
   let formatGuidance = null;
   try {
-    const myChannel = await findUserMyChannel(userId);
+    const myChannel = await findUserMyChannel(userId, nicheId);
     if (myChannel && typeof prisma.post?.findMany === 'function') {
       const since = new Date(Date.now() - MY_CHANNEL_LOOKBACK_DAYS * 86_400_000);
       const [myPosts, latestSnapshot] = await Promise.all([
@@ -134,8 +135,15 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
   if (![7, 30, 90].includes(days)) return NextResponse.json({error:'Некорректный период'}, {status:400});
   if (request.nextUrl.searchParams.get('summaryOnly') === 'true') {
     try {
-      const summary = auth.userId === null ? summarizePublications([], [], days) : await loadPublicationSummary(auth.userId, days);
-      return NextResponse.json({summary});
+      if (auth.userId === null) {
+        return NextResponse.json({ summary: summarizePublications([], [], days) });
+      }
+      const nicheCtx = await resolveRequestNiche(request, auth.userId);
+      if (nicheCtx.nicheId === null) {
+        return NextResponse.json({ summary: summarizePublications([], [], days) });
+      }
+      const summary = await loadPublicationSummary(auth.userId, days, new Date(), nicheCtx.nicheId);
+      return NextResponse.json({ summary });
     } catch (error) {
       logger.error('GET publication summary error:', undefined, error);
       return NextResponse.json({error:'Не удалось загрузить сводку'}, {status:500});
@@ -145,19 +153,30 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
     return NextResponse.json({
       savedPosts: [],
       recommendations: { slots: [], formatGuidance: null },
-      coverage:performanceCoverage([],30),
+      coverage:performanceCoverage([],days),
     });
   }
 
   try {
+    const nicheCtx = await resolveRequestNiche(request, auth.userId);
+    if (nicheCtx.nicheId === null) {
+      return NextResponse.json({
+        savedPosts: [],
+        recommendations: { slots: [], formatGuidance: null },
+        coverage: performanceCoverage([], days),
+      });
+    }
+    const nicheId = nicheCtx.nicheId;
+
     const savedPosts = await prisma.userSavedPost.findMany({
       where: {
         userId: auth.userId,
+        nicheId,
         post: {
           channel: {
             isActive: true,
             userChannels: {
-              some: { userId: auth.userId, isActive: true },
+              some: { userId: auth.userId, nicheId, isActive: true },
             },
           },
         },
@@ -167,21 +186,21 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
     });
 
     const now=new Date();
-    const activeAccess={isActive:true,userChannels:{some:{userId:auth.userId,isActive:true}}};
+    const activeAccess={isActive:true,userChannels:{some:{userId:auth.userId,nicheId,isActive:true}}};
     const coveragePosts=await prisma.post.findMany({
       where:{
         publishedAt:{gte:new Date(now.getTime()-days*86400000),lte:now},
         channel:activeAccess,
         OR:[
-          {publicationPlans:{some:{userId:auth.userId,post:{channel:activeAccess}}}},
-          {draftPublications:{some:{userId:auth.userId}}},
+          {publicationPlans:{some:{userId:auth.userId,nicheId,post:{channel:activeAccess}}}},
+          {draftPublications:{some:{userId:auth.userId,nicheId}}},
         ],
       },
       include:{performanceCheckpoints:true,snapshots:true},
     });
     const coverage=performanceCoverage(coveragePosts,days,now);
-    const recommendations = await loadContentPlanRecommendations(auth.userId, savedPosts);
-    const results = await loadPublicationResults(auth.userId,savedPosts);
+    const recommendations = await loadContentPlanRecommendations(auth.userId, savedPosts, nicheId);
+    const results = await loadPublicationResults(auth.userId, savedPosts, nicheId);
     return NextResponse.json({ savedPosts: savedPosts.map(p=>({...p,publicationResult:results.get(p.postId)})), recommendations, coverage });
   } catch (error) {
     logger.error('GET /api/posts/saved error:', undefined, error);
@@ -302,7 +321,7 @@ async function handleUpsert(request: NextRequest): Promise<NextResponse> {
 
     const savedPost = await prisma.$transaction(async tx => {
       if(hasPublication && publishedPostId !== null) {
-        const target = await tx.post.findFirst({where:{id:publishedPostId,deletedAt:null,channel:{isActive:true,userChannels:{some:{userId:userId,isActive:true,isMine:true}}}},include:{snapshots:true,performanceCheckpoints:true}});
+        const target = await tx.post.findFirst({where:{id:publishedPostId,deletedAt:null,channel:{isActive:true,userChannels:{some:{userId:userId,nicheId,isActive:true,isMine:true}}}},include:{snapshots:true,performanceCheckpoints:true}});
         if(!target) return null;
         // Preserve usable historical points before the rolling snapshot cleanup removes them.
         const peers = await tx.post.findMany({where:{channelId:target.channelId,contentType:target.contentType,isAd:target.isAd,publishedAt:{gte:new Date(target.publishedAt.getTime()-30*86400000),lte:target.publishedAt}},include:{snapshots:true,performanceCheckpoints:true}});
@@ -374,8 +393,12 @@ export async function DELETE(request: NextRequest): Promise<NextResponse> {
   }
 
   try {
+    const nicheCtx = await resolveRequestNiche(request, auth.userId);
+    if (nicheCtx.nicheId === null) {
+      return NextResponse.json({ error: 'Сначала создайте или выберите нишу' }, { status: 400 });
+    }
     await prisma.userSavedPost.deleteMany({
-      where: { userId: auth.userId, postId },
+      where: { userId: auth.userId, nicheId: nicheCtx.nicheId, postId },
     });
     metricsCache.invalidate();
     return NextResponse.json({ success: true, postId });

@@ -33,8 +33,9 @@ export async function loadMyChannelVoiceProfile(
   userId?: number | null,
   now = new Date(),
   windowDays = DEFAULT_WINDOW_DAYS,
+  nicheId: number | null = null,
 ): Promise<MyChannelVoiceSummary | null> {
-  const myChannel = await findUserMyChannel(userId);
+  const myChannel = await findUserMyChannel(userId, nicheId);
   if (!myChannel) return null;
 
   const since = new Date(now.getTime() - windowDays * 86_400_000);

@@ -8,6 +8,7 @@ export interface PublicationResult {
 export async function loadPublicationResultsByKey(
   userId: number,
   entries: ReadonlyArray<{ key: number; publishedPostId: number | null; publicationLinkedAt: Date | null }>,
+  nicheId: number | null = null,
 ): Promise<Map<number, PublicationResult>> {
   const results = new Map<number, PublicationResult>();
   const ids = [...new Set(entries.flatMap(e => (e.publishedPostId == null ? [] : [e.publishedPostId])))];
@@ -16,7 +17,19 @@ export async function loadPublicationResultsByKey(
     return results;
   }
   const targets = await prisma.post.findMany({
-    where: { id: { in: ids }, channel: { isActive: true, userChannels: { some: { userId, isActive: true } } } },
+    where: {
+      id: { in: ids },
+      channel: {
+        isActive: true,
+        userChannels: {
+          some: {
+            userId,
+            isActive: true,
+            ...(nicheId !== null ? { nicheId } : {}),
+          },
+        },
+      },
+    },
     include: { channel: { select: { title: true, username: true } }, performanceCheckpoints: true, snapshots: true },
   });
   const cohort = targets.length
@@ -60,19 +73,23 @@ export async function loadPublicationResultsByKey(
 export async function loadPublicationResults(
   userId: number,
   entries: ReadonlyArray<{ postId: number; publishedPostId: number | null; publicationLinkedAt: Date | null }>,
+  nicheId: number | null = null,
 ): Promise<Map<number, PublicationResult>> {
   return loadPublicationResultsByKey(
     userId,
     entries.map(e => ({ key: e.postId, publishedPostId: e.publishedPostId, publicationLinkedAt: e.publicationLinkedAt })),
+    nicheId,
   );
 }
 
 export async function loadDraftPublicationResults(
   userId: number,
   entries: ReadonlyArray<{ id: number; publishedPostId: number | null; publicationLinkedAt: Date | null }>,
+  nicheId: number | null = null,
 ): Promise<Map<number, PublicationResult>> {
   return loadPublicationResultsByKey(
     userId,
     entries.map(e => ({ key: e.id, publishedPostId: e.publishedPostId, publicationLinkedAt: e.publicationLinkedAt })),
+    nicheId,
   );
 }

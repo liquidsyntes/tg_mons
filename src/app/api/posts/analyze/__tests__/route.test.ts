@@ -4,10 +4,12 @@ import { NextRequest, NextResponse } from 'next/server';
 const mocks = vi.hoisted(() => ({
   auth: vi.fn(),
   loadPostsAnatomy: vi.fn(),
+  resolveRequestNiche: vi.fn(),
   loggerError: vi.fn(),
 }));
 
 vi.mock('@/lib/auth', () => ({ verifyBearerToken: mocks.auth }));
+vi.mock('@/lib/user-niches', () => ({ resolveRequestNiche: mocks.resolveRequestNiche }));
 vi.mock('@/lib/logger', () => ({ logger: { error: mocks.loggerError } }));
 vi.mock('@/lib/metrics/post-anatomy', async (original) => {
   const actual = await original<typeof import('@/lib/metrics/post-anatomy')>();
@@ -31,6 +33,7 @@ describe('POST /api/posts/analyze', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.auth.mockResolvedValue({ authorized: true, userId: 7, role: 'USER' });
+    mocks.resolveRequestNiche.mockResolvedValue({ userId: 7, nicheId: 1, niche: { id: 1 } });
   });
 
   it('rejects unauthenticated requests with 401', async () => {
@@ -65,7 +68,10 @@ describe('POST /api/posts/analyze', () => {
     const okRes = await POST(makeRequest({ postIds: [10] }));
     expect(okRes.status).toBe(200);
     expect(await okRes.json()).toEqual(payload);
-    expect(mocks.loadPostsAnatomy).toHaveBeenCalledWith([10], 7);
+    expect(mocks.loadPostsAnatomy).toHaveBeenCalledWith([10], 7, expect.any(Date), 1);
+
+    mocks.resolveRequestNiche.mockResolvedValueOnce({ userId: 7, nicheId: null, niche: null });
+    expect((await POST(makeRequest({ postIds: [10] }))).status).toBe(403);
 
     mocks.loadPostsAnatomy.mockRejectedValueOnce(new Error('DB down'));
     const errRes = await POST(makeRequest({ postIds: [10] }));

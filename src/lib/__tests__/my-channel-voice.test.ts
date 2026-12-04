@@ -22,9 +22,10 @@ describe('my-channel-voice', () => {
     vi.clearAllMocks();
   });
 
-  it('returns null when user has no My Channel configured', async () => {
+  it('returns null when user has no My Channel configured in the niche', async () => {
     mockFindUserMyChannel.mockResolvedValue(null);
-    const result = await loadMyChannelVoiceProfile(7);
+    const result = await loadMyChannelVoiceProfile(7, new Date('2026-12-01T12:00:00Z'), 60, 4);
+    expect(mockFindUserMyChannel).toHaveBeenCalledWith(7, 4);
     expect(result).toBeNull();
     expect(formatVoiceProfileForPrompt(result)).toContain('не настроен');
   });

@@ -3,8 +3,10 @@ import { NextRequest, NextResponse } from 'next/server';
 
 const mocks = vi.hoisted(() => ({
   auth: vi.fn(), count: vi.fn(), findMany: vi.fn(), subscriptions: vi.fn(), channels: vi.fn(), raw: vi.fn(),
+  resolveRequestNiche: vi.fn(),
 }));
 vi.mock('@/lib/auth', () => ({ verifyBearerToken: mocks.auth }));
+vi.mock('@/lib/user-niches', () => ({ resolveRequestNiche: mocks.resolveRequestNiche }));
 vi.mock('@/lib/prisma', () => ({ prisma: {
   post: { count: mocks.count, findMany: mocks.findMany },
   userChannel: { findMany: mocks.subscriptions }, channel: { findMany: mocks.channels },
@@ -29,6 +31,7 @@ function request(query = ''): NextRequest {
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.auth.mockResolvedValue({ authorized: true, role: 'USER', userId: 3 });
+  mocks.resolveRequestNiche.mockResolvedValue({ userId: 3, nicheId: 1, niche: { id: 1 } });
   mocks.count.mockResolvedValue(1);
   mocks.findMany.mockResolvedValue([post]);
   mocks.subscriptions.mockResolvedValue([{
@@ -50,7 +53,7 @@ describe('GET /api/posts/search', () => {
     expect(response.status).toBe(200);
     expect(mocks.count).toHaveBeenCalledWith({ where: expect.objectContaining({
       channelId: 7, text: { contains: 'бренда', mode: 'insensitive' }, isAd: true,
-      channel: { isActive: true, userChannels: { some: { userId: 3, isActive: true } } },
+      channel: { isActive: true, userChannels: { some: { userId: 3, nicheId: 1, isActive: true } } },
     }) });
     const body = await response.json();
     expect(body).toMatchObject({ total: 1, absoluteTotal: 1 });
@@ -63,7 +66,7 @@ describe('GET /api/posts/search', () => {
     expect(response.status).toBe(200);
     expect(mocks.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({
       text: { contains: 'бренд', mode: 'insensitive' }, isAd: true,
-      channel: { isActive: true, userChannels: { some: { userId: 3, isActive: true, niche: 'tech' } } },
+      channel: { isActive: true, userChannels: { some: { userId: 3, nicheId: 1, isActive: true, niche: 'tech' } } },
       publishedAt: { gte: expect.any(Date) },
     }) }));
     const body = await response.json();
@@ -132,7 +135,7 @@ describe('GET /api/posts/search', () => {
       where: expect.objectContaining({
         channel: {
           isActive: true,
-          userChannels: { some: { userId: 3, isActive: true, tags: { has: 'Конкуренты' } } },
+          userChannels: { some: { userId: 3, nicheId: 1, isActive: true, tags: { has: 'Конкуренты' } } },
         },
       }),
     }));
@@ -152,7 +155,7 @@ describe('GET /api/posts/search', () => {
     expect(response.status).toBe(200);
     expect(mocks.findMany).toHaveBeenCalledWith(expect.objectContaining({
       where: expect.objectContaining({
-        savedByUsers: { some: { userId: 3 } },
+        savedByUsers: { some: { userId: 3, nicheId: 1 } },
       }),
     }));
     const body = await response.json();
@@ -168,7 +171,7 @@ describe('GET /api/posts/search', () => {
     expect(response.status).toBe(200);
     expect(mocks.count).toHaveBeenCalledWith({ where: expect.objectContaining({
       isAd: true, mentions: { some: { type: 'mention', targetUsername: { equals: 'brand', mode: 'insensitive' } } },
-      channel: { isActive: true, userChannels: { some: { userId: 3, isActive: true } } },
+      channel: { isActive: true, userChannels: { some: { userId: 3, nicheId: 1, isActive: true } } },
     }) });
     const query = mocks.raw.mock.calls[0][0];
     expect(query.sql).toContain('FROM "mentions" m');
@@ -245,7 +248,7 @@ describe('GET /api/posts/search', () => {
     expect(body.posts[0].isViral).toBe(true);
     expect(mocks.findMany.mock.calls[0][0].where).toMatchObject({
       isAd: true, text: { contains: 'бренд', mode: 'insensitive' },
-      channel: { userChannels: { some: { userId: 3, isActive: true, niche: 'tech' } } },
+      channel: { userChannels: { some: { userId: 3, nicheId: 1, isActive: true, niche: 'tech' } } },
     });
   });
 
@@ -254,5 +257,22 @@ describe('GET /api/posts/search', () => {
   ('rejects invalid parameters: %s', async query => {
     expect((await GET(request(query))).status).toBe(400);
     expect(mocks.count).not.toHaveBeenCalled();
+  });
+
+  it('scopes SQL metric sort and saved bookmarks by active nicheId and returns empty when nicheId is null', async () => {
+    mocks.resolveRequestNiche.mockResolvedValueOnce({ userId: 3, nicheId: 9, niche: { id: 9 } });
+    const res = await GET(request('?days=30&onlySaved=true&sortBy=er'));
+    expect(res.status).toBe(200);
+    const sqlQuery = mocks.raw.mock.calls[0][0];
+    expect(sqlQuery.sql).toContain('uc."niche_id" =');
+    expect(sqlQuery.sql).toContain('usp."niche_id" =');
+    expect(mocks.subscriptions).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ userId: 3, nicheId: 9, isActive: true }),
+    }));
+
+    mocks.resolveRequestNiche.mockResolvedValueOnce({ userId: 3, nicheId: null, niche: null });
+    const emptyRes = await GET(request('?days=30'));
+    expect(emptyRes.status).toBe(200);
+    expect(await emptyRes.json()).toEqual({ posts: [], total: 0, channels: [], niches: [], tags: [] });
   });
 });

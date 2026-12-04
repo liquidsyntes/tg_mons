@@ -143,10 +143,20 @@ describe('/api/posts/drafts', () => {
     const req = new NextRequest('http://localhost/api/posts/drafts');
     const res = await GET(req);
     expect(res.status).toBe(200);
+    expect(mockFindManyDrafts).toHaveBeenCalledWith(expect.objectContaining({
+      where: { userId: 5, nicheId: 1 },
+    }));
+    expect(mockLoadDraftPublicationResults).toHaveBeenCalledWith(5, expect.any(Array), 1);
+    expect(mockLoadMyChannelVoiceProfile).toHaveBeenCalledWith(5, expect.any(Date), undefined, 1);
     const data = await res.json();
     expect(data.drafts).toHaveLength(1);
     expect(data.drafts[0].variants).toEqual({ hooks: ['Хук 1'], ctas: ['CTA 1'] });
     expect(data.drafts[0].references[0].post.messageId).toBe('901');
+
+    mockResolveRequestNiche.mockResolvedValueOnce({ userId: 5, nicheId: null, niche: null });
+    const emptyRes = await GET(new NextRequest('http://localhost/api/posts/drafts'));
+    expect(emptyRes.status).toBe(200);
+    expect((await emptyRes.json()).drafts).toEqual([]);
   });
 
   it('POST creates scratch draft without references (0 refs)', async () => {

@@ -2,10 +2,15 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { NextRequest } from 'next/server';
 
 const mockVerifyBearerToken = vi.hoisted(() => vi.fn());
+const mockResolveRequestNiche = vi.hoisted(() => vi.fn());
 const mockSendDraftPreviewForUser = vi.hoisted(() => vi.fn());
 
 vi.mock('@/lib/auth', () => ({
   verifyBearerToken: mockVerifyBearerToken,
+}));
+
+vi.mock('@/lib/user-niches', () => ({
+  resolveRequestNiche: mockResolveRequestNiche,
 }));
 
 vi.mock('@/lib/telegram-preview', () => ({
@@ -18,6 +23,7 @@ describe('POST /api/posts/drafts/[id]/preview', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mockVerifyBearerToken.mockResolvedValue({ authorized: true, userId: 7 });
+    mockResolveRequestNiche.mockResolvedValue({ userId: 7, nicheId: 4, niche: { id: 4 } });
   });
 
   it('rejects invalid draft id with 400', async () => {
@@ -69,6 +75,6 @@ describe('POST /api/posts/drafts/[id]/preview', () => {
     });
     const resOk = await POST(reqOk, { params: Promise.resolve({ id: '12' }) });
     expect(resOk.status).toBe(200);
-    expect(mockSendDraftPreviewForUser).toHaveBeenCalledWith(7, { draftId: 12 });
+    expect(mockSendDraftPreviewForUser).toHaveBeenCalledWith(7, { draftId: 12, nicheId: 4 });
   });
 });
