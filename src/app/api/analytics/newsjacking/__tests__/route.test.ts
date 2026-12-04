@@ -3,12 +3,16 @@ import { NextRequest, NextResponse } from 'next/server';
 
 const mocks = vi.hoisted(() => ({
   verifyBearerToken: vi.fn(),
+  resolveRequestNiche: vi.fn(),
   listUserChannels: vi.fn(),
   postFindMany: vi.fn(),
 }));
 
 vi.mock('@/lib/auth', () => ({
   verifyBearerToken: mocks.verifyBearerToken,
+}));
+vi.mock('@/lib/user-niches', () => ({
+  resolveRequestNiche: mocks.resolveRequestNiche,
 }));
 vi.mock('@/lib/user-channels', () => ({
   listUserChannels: mocks.listUserChannels,
@@ -34,6 +38,11 @@ describe('GET /api/analytics/newsjacking', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.verifyBearerToken.mockResolvedValue({ authorized: true, userId: 7, role: 'USER' });
+    mocks.resolveRequestNiche.mockImplementation(async (_req: unknown, userId: number | null) => ({
+      userId,
+      nicheId: userId !== null ? 1 : null,
+      niche: userId !== null ? { id: 1, userId, name: 'Основная ниша' } : null,
+    }));
     mocks.listUserChannels.mockResolvedValue([
       {
         id: 1,
@@ -136,5 +145,15 @@ describe('GET /api/analytics/newsjacking', () => {
     expect(json.clusters[0].firstPost.messageId).toBe('9001');
     expect(json.speedLeaderboard[0].channelId).toBe(1);
     expect(json.speedLeaderboard[0].firstCount).toBe(1);
+    expect(mocks.listUserChannels).toHaveBeenCalledWith(7, { onlyActive: true, nicheId: 1 });
+  });
+
+  it('returns empty clusters when user has no active niche', async () => {
+    mocks.resolveRequestNiche.mockResolvedValueOnce({ userId: 7, nicheId: null, niche: null });
+    const response = await GET(makeRequest('hours=48'));
+    expect(response.status).toBe(200);
+    const json = await response.json();
+    expect(json.totalClusters).toBe(0);
+    expect(mocks.listUserChannels).not.toHaveBeenCalled();
   });
 });

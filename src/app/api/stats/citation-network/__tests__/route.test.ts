@@ -1,8 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { NextRequest, NextResponse } from 'next/server';
 
-const mocks = vi.hoisted(() => ({ auth: vi.fn(), subscriptions: vi.fn(), channels: vi.fn(), build: vi.fn(), propagation: vi.fn() }));
+const mocks = vi.hoisted(() => ({ auth: vi.fn(), resolveNiche: vi.fn(), subscriptions: vi.fn(), channels: vi.fn(), build: vi.fn(), propagation: vi.fn() }));
 vi.mock('@/lib/auth', () => ({ verifyBearerToken: mocks.auth }));
+vi.mock('@/lib/user-niches', () => ({ resolveRequestNiche: mocks.resolveNiche }));
 vi.mock('@/lib/prisma', () => ({ prisma: {
   userChannel: { findMany: mocks.subscriptions }, channel: { findMany: mocks.channels },
 } }));
@@ -19,6 +20,11 @@ function request(query: string): NextRequest {
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.auth.mockResolvedValue({ authorized: true, role: 'USER', userId: 7 });
+  mocks.resolveNiche.mockImplementation(async (_req: unknown, userId: number | null) => ({
+    userId,
+    nicheId: userId !== null ? 1 : null,
+    niche: userId !== null ? { id: 1, userId, name: 'Основная ниша' } : null,
+  }));
   mocks.subscriptions.mockResolvedValue([{ channelId: 1, niche: 'science' }, { channelId: 2, niche: 'news' }]);
   mocks.channels.mockResolvedValue([{ id: 1 }, { id: 2 }]);
   mocks.build.mockResolvedValue({ focalChannelId: 1, days: 30, nodes: [], edges: [], discoveredHubs: [] });
@@ -39,7 +45,7 @@ describe('GET /api/stats/citation-network', () => {
   it('uses only active UserChannel IDs and their niches', async () => {
     expect((await GET(request('channelId=1&days=7'))).status).toBe(200);
     expect(mocks.subscriptions).toHaveBeenCalledWith({
-      where: { userId: 7, isActive: true, channel: { isActive: true } },
+      where: { userId: 7, nicheId: 1, isActive: true, channel: { isActive: true } },
       select: { channelId: true, niche: true },
     });
     expect(mocks.build).toHaveBeenCalledWith(expect.objectContaining({

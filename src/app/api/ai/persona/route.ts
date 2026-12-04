@@ -4,6 +4,7 @@ import { prisma } from '@/lib/prisma';
 import { verifyBearerToken } from '@/lib/auth';
 import { callOpenRouter } from '@/lib/openrouter';
 import { handleAiRouteError, saveAiReport } from '@/lib/ai-reports';
+import { resolveRequestNiche } from '@/lib/user-niches';
 
 export const dynamic = 'force-dynamic';
 
@@ -98,7 +99,8 @@ ${postsText}
 `;
 
     const result = await callOpenRouter(prompt);
-    await saveAiReport(Number(channelId), 'persona', result, authCheck.userId);
+    const nicheCtx = authCheck.userId !== null ? await resolveRequestNiche(req, authCheck.userId) : null;
+    await saveAiReport(Number(channelId), 'persona', result, authCheck.userId, nicheCtx?.nicheId ?? null);
     return NextResponse.json({ persona: result });
   } catch (error: unknown) {
     return handleAiRouteError(error);

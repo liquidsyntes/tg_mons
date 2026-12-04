@@ -2,11 +2,16 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { NextRequest } from 'next/server';
 
 const mockVerifyBearerToken = vi.hoisted(() => vi.fn());
+const mockResolveRequestNiche = vi.hoisted(() => vi.fn());
 const mockLoadMyChannelVoiceProfile = vi.hoisted(() => vi.fn());
 const mockCallOpenRouter = vi.hoisted(() => vi.fn());
 
 vi.mock('@/lib/auth', () => ({
   verifyBearerToken: mockVerifyBearerToken,
+}));
+
+vi.mock('@/lib/user-niches', () => ({
+  resolveRequestNiche: mockResolveRequestNiche,
 }));
 
 vi.mock('@/lib/ai-operations/route', () => ({
@@ -32,6 +37,11 @@ describe('POST /api/ai/post-studio/transform', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mockVerifyBearerToken.mockResolvedValue({ authorized: true, userId: 7 });
+    mockResolveRequestNiche.mockImplementation(async (_req: unknown, userId: number | null) => ({
+      userId,
+      nicheId: userId !== null ? 1 : null,
+      niche: userId !== null ? { id: 1, userId, name: 'Основная ниша' } : null,
+    }));
     mockLoadMyChannelVoiceProfile.mockResolvedValue(null);
   });
 
@@ -79,6 +89,18 @@ describe('POST /api/ai/post-studio/transform', () => {
     expect(data.result.summary).toBe('Усилен первый экран - добавлена конкретика.');
     expect(data.inspection.limit).toBe(4096);
     expect(data.inspection.isValidHtml).toBe(true);
+    expect(mockLoadMyChannelVoiceProfile).toHaveBeenCalledWith(7, expect.any(Date), undefined, 1);
+  });
+
+  it('returns 400 when user has no active niche', async () => {
+    mockResolveRequestNiche.mockResolvedValueOnce({ userId: 7, nicheId: null, niche: null });
+    const req = new NextRequest('http://localhost/api/ai/post-studio/transform', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'shorten', draftText: 'Исходник' }),
+    });
+    expect((await POST(req)).status).toBe(400);
+    expect(mockLoadMyChannelVoiceProfile).not.toHaveBeenCalled();
   });
 
   it('returns 500 when AI output has missing draftText', async () => {

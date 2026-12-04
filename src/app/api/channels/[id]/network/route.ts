@@ -3,6 +3,7 @@ import type { Prisma } from '@prisma/client';
 import { verifyBearerToken } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
 import { logger } from '@/lib/logger';
+import { resolveRequestNiche } from '@/lib/user-niches';
 
 export const dynamic = 'force-dynamic';
 
@@ -16,12 +17,24 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
   }
 
   try {
-    const accessible = auth.userId === null
-      ? await prisma.channel.findMany({ where: { isActive: true }, select: { id: true, title: true, username: true, tgId: true } })
-      : (await prisma.userChannel.findMany({
-        where: { userId: auth.userId, isActive: true, channel: { isActive: true } },
-        select: { channel: { select: { id: true, title: true, username: true, tgId: true } } },
-      })).map(subscription => subscription.channel);
+    let accessible: Array<{ id: number; title: string; username: string | null; tgId: bigint | null }>;
+    if (auth.userId === null) {
+      accessible = await prisma.channel.findMany({
+        where: { isActive: true },
+        select: { id: true, title: true, username: true, tgId: true },
+      });
+    } else {
+      const nicheCtx = await resolveRequestNiche(request, auth.userId);
+      if (nicheCtx.nicheId === null) {
+        return NextResponse.json({ error: 'Канал не найден' }, { status: 404 });
+      }
+      accessible = (
+        await prisma.userChannel.findMany({
+          where: { userId: auth.userId, nicheId: nicheCtx.nicheId, isActive: true, channel: { isActive: true } },
+          select: { channel: { select: { id: true, title: true, username: true, tgId: true } } },
+        })
+      ).map(subscription => subscription.channel);
+    }
     const focal = accessible.find(channel => channel.id === channelId);
     if (!focal) return NextResponse.json({ error: 'Канал не найден' }, { status: 404 });
     const channelIds = accessible.map(channel => channel.id);

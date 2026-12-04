@@ -4,6 +4,7 @@ import type { ChannelDetailStats } from '@/lib/types';
 
 const mocks = vi.hoisted(() => ({
   extractRequestSession: vi.fn(),
+  resolveRequestNiche: vi.fn(),
   getChannelDetailStats: vi.fn(),
   listUserChannels: vi.fn(),
   channelFindMany: vi.fn(),
@@ -14,6 +15,9 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('@/lib/auth', () => ({
   extractRequestSession: mocks.extractRequestSession,
+}));
+vi.mock('@/lib/user-niches', () => ({
+  resolveRequestNiche: mocks.resolveRequestNiche,
 }));
 vi.mock('@/lib/metrics', () => ({
   getChannelDetailStats: mocks.getChannelDetailStats,
@@ -82,6 +86,11 @@ describe('GET /api/channels/compare', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.extractRequestSession.mockResolvedValue({ authorized: true, userId: 7, role: 'USER' });
+    mocks.resolveRequestNiche.mockImplementation(async (_req: unknown, userId: number | null) => ({
+      userId,
+      nicheId: userId !== null ? 1 : null,
+      niche: userId !== null ? { id: 1, userId, name: 'Основная ниша' } : null,
+    }));
     mocks.channelFindMany.mockResolvedValue([]);
     mocks.mentionFindMany.mockResolvedValue([]);
     mocks.buildMultiChannelComparison.mockReturnValue({ period: '7d', summary: {} });

@@ -1,11 +1,26 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { NextRequest } from 'next/server';
 
-const mocks = vi.hoisted(() => ({ findEvents: vi.fn() }));
+const mocks = vi.hoisted(() => ({
+  findEvents: vi.fn(),
+  userChannelsFindMany: vi.fn(),
+  getActiveSession: vi.fn(),
+  resolveRequestNiche: vi.fn(),
+}));
 
-vi.mock('@/lib/prisma', () => ({ prisma: { event: { findMany: mocks.findEvents } } }));
+vi.mock('@/lib/prisma', () => ({
+  prisma: {
+    event: { findMany: mocks.findEvents },
+    userChannel: { findMany: mocks.userChannelsFindMany },
+  },
+}));
+vi.mock('@/lib/users', () => ({ getActiveSession: mocks.getActiveSession }));
+vi.mock('@/lib/user-niches', () => ({ resolveRequestNiche: mocks.resolveRequestNiche }));
 vi.mock('@/lib/logger', () => ({ logger: { error: vi.fn() } }));
 
 import { GET } from '../route';
+
+const req = () => new NextRequest('http://localhost:4000/api/events');
 
 const digestMention = {
   id: 1,
@@ -25,7 +40,16 @@ const announcementMention = {
 };
 
 describe('GET /api/events', () => {
-  beforeEach(() => vi.clearAllMocks());
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.getActiveSession.mockResolvedValue({ userId: null, role: 'ADMIN' });
+    mocks.resolveRequestNiche.mockImplementation(async (_req: unknown, userId: number | null) => ({
+      userId,
+      nicheId: userId !== null ? 1 : null,
+      niche: userId !== null ? { id: 1, userId, name: 'Основная ниша' } : null,
+    }));
+    mocks.userChannelsFindMany.mockResolvedValue([]);
+  });
 
   it('hides digest-only cards and digest badges without deleting other announcements', async () => {
     mocks.findEvents.mockResolvedValue([
@@ -34,7 +58,7 @@ describe('GET /api/events', () => {
       { id: 3, title: 'Событие без связей', date: new Date('2026-10-13T00:00:00Z'), mentions: [] },
     ]);
 
-    const response = await GET();
+    const response = await GET(req());
     const body = await response.json();
 
     expect(response.status).toBe(200);
@@ -52,7 +76,7 @@ describe('GET /api/events', () => {
       { id: 2, title: 'Останній origami до весни від Studio', date, timeStr: '17:00 - 20:00', organizer: 'Studio / Venue', mentions: [{ ...announcementMention, id: 3, postId: 12 }] },
     ]);
 
-    const body = await (await GET()).json();
+    const body = await (await GET(req())).json();
 
     expect(body.events).toHaveLength(1);
     expect(body.events[0].id).toBe(1);
@@ -67,9 +91,26 @@ describe('GET /api/events', () => {
         post: { ...announcementMention.post, id: 12, image: { postId: 12 } } }] },
     ]);
 
-    const body = await (await GET()).json();
+    const body = await (await GET(req())).json();
     expect(body.events).toHaveLength(1);
     expect(body.events[0].imageUrl).toBe('/api/posts/12/image');
     expect(JSON.stringify(body)).not.toContain('data');
+  });
+
+  it('filters user events by channels belonging to the active niche', async () => {
+    mocks.getActiveSession.mockResolvedValue({ userId: 7, role: 'USER' });
+    mocks.resolveRequestNiche.mockResolvedValueOnce({ userId: 7, nicheId: 2, niche: { id: 2 } });
+    mocks.userChannelsFindMany.mockResolvedValueOnce([{ channelId: 100 }]);
+    mocks.findEvents.mockResolvedValueOnce([
+      { id: 1, title: 'Niche 2 event', date: new Date('2026-10-17T00:00:00Z'), mentions: [{ ...announcementMention, postId: 11, post: { ...announcementMention.post, id: 11, channelId: 100 } }] },
+      { id: 2, title: 'Niche 1 event', date: new Date('2026-10-18T00:00:00Z'), mentions: [{ ...announcementMention, id: 3, postId: 12, post: { ...announcementMention.post, id: 12, channelId: 200 } }] },
+    ]);
+
+    const body = await (await GET(req())).json();
+    expect(mocks.userChannelsFindMany).toHaveBeenCalledWith({
+      where: { userId: 7, nicheId: 2, isActive: true },
+      select: { channelId: true },
+    });
+    expect(body.events.map((e: { id: number }) => e.id)).toEqual([1]);
   });
 });

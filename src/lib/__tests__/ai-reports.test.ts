@@ -20,7 +20,9 @@ import {
   formatTimestampedPosts,
   handleAiRouteError,
   resolveReportChannelSubtitle,
+  saveAiReport,
 } from '../ai-reports';
+import { prisma } from '../prisma';
 import { parseStatsPeriod } from '../metrics/format';
 import { OpenRouterTransportError } from '../openrouter';
 
@@ -94,6 +96,21 @@ describe('ai-reports helpers', () => {
         content: '{}',
       }),
     ).toBe('Глобальный отчет (Тренды)');
+  });
+
+  it('persists nicheId when saving an AI report', async () => {
+    vi.mocked(prisma.aiReport.create).mockResolvedValueOnce({ id: 99 } as never);
+    const createdId = await saveAiReport(10, 'summary', '{"ok":true}', 7, 3);
+    expect(createdId).toBe(99);
+    expect(prisma.aiReport.create).toHaveBeenCalledWith({
+      data: {
+        channelId: 10,
+        type: 'summary',
+        content: '{"ok":true}',
+        userId: 7,
+        nicheId: 3,
+      },
+    });
   });
 });
 

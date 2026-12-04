@@ -4,6 +4,7 @@ import { logger } from '@/lib/logger';
 import { verifyBearerToken } from '@/lib/auth';
 import { ALERT_METRICS } from '@/lib/alerts/types';
 import { isAlertMetric, isAlertOperator, normalizeKeywordQuery } from '@/lib/alerts/rules';
+import { resolveRequestNiche } from '@/lib/user-niches';
 
 export const dynamic = 'force-dynamic';
 
@@ -25,15 +26,32 @@ export async function GET(req: NextRequest) {
   if (!auth.authorized) return auth.response;
   try {
     const userId = auth.userId;
+    const metrics = Object.entries(ALERT_METRICS).map(([value, description]) => ({ value, ...description }));
+    const deliveryConfigured = Boolean(process.env.TELEGRAM_BOT_TOKEN && process.env.TELEGRAM_CHAT_ID);
+
+    let nicheId: number | null = null;
+    if (userId != null) {
+      const nicheCtx = await resolveRequestNiche(req, userId);
+      if (nicheCtx.nicheId === null) {
+        return NextResponse.json({
+          rules: [],
+          channels: [],
+          metrics,
+          deliveryConfigured,
+        });
+      }
+      nicheId = nicheCtx.nicheId;
+    }
+
     const [rules, channels] = await Promise.all([
       prisma.alertRule.findMany({
-        ...(userId ? { where: { userId } } : {}),
+        ...(userId != null ? { where: { userId, nicheId } } : {}),
         orderBy: { createdAt: 'desc' },
       }),
-      userId && typeof prisma.userChannel?.findMany === 'function'
+      userId != null && typeof prisma.userChannel?.findMany === 'function'
         ? prisma.userChannel
             .findMany({
-              where: { userId },
+              where: { userId, nicheId: nicheId! },
               include: { channel: { select: { id: true, title: true, username: true, isActive: true } } },
               orderBy: { channel: { title: 'asc' } },
             })
@@ -50,10 +68,11 @@ export async function GET(req: NextRequest) {
             orderBy: { title: 'asc' },
           }),
     ]);
-    const metrics = Object.entries(ALERT_METRICS).map(([value, description]) => ({ value, ...description }));
     return NextResponse.json({
-      rules, channels, metrics,
-      deliveryConfigured: Boolean(process.env.TELEGRAM_BOT_TOKEN && process.env.TELEGRAM_CHAT_ID),
+      rules,
+      channels,
+      metrics,
+      deliveryConfigured,
     });
   } catch (error) {
     logger.error('GET /api/alerts error:', undefined, error);
@@ -105,10 +124,19 @@ export async function POST(req: NextRequest) {
 
   try {
     const userId = auth.userId;
+    let nicheId: number | null = null;
+    if (userId != null) {
+      const nicheCtx = await resolveRequestNiche(req, userId);
+      if (nicheCtx.nicheId === null) {
+        return NextResponse.json({ error: 'Сначала создайте или выберите нишу' }, { status: 400 });
+      }
+      nicheId = nicheCtx.nicheId;
+    }
+
     if (channelId !== null) {
-      if (userId && typeof prisma.userChannel?.findFirst === 'function') {
+      if (userId != null && typeof prisma.userChannel?.findFirst === 'function') {
         const sub = await prisma.userChannel.findFirst({
-          where: { userId, channelId },
+          where: { userId, nicheId: nicheId!, channelId },
           select: { id: true },
         });
         if (!sub) return NextResponse.json({ error: 'Канал не найден' }, { status: 404 });
@@ -120,13 +148,13 @@ export async function POST(req: NextRequest) {
     const existing = await prisma.alertRule.findFirst({
       where: isKeywordRule
         ? {
-          ...(userId ? { userId } : {}),
+          ...(userId != null ? { userId, nicheId } : {}),
           channelId,
           metric: body.metric,
           keywordQuery,
         }
         : {
-          ...(userId ? { userId } : {}),
+          ...(userId != null ? { userId, nicheId } : {}),
           channelId,
           metric: body.metric,
           operator,
@@ -137,7 +165,7 @@ export async function POST(req: NextRequest) {
     if (existing) return NextResponse.json({ error: 'Такое правило уже существует' }, { status: 409 });
     const rule = await prisma.alertRule.create({
       data: {
-        ...(userId ? { userId } : {}),
+        ...(userId != null ? { userId, nicheId } : {}),
         channelId,
         metric: body.metric,
         operator,
@@ -161,7 +189,14 @@ export async function PATCH(req: NextRequest) {
     return NextResponse.json({ error: 'Некорректные параметры правила' }, { status: 400 });
   }
   try {
-    const where = auth.userId ? { id: body.id, userId: auth.userId } : { id: body.id };
+    let where: { id: number; userId?: number; nicheId?: number } = { id: body.id };
+    if (auth.userId != null) {
+      const nicheCtx = await resolveRequestNiche(req, auth.userId);
+      if (nicheCtx.nicheId === null) {
+        return NextResponse.json({ error: 'Правило не найдено' }, { status: 404 });
+      }
+      where = { id: body.id, userId: auth.userId, nicheId: nicheCtx.nicheId };
+    }
     const updated = await prisma.alertRule.updateMany({ where, data: { enabled: body.enabled } });
     if (updated.count === 0) return NextResponse.json({ error: 'Правило не найдено' }, { status: 404 });
     const rule = await prisma.alertRule.findUnique({ where: { id: body.id } });
@@ -179,7 +214,14 @@ export async function DELETE(req: NextRequest) {
   const body = await readObject(req);
   if (!body || !isId(body.id)) return NextResponse.json({ error: 'Некорректный ID правила' }, { status: 400 });
   try {
-    const where = auth.userId ? { id: body.id, userId: auth.userId } : { id: body.id };
+    let where: { id: number; userId?: number; nicheId?: number } = { id: body.id };
+    if (auth.userId != null) {
+      const nicheCtx = await resolveRequestNiche(req, auth.userId);
+      if (nicheCtx.nicheId === null) {
+        return NextResponse.json({ error: 'Правило не найдено' }, { status: 404 });
+      }
+      where = { id: body.id, userId: auth.userId, nicheId: nicheCtx.nicheId };
+    }
     const deleted = await prisma.alertRule.deleteMany({ where });
     if (deleted.count === 0) return NextResponse.json({ error: 'Правило не найдено' }, { status: 404 });
     return NextResponse.json({ success: true });

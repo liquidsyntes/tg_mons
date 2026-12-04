@@ -2,10 +2,11 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { NextRequest, NextResponse } from 'next/server';
 
 const mocks = vi.hoisted(() => ({
-  auth: vi.fn(), channel: vi.fn(), access: vi.fn(), snapshots: vi.fn(), previous: vi.fn(),
+  auth: vi.fn(), resolveNiche: vi.fn(), channel: vi.fn(), access: vi.fn(), snapshots: vi.fn(), previous: vi.fn(),
   posts: vi.fn(), engagement: vi.fn(),
 }));
 vi.mock('@/lib/auth', () => ({ verifyBearerToken: mocks.auth }));
+vi.mock('@/lib/user-niches', () => ({ resolveRequestNiche: mocks.resolveNiche }));
 vi.mock('@/lib/prisma', () => ({ prisma: {
   channel: { findUnique: mocks.channel }, userChannel: { findFirst: mocks.access },
   snapshot: { findMany: mocks.snapshots, findFirst: mocks.previous },
@@ -23,6 +24,11 @@ describe('GET /api/stats/channel/[id]/activity', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.auth.mockResolvedValue({ authorized: true, userId: 3, role: 'USER' });
+    mocks.resolveNiche.mockImplementation(async (_req: unknown, userId: number | null) => ({
+      userId,
+      nicheId: userId !== null ? 1 : null,
+      niche: userId !== null ? { id: 1, userId, name: 'Основная ниша' } : null,
+    }));
     mocks.access.mockResolvedValue({ channelId: 7 });
     mocks.channel.mockResolvedValue({ id: 7 });
     mocks.snapshots.mockResolvedValue([]);
@@ -35,8 +41,14 @@ describe('GET /api/stats/channel/[id]/activity', () => {
     mocks.auth.mockResolvedValueOnce({ authorized: false,
       response: NextResponse.json({ error: 'Требуется вход' }, { status: 401 }) });
     expect((await GET(request(), context)).status).toBe(401);
+    mocks.resolveNiche.mockResolvedValueOnce({ userId: 3, nicheId: null, niche: null });
+    expect((await GET(request(), context)).status).toBe(404);
     mocks.access.mockResolvedValue(null);
     expect((await GET(request(), context)).status).toBe(404);
+    expect(mocks.access).toHaveBeenCalledWith({
+      where: { userId: 3, nicheId: 1, channelId: 7 },
+      select: { channelId: true },
+    });
     expect(mocks.snapshots).not.toHaveBeenCalled();
   });
 

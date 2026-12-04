@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from 'next/server';
 
 const mocks = vi.hoisted(() => ({
   auth: vi.fn(),
+  resolveNiche: vi.fn(),
   channelCount: vi.fn(),
   userChannelCount: vi.fn(),
   postFindUnique: vi.fn(),
@@ -16,6 +17,7 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock('@/lib/auth', () => ({ verifyBearerToken: mocks.auth }));
+vi.mock('@/lib/user-niches', () => ({ resolveRequestNiche: mocks.resolveNiche }));
 vi.mock('@/lib/logger', () => ({ logger: { error: vi.fn() } }));
 vi.mock('@/lib/cache', () => ({ metricsCache: { invalidate: mocks.cacheInvalidate } }));
 vi.mock('@/lib/prisma', () => ({
@@ -70,6 +72,11 @@ const storedDeal = {
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.auth.mockResolvedValue({ authorized: true, role: 'USER', userId: 7 });
+  mocks.resolveNiche.mockImplementation(async (_req: unknown, userId: number | null) => ({
+    userId,
+    nicheId: userId !== null ? 1 : null,
+    niche: userId !== null ? { id: 1, userId, name: 'Основная ниша' } : null,
+  }));
   mocks.channelCount.mockResolvedValue(2);
   mocks.userChannelCount.mockResolvedValue(2);
   mocks.postFindUnique.mockResolvedValue({ id: 101, channelId: 1 });
@@ -169,5 +176,24 @@ describe('/api/channels/:id/ad-placements', () => {
     mocks.adPlacementFindUnique.mockResolvedValueOnce({ ...storedDeal, userId: 99 });
     const deniedRes = await DELETE(makeRequest('DELETE', '?id=10'), { params: Promise.resolve({ id: '2' }) });
     expect(deniedRes.status).toBe(404);
+  });
+
+  it('scopes GET, POST and DELETE ad placements to the active niche', async () => {
+    mocks.resolveNiche.mockResolvedValueOnce({ userId: 7, nicheId: 3, niche: { id: 3 } });
+    mocks.userChannelCount.mockResolvedValueOnce(1);
+    expect((await GET(makeRequest('GET'), { params: Promise.resolve({ id: '2' }) })).status).toBe(200);
+    expect(mocks.adPlacementFindMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ userId: 7, nicheId: 3 }),
+    }));
+
+    mocks.resolveNiche.mockResolvedValueOnce({ userId: 7, nicheId: 3, niche: { id: 3 } });
+    expect((await POST(makeRequest('POST', '', { donorChannelId: 1, priceAmount: 1000 }), { params: Promise.resolve({ id: '2' }) })).status).toBe(201);
+    expect(mocks.adPlacementCreate).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ userId: 7, nicheId: 3 }),
+    }));
+
+    mocks.resolveNiche.mockResolvedValueOnce({ userId: 7, nicheId: 3, niche: { id: 3 } });
+    mocks.adPlacementFindUnique.mockResolvedValueOnce({ ...storedDeal, nicheId: 9 } as never);
+    expect((await DELETE(makeRequest('DELETE', '?id=10'), { params: Promise.resolve({ id: '2' }) })).status).toBe(404);
   });
 });

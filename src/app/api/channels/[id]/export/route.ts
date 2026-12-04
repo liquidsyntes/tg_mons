@@ -6,6 +6,7 @@ import {
   dailyExportColumns, postExportColumns, serializeCsv, serializeJson, snapshotExportColumns,
   type ExportRow,
 } from '@/lib/exportData';
+import { resolveRequestNiche } from '@/lib/user-niches';
 
 interface RouteContext { params: Promise<{ id: string }> }
 export const dynamic = 'force-dynamic';
@@ -29,8 +30,13 @@ export async function GET(request: NextRequest, context: RouteContext): Promise<
 
   try {
     if (auth.userId !== null) {
+      const nicheCtx = await resolveRequestNiche(request, auth.userId);
+      if (nicheCtx.nicheId === null) {
+        return NextResponse.json({ error: 'Канал не найден' }, { status: 404 });
+      }
       const access = await prisma.userChannel.findFirst({
-        where: { userId: auth.userId, channelId }, select: { channelId: true },
+        where: { userId: auth.userId, nicheId: nicheCtx.nicheId, channelId },
+        select: { channelId: true },
       });
       if (!access) return NextResponse.json({ error: 'Канал не найден' }, { status: 404 });
     } else {

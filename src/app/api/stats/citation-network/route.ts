@@ -4,6 +4,7 @@ import { buildCitationNetwork } from '@/lib/citationNetwork';
 import { getPropagationForChannel } from '@/lib/metrics/propagation';
 import { prisma } from '@/lib/prisma';
 import { logger } from '@/lib/logger';
+import { resolveRequestNiche } from '@/lib/user-niches';
 
 export const dynamic = 'force-dynamic';
 
@@ -34,8 +35,12 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
       }
       channelIds = channels.map(channel => channel.id);
     } else {
+      const nicheCtx = await resolveRequestNiche(request, auth.userId);
+      if (nicheCtx.nicheId === null) {
+        return NextResponse.json({ error: 'Канал не найден' }, { status: 404 });
+      }
       const subscriptions = await prisma.userChannel.findMany({
-        where: { userId: auth.userId, isActive: true, channel: { isActive: true } },
+        where: { userId: auth.userId, nicheId: nicheCtx.nicheId, isActive: true, channel: { isActive: true } },
         select: { channelId: true, niche: true },
       });
       if (!subscriptions.some(subscription => subscription.channelId === channelId)) {

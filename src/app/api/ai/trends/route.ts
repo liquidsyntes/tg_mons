@@ -5,6 +5,7 @@ import { listUserChannels } from '@/lib/user-channels';
 import { verifyBearerToken } from '@/lib/auth';
 import { callOpenRouter } from '@/lib/openrouter';
 import { handleAiRouteError, saveAiReport } from '@/lib/ai-reports';
+import { resolveRequestNiche } from '@/lib/user-niches';
 
 export const dynamic = 'force-dynamic';
 
@@ -29,8 +30,17 @@ async function handlePost(req: NextRequest) {
     const authCheck = await verifyBearerToken(req);
     if (!authCheck.authorized) return authCheck.response;
 
-    // Анализируем все активные каналы из списка пользователя.
-    const channels = await listUserChannels(authCheck.userId, { onlyActive: true });
+    let nicheId: number | null = null;
+    if (authCheck.userId !== null) {
+      const nicheCtx = await resolveRequestNiche(req, authCheck.userId);
+      if (nicheCtx.nicheId === null) {
+        return NextResponse.json({ error: 'Нет отслеживаемых каналов для анализа' }, { status: 404 });
+      }
+      nicheId = nicheCtx.nicheId;
+    }
+
+    // Анализируем все активные каналы текущей ниши (или глобально в мастер-режиме).
+    const channels = await listUserChannels(authCheck.userId, { onlyActive: true, nicheId });
 
     if (channels.length === 0) {
       return NextResponse.json({ error: 'Нет отслеживаемых каналов для анализа' }, { status: 404 });
@@ -114,7 +124,7 @@ ${contentToAnalyze}
     if (!isTrendReport(parsed)) {
       return NextResponse.json({ error: 'ИИ вернул невалидный JSON' }, { status: 500 });
     }
-    await saveAiReport(null, 'trend', result, authCheck.userId);
+    await saveAiReport(null, 'trend', result, authCheck.userId, nicheId);
     return NextResponse.json(parsed);
   } catch (error: unknown) {
     return handleAiRouteError(error);

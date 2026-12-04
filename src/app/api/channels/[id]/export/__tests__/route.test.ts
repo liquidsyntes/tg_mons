@@ -2,9 +2,10 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { NextRequest, NextResponse } from 'next/server';
 
 const mocks = vi.hoisted(() => ({
-  auth: vi.fn(), channel: vi.fn(), access: vi.fn(), daily: vi.fn(), snapshots: vi.fn(), posts: vi.fn(),
+  auth: vi.fn(), resolveNiche: vi.fn(), channel: vi.fn(), access: vi.fn(), daily: vi.fn(), snapshots: vi.fn(), posts: vi.fn(),
 }));
 vi.mock('@/lib/auth', () => ({ verifyBearerToken: mocks.auth }));
+vi.mock('@/lib/user-niches', () => ({ resolveRequestNiche: mocks.resolveNiche }));
 vi.mock('@/lib/prisma', () => ({ prisma: {
   channel: { findUnique: mocks.channel }, userChannel: { findFirst: mocks.access },
   channelMetricDaily: { findMany: mocks.daily }, snapshot: { findMany: mocks.snapshots },
@@ -23,6 +24,11 @@ describe('GET /api/channels/[id]/export', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.auth.mockResolvedValue({ authorized: true, userId: 3 });
+    mocks.resolveNiche.mockImplementation(async (_req: unknown, userId: number | null) => ({
+      userId,
+      nicheId: userId !== null ? 1 : null,
+      niche: userId !== null ? { id: 1, userId, name: 'Основная ниша' } : null,
+    }));
     mocks.access.mockResolvedValue({ channelId: 7 });
     mocks.daily.mockResolvedValue([{ date: new Date('2026-10-20T00:00:00Z'), followers: 100,
       postsCount: 2, avgViews: 50, vr: 50, err: 4 }]);
@@ -37,9 +43,12 @@ describe('GET /api/channels/[id]/export', () => {
     expect(mocks.access).not.toHaveBeenCalled();
   });
 
-  it('does not export a channel outside the user subscription', async () => {
+  it('does not export a channel outside the user subscription or active niche', async () => {
+    mocks.resolveNiche.mockResolvedValueOnce({ userId: 3, nicheId: null, niche: null });
+    expect((await GET(request('dataset=daily&format=csv'), context)).status).toBe(404);
     mocks.access.mockResolvedValue(null);
     expect((await GET(request('dataset=daily&format=csv'), context)).status).toBe(404);
+    expect(mocks.access).toHaveBeenCalledWith({ where: { userId: 3, nicheId: 1, channelId: 7 }, select: { channelId: true } });
     expect(mocks.daily).not.toHaveBeenCalled();
   });
 

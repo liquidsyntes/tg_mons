@@ -337,11 +337,19 @@ export function hasOverlappingCampaign(
     Math.abs(other.publishedAt.getTime() - publishedAt.getTime()) < DAY_MS);
 }
 
-async function getAccessibleChannels(userId: number | null): Promise<ChannelBrief[]> {
+async function getAccessibleChannels(
+  userId: number | null,
+  nicheId: number | null = null,
+): Promise<ChannelBrief[]> {
   const select = { id: true, title: true, username: true, tgId: true } as const;
   if (userId === null) return prisma.channel.findMany({ where: { isActive: true }, select });
   const subscriptions = await prisma.userChannel.findMany({
-    where: { userId, isActive: true, channel: { isActive: true } },
+    where: {
+      userId,
+      ...(nicheId !== null ? { nicheId } : {}),
+      isActive: true,
+      channel: { isActive: true },
+    },
     select: { channel: { select } },
   });
   return subscriptions.map(subscription => subscription.channel);
@@ -363,12 +371,13 @@ export async function getChannelAdAttribution(
   periodDays = 30,
   userId: number | null = null,
   now: Date = new Date(),
+  nicheId: number | null = null,
 ): Promise<ChannelAdAttribution | null> {
   if (!Number.isSafeInteger(channelId) || channelId <= 0 ||
       !Number.isInteger(periodDays) || periodDays < 1 || periodDays > 90) {
     throw new RangeError('Invalid channel or period');
   }
-  const accessible = await getAccessibleChannels(userId);
+  const accessible = await getAccessibleChannels(userId, nicheId);
   const current = accessible.find(channel => channel.id === channelId);
   if (!current) return null;
 
@@ -454,7 +463,7 @@ export async function getChannelAdAttribution(
   for (let index = 0; index < donorIds.length; index += 4) {
     const batch = await Promise.all(donorIds.slice(index, index + 4).map(async donorId => ({
       donorId,
-      price: await estimateAdPrice(donorId, userId),
+      price: await estimateAdPrice(donorId, userId, nicheId ?? undefined),
     })));
     for (const item of batch) prices.set(item.donorId, item.price);
   }
@@ -463,6 +472,7 @@ export async function getChannelAdAttribution(
     ? await prisma.adPlacement.findMany({
       where: {
         userId,
+        ...(nicheId !== null ? { nicheId } : {}),
         targetChannelId: { in: accessibleIds },
         donorChannelId: { in: accessibleIds },
         OR: [{ targetChannelId: channelId }, { donorChannelId: channelId }],

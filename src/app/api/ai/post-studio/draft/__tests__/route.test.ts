@@ -2,12 +2,17 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { NextRequest } from 'next/server';
 
 const mockVerifyBearerToken = vi.hoisted(() => vi.fn());
+const mockResolveRequestNiche = vi.hoisted(() => vi.fn());
 const mockLoadPostsAnatomy = vi.hoisted(() => vi.fn());
 const mockLoadMyChannelVoiceProfile = vi.hoisted(() => vi.fn());
 const mockCallOpenRouter = vi.hoisted(() => vi.fn());
 
 vi.mock('@/lib/auth', () => ({
   verifyBearerToken: mockVerifyBearerToken,
+}));
+
+vi.mock('@/lib/user-niches', () => ({
+  resolveRequestNiche: mockResolveRequestNiche,
 }));
 
 vi.mock('@/lib/ai-operations/route', () => ({
@@ -37,6 +42,11 @@ describe('POST /api/ai/post-studio/draft', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mockVerifyBearerToken.mockResolvedValue({ authorized: true, userId: 7 });
+    mockResolveRequestNiche.mockImplementation(async (_req: unknown, userId: number | null) => ({
+      userId,
+      nicheId: userId !== null ? 1 : null,
+      niche: userId !== null ? { id: 1, userId, name: 'Основная ниша' } : null,
+    }));
     mockLoadMyChannelVoiceProfile.mockResolvedValue({
       channelId: 2,
       channelTitle: 'Мой канал',
@@ -129,7 +139,19 @@ describe('POST /api/ai/post-studio/draft', () => {
     });
     const res = await POST(req);
     expect(res.status).toBe(200);
-    expect(mockLoadPostsAnatomy).toHaveBeenCalledWith([15], 7);
+    expect(mockLoadPostsAnatomy).toHaveBeenCalledWith([15], 7, expect.any(Date), 1);
+    expect(mockLoadMyChannelVoiceProfile).toHaveBeenCalledWith(7, expect.any(Date), undefined, 1);
+  });
+
+  it('returns 400 when user has no active niche', async () => {
+    mockResolveRequestNiche.mockResolvedValueOnce({ userId: 7, nicheId: null, niche: null });
+    const req = new NextRequest('http://localhost/api/ai/post-studio/draft', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ topic: 'Тема без ниши' }),
+    });
+    expect((await POST(req)).status).toBe(400);
+    expect(mockLoadMyChannelVoiceProfile).not.toHaveBeenCalled();
   });
 
   it('returns 500 when OpenRouter returns malformed JSON', async () => {

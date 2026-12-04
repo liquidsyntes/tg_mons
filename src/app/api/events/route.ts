@@ -4,18 +4,23 @@ import { prisma } from '@/lib/prisma';
 import { isClearlyEventDigest } from '@/lib/events/digest';
 import { isSameEvent } from '@/lib/events/matching';
 import { getActiveSession } from '@/lib/users';
+import { resolveRequestNiche } from '@/lib/user-niches';
 
 export const dynamic = 'force-dynamic';
 
-export async function GET() {
+export async function GET(req: NextRequest) {
   try {
     const session = await getActiveSession();
     const userId = session.userId;
 
     let userChannelIds: Set<number> | null = null;
-    if (userId && typeof prisma.userChannel?.findMany === 'function') {
+    if (userId !== null && typeof prisma.userChannel?.findMany === 'function') {
+      const nicheCtx = await resolveRequestNiche(req, userId);
+      if (nicheCtx.nicheId === null) {
+        return NextResponse.json({ events: [] });
+      }
       const subs = await prisma.userChannel.findMany({
-        where: { userId, isActive: true },
+        where: { userId, nicheId: nicheCtx.nicheId, isActive: true },
         select: { channelId: true },
       });
       userChannelIds = new Set(subs.map((s) => s.channelId));

@@ -4,6 +4,7 @@ import type { ChannelDetailStats, ChannelMetrics } from '@/lib/types';
 
 const mocks = vi.hoisted(() => ({
   extractRequestSession: vi.fn(),
+  resolveRequestNiche: vi.fn(),
   getChannelDetailStats: vi.fn(),
   listUserChannels: vi.fn(),
   channelFindMany: vi.fn(),
@@ -12,6 +13,9 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('@/lib/auth', () => ({
   extractRequestSession: mocks.extractRequestSession,
+}));
+vi.mock('@/lib/user-niches', () => ({
+  resolveRequestNiche: mocks.resolveRequestNiche,
 }));
 vi.mock('@/lib/metrics', () => ({
   getChannelDetailStats: mocks.getChannelDetailStats,
@@ -99,6 +103,11 @@ describe('GET /api/stats/compare & /api/channels/compare', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.extractRequestSession.mockResolvedValue({ userId: 7, role: 'USER' });
+    mocks.resolveRequestNiche.mockImplementation(async (_req: unknown, userId: number | null) => ({
+      userId,
+      nicheId: userId !== null ? 1 : null,
+      niche: userId !== null ? { id: 1, userId, name: 'Основная ниша' } : null,
+    }));
     mocks.channelFindMany.mockResolvedValue([]);
     mocks.mentionFindMany.mockResolvedValue([]);
     mocks.listUserChannels.mockResolvedValue([]);
@@ -160,6 +169,10 @@ describe('GET /api/stats/compare & /api/channels/compare', () => {
     expect(body.comparison.sharedAdvertisers).toHaveLength(1);
     expect(body.comparison.sharedAdvertisers[0].username).toBe('ad_brand');
     expect(body.comparison.citationMatrix[0].countsByTargetId['2']).toBe(1);
+    expect(mocks.getChannelDetailStats).toHaveBeenCalledWith(1, '30d', 7, 1);
+
+    mocks.resolveRequestNiche.mockResolvedValueOnce({ userId: 7, nicheId: null, niche: null });
+    expect((await GET(new NextRequest('http://localhost:4000/api/stats/compare?ids=1,2'))).status).toBe(403);
   });
 
   it('supports comparing a single channel against a folder benchmarkTag', async () => {

@@ -12,6 +12,7 @@ import { getChannelDetailStats, parseStatsPeriod } from '@/lib/metrics';
 import { prisma } from '@/lib/prisma';
 import type { ChannelDetailStats } from '@/lib/types';
 import { listUserChannels } from '@/lib/user-channels';
+import { resolveRequestNiche } from '@/lib/user-niches';
 
 const MAX_COMPARE_CHANNELS = 4;
 const MAX_TAG_LENGTH = 30;
@@ -92,10 +93,11 @@ function parseCompareQuery(searchParams: URLSearchParams): { data?: ParsedCompar
 async function fetchChannelStats(
   channelId: number,
   period: ComparePeriod,
-  userId: number | null
+  userId: number | null,
+  nicheId: number | null = null,
 ): Promise<ChannelDetailStats | null> {
   return userId !== null
-    ? getChannelDetailStats(channelId, period, userId)
+    ? getChannelDetailStats(channelId, period, userId, nicheId ?? undefined)
     : getChannelDetailStats(channelId, period);
 }
 
@@ -109,8 +111,19 @@ export async function GET(req: NextRequest) {
 
     const { ids, benchmarkTag, period } = parsed.data;
     const session = await extractRequestSession(req);
+    let nicheId: number | null = null;
+    if (session.userId !== null) {
+      const nicheCtx = await resolveRequestNiche(req, session.userId);
+      if (nicheCtx.nicheId === null) {
+        return NextResponse.json(
+          { error: 'Нет доступа к одному из выбранных каналов' },
+          { status: 403 }
+        );
+      }
+      nicheId = nicheCtx.nicheId;
+    }
 
-    const fetchedStats = await Promise.all(ids.map((id) => fetchChannelStats(id, period, session.userId)));
+    const fetchedStats = await Promise.all(ids.map((id) => fetchChannelStats(id, period, session.userId, nicheId)));
     const statsById = new Map<number, ChannelDetailStats>();
     const missingIds: number[] = [];
 
@@ -143,7 +156,7 @@ export async function GET(req: NextRequest) {
 
     let benchmarkProfile = null;
     if (benchmarkTag) {
-      const activeUserChannels = await listUserChannels(session.userId, { onlyActive: true });
+      const activeUserChannels = await listUserChannels(session.userId, { onlyActive: true, nicheId });
       const taggedChannels = activeUserChannels.filter((ch) => (ch.tags ?? []).includes(benchmarkTag));
 
       if (taggedChannels.length === 0) {
@@ -155,7 +168,7 @@ export async function GET(req: NextRequest) {
 
       const cohortStats = (
         await Promise.all(
-          taggedChannels.map(async (ch) => statsById.get(ch.id) ?? fetchChannelStats(ch.id, period, session.userId))
+          taggedChannels.map(async (ch) => statsById.get(ch.id) ?? fetchChannelStats(ch.id, period, session.userId, nicheId))
         )
       ).filter((item): item is ChannelDetailStats => item !== null);
 

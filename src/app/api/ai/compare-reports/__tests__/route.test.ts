@@ -4,6 +4,7 @@ import { NextRequest, NextResponse } from 'next/server';
 const mocks = vi.hoisted(() => ({
   kinds: [] as string[],
   auth: vi.fn(),
+  resolveNiche: vi.fn(),
   reportFindUnique: vi.fn(),
   callOpenRouter: vi.fn(),
   saveAiReport: vi.fn(),
@@ -17,6 +18,7 @@ vi.mock('@/lib/ai-operations/route', () => ({
   },
 }));
 vi.mock('@/lib/auth', () => ({ verifyBearerToken: mocks.auth }));
+vi.mock('@/lib/user-niches', () => ({ resolveRequestNiche: mocks.resolveNiche }));
 vi.mock('@/lib/prisma', () => ({
   prisma: { aiReport: { findUnique: mocks.reportFindUnique } },
 }));
@@ -40,6 +42,11 @@ describe('POST /api/ai/compare-reports', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.auth.mockResolvedValue({ authorized: true, userId: 9, role: 'USER' });
+    mocks.resolveNiche.mockImplementation(async (_req: unknown, userId: number | null) => ({
+      userId,
+      nicheId: userId !== null ? 1 : null,
+      niche: userId !== null ? { id: 1, userId, name: 'Основная ниша' } : null,
+    }));
     mocks.callOpenRouter.mockResolvedValue('{"progressScore":"8","summary":"Прогресс"}');
     mocks.saveAiReport.mockResolvedValue(undefined);
     mocks.handleAiRouteError.mockReturnValue(NextResponse.json({ error: 'ai failure' }, { status: 500 }));
@@ -89,6 +96,8 @@ describe('POST /api/ai/compare-reports', () => {
   it('sorts older vs newer report chronologically and saves evolution report', async () => {
     const newer = {
       id: 20,
+      userId: 9,
+      nicheId: 1,
       channelId: 14,
       type: 'summary',
       createdAt: new Date('2026-11-15T00:00:00.000Z'),
@@ -97,6 +106,8 @@ describe('POST /api/ai/compare-reports', () => {
     };
     const older = {
       id: 10,
+      userId: 9,
+      nicheId: 1,
       channelId: 12,
       type: 'summary',
       createdAt: new Date('2026-10-15T00:00:00.000Z'),
@@ -111,7 +122,10 @@ describe('POST /api/ai/compare-reports', () => {
     const promptArg = mocks.callOpenRouter.mock.calls[0]?.[0] as string;
     expect(promptArg).toContain('СТАРЫЙ ОТЧЕТ (от 2026-10-15T00:00:00.000Z):\n{"summary":"OLD"}');
     expect(promptArg).toContain('НОВЫЙ ОТЧЕТ (от 2026-11-15T00:00:00.000Z):\n{"summary":"NEW"}');
-    expect(mocks.saveAiReport).toHaveBeenCalledWith(12, 'evolution', '{"progressScore":"8","summary":"Прогресс"}', 9);
+    expect(mocks.saveAiReport).toHaveBeenCalledWith(12, 'evolution', '{"progressScore":"8","summary":"Прогресс"}', 9, 1);
+
+    mocks.reportFindUnique.mockResolvedValueOnce(newer).mockResolvedValueOnce({ ...older, nicheId: 2 });
+    expect((await POST(makeRequest({ reportId1: 20, reportId2: 10 }))).status).toBe(404);
 
     const err = new Error('timeout');
     mocks.reportFindUnique.mockResolvedValueOnce(newer).mockResolvedValueOnce(older);

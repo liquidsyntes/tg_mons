@@ -5,6 +5,7 @@ import { verifyBearerToken } from '@/lib/auth';
 import { callOpenRouter } from '@/lib/openrouter';
 import { handleAiRouteError, saveAiReport } from '@/lib/ai-reports';
 import { listUserChannels } from '@/lib/user-channels';
+import { resolveRequestNiche } from '@/lib/user-niches';
 
 export const dynamic = 'force-dynamic';
 
@@ -48,6 +49,18 @@ async function handlePost(req: NextRequest) {
     const authCheck = await verifyBearerToken(req);
     if (!authCheck.authorized) return authCheck.response;
 
+    let nicheId: number | null = null;
+    if (authCheck.userId !== null) {
+      const nicheCtx = await resolveRequestNiche(req, authCheck.userId);
+      if (nicheCtx.nicheId === null) {
+        return NextResponse.json(
+          { error: 'Сначала создайте или выберите нишу' },
+          { status: 400 },
+        );
+      }
+      nicheId = nicheCtx.nicheId;
+    }
+
     const body = (await req.json().catch(() => ({}))) as {
       myChannelId?: unknown;
       days?: unknown;
@@ -60,7 +73,7 @@ async function handlePost(req: NextRequest) {
     const rawDays = Number(body.days);
     const safeDays = Number.isFinite(rawDays) && rawDays >= 1 ? Math.min(30, Math.floor(rawDays)) : 14;
 
-    const allChannels = await listUserChannels(authCheck.userId, { onlyActive: true });
+    const allChannels = await listUserChannels(authCheck.userId, { onlyActive: true, nicheId });
     const myChannel: ChannelCandidate | null = requestedMyChannelId
       ? (allChannels.find(channel => channel.id === requestedMyChannelId) ?? null)
       : (allChannels.find(channel => channel.isMine) ?? null);
@@ -84,7 +97,11 @@ async function handlePost(req: NextRequest) {
       ? competitorPool.filter(c => c.niche === myChannel.niche)
       : [];
     const selectedCompetitors =
-      sameNicheCompetitors.length >= 2 ? sameNicheCompetitors : competitorPool;
+      nicheId !== null
+        ? competitorPool
+        : sameNicheCompetitors.length >= 2
+          ? sameNicheCompetitors
+          : competitorPool;
     const competitorById = new Map(selectedCompetitors.map(c => [c.id, c]));
 
     const dateLimit = new Date(Date.now() - safeDays * 24 * 3600 * 1000);
@@ -235,7 +252,7 @@ ${competitorPostsContent}
 `;
 
     const result = await callOpenRouter(prompt);
-    const reportId = await saveAiReport(myChannel.id, 'content-gap', result, authCheck.userId);
+    const reportId = await saveAiReport(myChannel.id, 'content-gap', result, authCheck.userId, nicheId);
     return NextResponse.json({ contentGap: result, reportId });
   } catch (error: unknown) {
     return handleAiRouteError(error);

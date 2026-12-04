@@ -1,11 +1,12 @@
 import {it,expect,vi,beforeEach} from 'vitest';
 import {NextRequest,NextResponse} from 'next/server';
-const mocks=vi.hoisted(()=>({auth:vi.fn(),channel:vi.fn(),channels:vi.fn(),report:vi.fn(),postDraftFindFirst:vi.fn(),postCount:vi.fn(),reserve:vi.fn(),update:vi.fn(),count:vi.fn()}));
+const mocks=vi.hoisted(()=>({auth:vi.fn(),resolveNiche:vi.fn(),channel:vi.fn(),channels:vi.fn(),report:vi.fn(),postDraftFindFirst:vi.fn(),postCount:vi.fn(),reserve:vi.fn(),update:vi.fn(),count:vi.fn()}));
 vi.mock('@/lib/auth',()=>({verifyBearerToken:mocks.auth}));
+vi.mock('@/lib/user-niches',()=>({resolveRequestNiche:mocks.resolveNiche}));
 vi.mock('@/lib/prisma',()=>({prisma:{userChannel:{findFirst:mocks.channel,findMany:mocks.channels},aiReport:{findFirst:mocks.report},postDraft:{findFirst:mocks.postDraftFindFirst},post:{count:mocks.postCount},aiOperation:{updateMany:mocks.update},aiProviderCall:{count:mocks.count}}}));
 vi.mock('../store',async original=>({...await original<typeof import('../store')>(),reserveOperation:mocks.reserve}));
-import {withAiOperation} from '../route';
-beforeEach(()=>{vi.clearAllMocks();mocks.auth.mockResolvedValue({authorized:true,userId:1,role:'USER'});mocks.channel.mockResolvedValue({});mocks.channels.mockResolvedValue([{channelId:1,isActive:true,isMine:false}]);mocks.postCount.mockResolvedValue(0);mocks.count.mockResolvedValue(0);mocks.update.mockResolvedValue({count:1});});
+import {checkOperationAccess,withAiOperation} from '../route';
+beforeEach(()=>{vi.clearAllMocks();mocks.auth.mockResolvedValue({authorized:true,userId:1,role:'USER'});mocks.resolveNiche.mockImplementation(async(_req:unknown,userId:number|null)=>({userId,nicheId:userId!==null?1:null,niche:userId!==null?{id:1,userId,name:'Основная ниша'}:null}));mocks.channel.mockResolvedValue({});mocks.channels.mockResolvedValue([{channelId:1,isActive:true,isMine:false}]);mocks.postCount.mockResolvedValue(0);mocks.count.mockResolvedValue(0);mocks.update.mockResolvedValue({count:1});});
 const request=(body:unknown={channelId:1})=>new NextRequest('http://localhost/api/ai/summary',{method:'POST',headers:{'Idempotency-Key':'abcdefgh'},body:JSON.stringify(body)});
 it('returns stored results without rerunning the handler and checks source access first',async()=>{
  const handler=vi.fn().mockResolvedValue(NextResponse.json({summary:'new'}));
@@ -75,4 +76,26 @@ it('validates post-draft and post-transform payloads and enforces draftId and re
  mocks.reserve.mockResolvedValueOnce({created:true,operation:{id:'op3',key:'abcdefgh',status:'RUNNING'}});
  expect((await withAiOperation('post-draft',handler)(request({draftId:12,topic:'Пост с нуля',referencePostIds:[]}))).status).toBe(200);
  expect(handler).toHaveBeenCalledTimes(1);
+});
+it('requires an active niche for user sessions and isolates operation access and hash by nicheId',async()=>{
+ const handler=vi.fn().mockResolvedValue(NextResponse.json({ok:true}));
+ mocks.resolveNiche.mockResolvedValueOnce({userId:1,nicheId:null,niche:null});
+ expect((await withAiOperation('trends',handler)(request({}))).status).toBe(400);
+ expect(mocks.reserve).not.toHaveBeenCalled();
+
+ mocks.channel.mockResolvedValueOnce(null);
+ expect(await checkOperationAccess(1,{channelId:5},2)).toBe(false);
+ expect(mocks.channel).toHaveBeenCalledWith({where:{userId:1,channelId:5,nicheId:2}});
+
+ mocks.reserve.mockResolvedValue({created:true,operation:{id:'op4',key:'abcdefgh',status:'RUNNING'}});
+ mocks.resolveNiche.mockResolvedValueOnce({userId:1,nicheId:1,niche:{id:1}});
+ await withAiOperation('trends',handler)(request({}));
+ const hashNiche1=mocks.reserve.mock.calls.at(-1)?.[4];
+
+ mocks.resolveNiche.mockResolvedValueOnce({userId:1,nicheId:2,niche:{id:2}});
+ await withAiOperation('trends',handler)(request({}));
+ const hashNiche2=mocks.reserve.mock.calls.at(-1)?.[4];
+
+ expect(hashNiche1).not.toBe(hashNiche2);
+ expect(mocks.channels).toHaveBeenLastCalledWith(expect.objectContaining({where:{userId:1,nicheId:2}}));
 });

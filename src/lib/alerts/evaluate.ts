@@ -17,19 +17,31 @@ export async function checkChannelAlertRules(
     orderBy: { id: 'asc' },
   });
   if (rules.length === 0) return 0;
+  const hasNicheScopedRules = rules.some(rule => rule.userId !== null && rule.nicheId != null);
   const ownerIds = [...new Set(rules.flatMap(rule =>
-    (rule.channelId === null || rule.metric === 'keyword' || rule.metric === 'viralPostMultiplier') && rule.userId !== null
+    (rule.channelId === null || rule.metric === 'keyword' || rule.metric === 'viralPostMultiplier' || rule.nicheId != null) && rule.userId !== null
       ? [rule.userId]
       : []
   ))];
-  const activeOwners = new Set(ownerIds.length
-    ? (await prisma.userChannel.findMany({
+  const subscriptions = ownerIds.length
+    ? await prisma.userChannel.findMany({
       where: { channelId, isActive: true, userId: { in: ownerIds } },
-      select: { userId: true },
-    })).map(subscription => subscription.userId)
-    : []);
+      select: hasNicheScopedRules ? { userId: true, nicheId: true } : { userId: true },
+    })
+    : [];
+  const activeOwners = new Set(subscriptions.map(subscription => subscription.userId));
+  const activeOwnerNiches = new Set(
+    subscriptions.flatMap(subscription =>
+      'nicheId' in subscription && typeof subscription.nicheId === 'number'
+        ? [`${subscription.userId}:${subscription.nicheId}`]
+        : [],
+    ),
+  );
   const eligibleRules = rules.filter(rule => {
     if (rule.channelId !== null && rule.channelId !== channelId) return false;
+    if (rule.userId !== null && rule.nicheId != null) {
+      return activeOwnerNiches.has(`${rule.userId}:${rule.nicheId}`);
+    }
     if ((rule.channelId === null || rule.metric === 'keyword' || rule.metric === 'viralPostMultiplier') && rule.userId !== null) {
       return activeOwners.has(rule.userId);
     }

@@ -1,8 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { NextRequest, NextResponse } from 'next/server';
 
-const mocks = vi.hoisted(() => ({ auth: vi.fn(), channels: vi.fn(), subscriptions: vi.fn(), groupBy: vi.fn() }));
+const mocks = vi.hoisted(() => ({ auth: vi.fn(), resolveNiche: vi.fn(), channels: vi.fn(), subscriptions: vi.fn(), groupBy: vi.fn() }));
 vi.mock('@/lib/auth', () => ({ verifyBearerToken: mocks.auth }));
+vi.mock('@/lib/user-niches', () => ({ resolveRequestNiche: mocks.resolveNiche }));
 vi.mock('@/lib/prisma', () => ({ prisma: {
   channel: { findMany: mocks.channels }, userChannel: { findMany: mocks.subscriptions },
   mention: { groupBy: mocks.groupBy },
@@ -21,6 +22,11 @@ const channels = [
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.auth.mockResolvedValue({ authorized: true, role: 'USER', userId: 7 });
+  mocks.resolveNiche.mockImplementation(async (_req: unknown, userId: number | null) => ({
+    userId,
+    nicheId: userId !== null ? 1 : null,
+    niche: userId !== null ? { id: 1, userId, name: 'Основная ниша' } : null,
+  }));
   mocks.subscriptions.mockResolvedValue(channels.map(channel => ({ channel })));
   mocks.channels.mockResolvedValue(channels);
   mocks.groupBy.mockResolvedValueOnce([{ targetUsername: 'bar', targetTgId: null, type: 'mention', _count: { id: 2 } }])
@@ -41,8 +47,13 @@ describe('legacy GET /api/channels/:id/network', () => {
     }));
   });
 
-  it('does not expose a channel outside the personal list', async () => {
+  it('does not expose a channel outside the personal list or active niche', async () => {
     mocks.subscriptions.mockResolvedValue([{ channel: channels[1] }]);
+    expect((await GET(request, context)).status).toBe(404);
+    expect(mocks.subscriptions).toHaveBeenCalledWith(expect.objectContaining({
+      where: { userId: 7, nicheId: 1, isActive: true, channel: { isActive: true } },
+    }));
+    mocks.resolveNiche.mockResolvedValueOnce({ userId: 7, nicheId: null, niche: null });
     expect((await GET(request, context)).status).toBe(404);
     expect(mocks.groupBy).not.toHaveBeenCalled();
   });

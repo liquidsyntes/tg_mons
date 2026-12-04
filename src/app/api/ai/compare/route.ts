@@ -4,7 +4,8 @@ import { prisma } from '@/lib/prisma';
 import { verifyBearerToken } from '@/lib/auth';
 import { callOpenRouter } from '@/lib/openrouter';
 import { formatTimestampedPosts, handleAiRouteError, saveAiReport } from '@/lib/ai-reports';
-import { findUserMyChannel } from '@/lib/user-channels';
+import { findUserMyChannel, resolveUserChannel } from '@/lib/user-channels';
+import { resolveRequestNiche } from '@/lib/user-niches';
 
 export const dynamic = 'force-dynamic';
 
@@ -18,15 +19,25 @@ async function handlePost(req: NextRequest) {
       return NextResponse.json({ error: 'channelId is required' }, { status: 400 });
     }
 
+    let nicheId: number | null = null;
+    if (authCheck.userId !== null) {
+      const nicheCtx = await resolveRequestNiche(req, authCheck.userId);
+      if (nicheCtx.nicheId === null) {
+        return NextResponse.json({ error: 'Сначала выберите нишу' }, { status: 400 });
+      }
+      nicheId = nicheCtx.nicheId;
+    }
 
-    // Find the target channel
-    const targetChannel = await prisma.channel.findUnique({ where: { id: Number(channelId) } });
+    const numericChannelId = Number(channelId);
+    const targetChannel = authCheck.userId !== null
+      ? await resolveUserChannel(numericChannelId, authCheck.userId, nicheId)
+      : await prisma.channel.findUnique({ where: { id: numericChannelId } });
     if (!targetChannel) {
       return NextResponse.json({ error: 'Целевой канал не найден' }, { status: 404 });
     }
 
     // Find "my channel"
-    const myChannel = await findUserMyChannel(authCheck.userId);
+    const myChannel = await findUserMyChannel(authCheck.userId, nicheId);
     if (!myChannel) {
       return NextResponse.json({ error: 'Сначала назначьте один из каналов "Вашим каналом" на главной странице' }, { status: 400 });
     }
@@ -126,7 +137,7 @@ ${targetContent.substring(0, 15000)}
 `;
 
     const result = await callOpenRouter(prompt);
-    await saveAiReport(Number(channelId), 'compare', result, authCheck.userId);
+    await saveAiReport(Number(channelId), 'compare', result, authCheck.userId, nicheId);
     return NextResponse.json({ summary: result });
   } catch (error: unknown) {
     return handleAiRouteError(error);

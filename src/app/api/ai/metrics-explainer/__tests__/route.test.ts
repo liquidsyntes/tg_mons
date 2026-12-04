@@ -4,6 +4,7 @@ import { NextRequest, NextResponse } from 'next/server';
 
 const mocks = vi.hoisted(() => ({
   auth: vi.fn(),
+  resolveNiche: vi.fn(),
   detailStats: vi.fn(),
   parsePeriod: vi.fn(),
   ai: vi.fn(),
@@ -11,6 +12,7 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock('@/lib/auth', () => ({ verifyBearerToken: mocks.auth }));
+vi.mock('@/lib/user-niches', () => ({ resolveRequestNiche: mocks.resolveNiche }));
 vi.mock('@/lib/metrics', () => ({
   getChannelDetailStats: mocks.detailStats,
   parseStatsPeriod: mocks.parsePeriod,
@@ -32,6 +34,11 @@ describe('POST /api/ai/metrics-explainer', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.auth.mockResolvedValue({ authorized: true, userId: 7, role: 'USER' });
+    mocks.resolveNiche.mockImplementation(async (_req: unknown, userId: number | null) => ({
+      userId,
+      nicheId: userId !== null ? 1 : null,
+      niche: userId !== null ? { id: 1, userId, name: 'Основная ниша' } : null,
+    }));
     mocks.parsePeriod.mockReturnValue('7d');
     mocks.ai.mockResolvedValue(
       JSON.stringify({
@@ -160,10 +167,10 @@ describe('POST /api/ai/metrics-explainer', () => {
     const json = await response.json();
     expect(typeof json.explainer).toBe('string');
     expect(JSON.parse(json.explainer).overallVerdict.healthBadge).toBe('Хорошая база');
-    expect(mocks.detailStats).toHaveBeenCalledWith(12, '7d', 7);
+    expect(mocks.detailStats).toHaveBeenCalledWith(12, '7d', 7, 1);
     expect(mocks.ai).toHaveBeenCalledTimes(1);
     expect(mocks.ai.mock.calls[0][0]).toContain('AI News Channel');
     expect(mocks.ai.mock.calls[0][0]).toContain('ERR 7д');
-    expect(mocks.save).toHaveBeenCalledWith(12, 'metrics_explainer', json.explainer, 7);
+    expect(mocks.save).toHaveBeenCalledWith(12, 'metrics_explainer', json.explainer, 7, 1);
   });
 });

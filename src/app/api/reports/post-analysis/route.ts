@@ -3,6 +3,7 @@ import { verifyBearerToken } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
 import { logger } from '@/lib/logger';
 import { saveAiReport } from '@/lib/ai-reports';
+import { resolveRequestNiche } from '@/lib/user-niches';
 import type { PostAnalysisSavedPayload } from '@/lib/types';
 
 export const dynamic = 'force-dynamic';
@@ -89,10 +90,14 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
       return NextResponse.json({ error: 'Результат AI-разбора повреждён' }, { status: 422 });
     }
 
+    const nicheCtx = auth.userId !== null ? await resolveRequestNiche(req, auth.userId) : null;
+    const nicheId = nicheCtx?.nicheId ?? null;
+
     const recentReports = await prisma.aiReport.findMany({
       where: {
         type: 'post_analysis',
         userId: auth.userId,
+        ...(nicheId !== null ? { nicheId } : {}),
       },
       orderBy: { createdAt: 'desc' },
       take: 50,
@@ -128,6 +133,7 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
       'post_analysis',
       JSON.stringify(payloadToSave),
       auth.userId,
+      nicheId,
     );
 
     if (reportId === null) {

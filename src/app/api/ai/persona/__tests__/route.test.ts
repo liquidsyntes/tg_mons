@@ -4,12 +4,14 @@ import { NextRequest, NextResponse } from 'next/server';
 
 const mocks = vi.hoisted(() => ({
   auth: vi.fn(),
+  resolveNiche: vi.fn(),
   posts: vi.fn(),
   ai: vi.fn(),
   save: vi.fn(),
 }));
 
 vi.mock('@/lib/auth', () => ({ verifyBearerToken: mocks.auth }));
+vi.mock('@/lib/user-niches', () => ({ resolveRequestNiche: mocks.resolveNiche }));
 vi.mock('@/lib/prisma', () => ({
   prisma: {
     post: { findMany: mocks.posts },
@@ -32,6 +34,11 @@ describe('POST /api/ai/persona', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.auth.mockResolvedValue({ authorized: true, userId: 1, role: 'ADMIN' });
+    mocks.resolveNiche.mockImplementation(async (_req: unknown, userId: number | null) => ({
+      userId,
+      nicheId: userId !== null ? 1 : null,
+      niche: userId !== null ? { id: 1, userId, name: 'Основная ниша' } : null,
+    }));
     mocks.posts.mockResolvedValue([{ text: 'Пост 1' }, { text: 'Пост 2' }]);
     mocks.ai.mockResolvedValue('{"summary":"Портрет автора"}');
     mocks.save.mockResolvedValue(undefined);
@@ -68,6 +75,6 @@ describe('POST /api/ai/persona', () => {
       orderBy: { publishedAt: 'desc' },
       take: 30,
     });
-    expect(mocks.save).toHaveBeenCalledWith(7, 'persona', '{"summary":"Портрет автора"}', 1);
+    expect(mocks.save).toHaveBeenCalledWith(7, 'persona', '{"summary":"Портрет автора"}', 1, 1);
   });
 });

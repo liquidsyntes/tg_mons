@@ -10,6 +10,7 @@ import { callOpenRouter } from '@/lib/openrouter';
 import { selectEventCandidatesWithJev } from '@/lib/events/jev';
 import { isClearlyEventDigest } from '@/lib/events/digest';
 import { isSameEvent, mergeDuplicateEventsInDb } from '@/lib/events/matching';
+import { resolveRequestNiche } from '@/lib/user-niches';
 
 export const dynamic = 'force-dynamic';
 
@@ -25,6 +26,15 @@ async function handlePost(request: NextRequest) {
   const auth = await verifyBearerToken(request);
   if (!auth.authorized) return auth.response;
   try {
+    let nicheId: number | null = null;
+    if (auth.userId !== null) {
+      const nicheCtx = await resolveRequestNiche(request, auth.userId);
+      if (nicheCtx.nicheId === null) {
+        return NextResponse.json({ error: 'Сначала создайте или выберите нишу' }, { status: 400 });
+      }
+      nicheId = nicheCtx.nicheId;
+    }
+
     // 1. Fetch posts from the last 14 days
     const dateLimit = new Date(Date.now() - 14 * 24 * 3600 * 1000);
     
@@ -33,7 +43,14 @@ async function handlePost(request: NextRequest) {
     // For broader compatibility, let's fetch recent text posts and filter in JS.
     const recentPosts = await prisma.post.findMany({
       where: {
-        ...(auth.userId !== null ? {channel: {userChannels: {some: {userId: auth.userId}}}} : {}),
+        ...(auth.userId !== null
+          ? {
+              channel: {
+                isActive: true,
+                userChannels: { some: { userId: auth.userId, nicheId: nicheId!, isActive: true } },
+              },
+            }
+          : {}),
         publishedAt: { gte: dateLimit },
         text: { not: null },
         eventsScannedAt: null,

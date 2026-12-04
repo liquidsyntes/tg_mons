@@ -10,6 +10,7 @@ const mocks = vi.hoisted(() => ({
   selectCandidates: vi.fn(),
   callOpenRouter: vi.fn(),
   verifyAuth: vi.fn(),
+  resolveNiche: vi.fn(),
   markPosts: vi.fn(),
   mergeEvents: vi.fn(),
 }));
@@ -24,6 +25,7 @@ vi.mock('@/lib/prisma', () => ({
 vi.mock('@/lib/events/jev', () => ({ selectEventCandidatesWithJev: mocks.selectCandidates }));
 vi.mock('@/lib/openrouter', () => ({ callOpenRouter: mocks.callOpenRouter }));
 vi.mock('@/lib/auth', () => ({ verifyBearerToken: mocks.verifyAuth }));
+vi.mock('@/lib/user-niches', () => ({ resolveRequestNiche: mocks.resolveNiche }));
 vi.mock('@/lib/logger', () => ({ logger: { error: vi.fn(), warn: vi.fn() } }));
 vi.mock('@/lib/events/matching', async importOriginal => ({
   ...(await importOriginal<typeof import('@/lib/events/matching')>()),
@@ -42,7 +44,12 @@ const posts = [
 describe('POST /api/events/scan', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    mocks.verifyAuth.mockResolvedValue({ authorized: true });
+    mocks.verifyAuth.mockResolvedValue({ authorized: true, userId: null });
+    mocks.resolveNiche.mockImplementation(async (_req: unknown, userId: number | null) => ({
+      userId,
+      nicheId: userId !== null ? 1 : null,
+      niche: userId !== null ? { id: 1, userId, name: 'Основная ниша' } : null,
+    }));
     mocks.findPosts.mockResolvedValue(posts);
     mocks.findEvents.mockResolvedValue([]);
     mocks.createEvent.mockResolvedValue({ id: 10, title: 'Вечеринка', date: new Date('2026-10-17T00:00:00Z') });
@@ -249,5 +256,21 @@ describe('POST /api/events/scan', () => {
 
     expect((await POST(request)).status).toBe(500);
     expect(mocks.markPosts).not.toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ id: { in: [1] } }) }));
+  });
+
+  it('scopes scanned posts to the active user niche and rejects missing niche with 400', async () => {
+    mocks.verifyAuth.mockResolvedValueOnce({ authorized: true, userId: 7 });
+    mocks.resolveNiche.mockResolvedValueOnce({ userId: 7, nicheId: null, niche: null });
+    expect((await POST(request)).status).toBe(400);
+
+    mocks.verifyAuth.mockResolvedValueOnce({ authorized: true, userId: 7 });
+    mocks.resolveNiche.mockResolvedValueOnce({ userId: 7, nicheId: 3, niche: { id: 3 } });
+    mocks.findPosts.mockResolvedValueOnce([]);
+    expect((await POST(request)).status).toBe(200);
+    expect(mocks.findPosts).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({
+        channel: { isActive: true, userChannels: { some: { userId: 7, nicheId: 3, isActive: true } } },
+      }),
+    }));
   });
 });

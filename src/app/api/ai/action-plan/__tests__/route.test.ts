@@ -4,6 +4,7 @@ import { NextRequest, NextResponse } from 'next/server';
 const mocks = vi.hoisted(() => ({
   kinds: [] as string[],
   auth: vi.fn(),
+  resolveNiche: vi.fn(),
   reportFindUnique: vi.fn(),
   callOpenRouter: vi.fn(),
   saveAiReport: vi.fn(),
@@ -17,6 +18,7 @@ vi.mock('@/lib/ai-operations/route', () => ({
   },
 }));
 vi.mock('@/lib/auth', () => ({ verifyBearerToken: mocks.auth }));
+vi.mock('@/lib/user-niches', () => ({ resolveRequestNiche: mocks.resolveNiche }));
 vi.mock('@/lib/prisma', () => ({
   prisma: { aiReport: { findUnique: mocks.reportFindUnique } },
 }));
@@ -40,8 +42,15 @@ describe('POST /api/ai/action-plan', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.auth.mockResolvedValue({ authorized: true, userId: 7, role: 'USER' });
+    mocks.resolveNiche.mockImplementation(async (_req: unknown, userId: number | null) => ({
+      userId,
+      nicheId: userId !== null ? 1 : null,
+      niche: userId !== null ? { id: 1, userId, name: 'Основная ниша' } : null,
+    }));
     mocks.reportFindUnique.mockResolvedValue({
       id: 10,
+      userId: 7,
+      nicheId: 1,
       channelId: 3,
       type: 'summary',
       content: '{"summary":"Базовый отчет"}',
@@ -82,6 +91,17 @@ describe('POST /api/ai/action-plan', () => {
       channel: { title: 'Secret' },
     });
     expect((await POST(makeRequest({ reportId: 11 }))).status).toBe(404);
+
+    mocks.reportFindUnique.mockResolvedValueOnce({
+      id: 12,
+      userId: 7,
+      nicheId: 2,
+      channelId: 3,
+      type: 'summary',
+      content: '{}',
+      channel: { title: 'Other Niche' },
+    });
+    expect((await POST(makeRequest({ reportId: 12 }))).status).toBe(404);
     expect(mocks.callOpenRouter).not.toHaveBeenCalled();
   });
 
@@ -89,7 +109,7 @@ describe('POST /api/ai/action-plan', () => {
     const res = await POST(makeRequest({ reportId: 10 }));
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ summary: '{"title":"План","steps":[]}' });
-    expect(mocks.saveAiReport).toHaveBeenCalledWith(3, 'action_plan', '{"title":"План","steps":[]}', 7);
+    expect(mocks.saveAiReport).toHaveBeenCalledWith(3, 'action_plan', '{"title":"План","steps":[]}', 7, 1);
 
     const err = new Error('openrouter down');
     mocks.callOpenRouter.mockRejectedValueOnce(err);

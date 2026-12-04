@@ -267,13 +267,24 @@ describe('getChannelAdAttribution', () => {
     const fixed = await getChannelAdAttribution(2, 30, 7, now);
     expect(fixed?.inbound[0]).toMatchObject({ estimatedPricePerPost: 800,
       priceSource: 'custom_price', estimatedCpf: 40 });
-    expect(mocks.price).toHaveBeenCalledWith(1, 7);
+    expect(mocks.price).toHaveBeenCalledWith(1, 7, undefined);
 
     mocks.price.mockResolvedValue({ estimatedPricePerPost: 450, cpm: 300,
       priceSource: 'custom_cpm', customAdPriceUah: null, customCpmUah: 300 });
     const cpm = await getChannelAdAttribution(2, 30, 7, now);
     expect(cpm?.inbound[0]).toMatchObject({ estimatedPricePerPost: 300,
       priceSource: 'custom_cpm', estimatedCpf: 15 });
+  });
+
+  it('scopes subscriptions, placements and price lookups to nicheId when provided', async () => {
+    await getChannelAdAttribution(2, 30, 7, now, 3);
+    expect(mocks.subscriptions).toHaveBeenCalledWith(expect.objectContaining({
+      where: { userId: 7, nicheId: 3, isActive: true, channel: { isActive: true } },
+    }));
+    expect(mocks.adPlacements).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ userId: 7, nicheId: 3 }),
+    }));
+    expect(mocks.price).toHaveBeenCalledWith(1, 7, 3);
   });
 
   it('attaches stored AdPlacement deals to matching mentions and separates unmatched planned placements', async () => {

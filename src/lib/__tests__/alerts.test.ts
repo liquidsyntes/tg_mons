@@ -48,11 +48,11 @@ const metrics = {
 };
 
 function rule(overrides: Partial<{
-  id: number; userId: number | null; channelId: number | null; metric: string; operator: string;
+  id: number; userId: number | null; nicheId: number | null; channelId: number | null; metric: string; operator: string;
   threshold: number; keywordQuery: string | null; enabled: boolean; lastFiredAt: Date | null;
 }> = {}) {
   return {
-    id: 1, userId: null, channelId: 5, metric: 'followers', operator: 'gt', threshold: 900,
+    id: 1, userId: null, nicheId: null, channelId: 5, metric: 'followers', operator: 'gt', threshold: 900,
     keywordQuery: null, enabled: true, lastFiredAt: null, ...overrides,
   };
 }
@@ -151,6 +151,22 @@ describe('alert rule evaluation', () => {
       where: { channelId: 5, isActive: true, userId: { in: [11, 12] } }, select: { userId: true },
     });
     expect(mocks.fireCreate.mock.calls.map(([argument]) => argument.data.ruleId)).toEqual([1, 3]);
+  });
+
+  it('isolates niche-scoped alert rules so rules fire only for matching active niche subscriptions', async () => {
+    mocks.ruleFindMany.mockResolvedValue([
+      rule({ id: 21, userId: 11, nicheId: 2, channelId: null }),
+      rule({ id: 22, userId: 11, nicheId: 3, channelId: null }),
+    ]);
+    mocks.subscriptions.mockResolvedValue([{ userId: 11, nicheId: 2 }]);
+    const send = vi.fn().mockResolvedValue(true);
+
+    expect(await checkChannelAlertRules(5, async () => metrics, send, now)).toBe(1);
+    expect(mocks.subscriptions).toHaveBeenCalledWith({
+      where: { channelId: 5, isActive: true, userId: { in: [11] } },
+      select: { userId: true, nicheId: true },
+    });
+    expect(mocks.fireCreate.mock.calls.map(([argument]) => argument.data.ruleId)).toEqual([21]);
   });
 
   it('does not send after a concurrent insert reserved the pair', async () => {

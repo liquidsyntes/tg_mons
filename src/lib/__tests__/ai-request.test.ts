@@ -22,3 +22,17 @@ it('requires explicit confirmation before a new action after unknown outcome',as
  await expect(aiRequest('/api/ai/test-unknown',{method:'POST'})).rejects.toThrow('отменена');
  expect(confirm).toHaveBeenCalledOnce();
 });
+it('uses distinct idempotency keys across active niches',async()=>{
+ const fetcher=vi.spyOn(globalThis,'fetch').mockImplementation(async()=>new Response('{}',{status:409}));
+ sessionStorage.setItem('tgmon:niche-id','1');
+ await aiRequest('/api/ai/test-niche-key',{method:'POST',body:'{"channelId":5}'});
+ const keyNiche1=new Headers(fetcher.mock.calls.at(-1)?.[1]?.headers).get('Idempotency-Key');
+
+ sessionStorage.setItem('tgmon:niche-id','2');
+ await aiRequest('/api/ai/test-niche-key',{method:'POST',body:'{"channelId":5}'});
+ const keyNiche2=new Headers(fetcher.mock.calls.at(-1)?.[1]?.headers).get('Idempotency-Key');
+
+ expect(keyNiche1).toBeTruthy();
+ expect(keyNiche2).toBeTruthy();
+ expect(keyNiche1).not.toBe(keyNiche2);
+});

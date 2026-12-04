@@ -9,6 +9,7 @@ import {
   handleAiRouteError,
   saveAiReport,
 } from '@/lib/ai-reports';
+import { resolveRequestNiche } from '@/lib/user-niches';
 
 export const dynamic = 'force-dynamic';
 
@@ -47,7 +48,8 @@ async function handlePost(req: NextRequest) {
     });
 
     const result = await callOpenRouter(prompt);
-    await saveAiReport(numericChannelId, 'super_report', result, authCheck.userId);
+    const nicheCtx = authCheck.userId !== null ? await resolveRequestNiche(req, authCheck.userId) : null;
+    await saveAiReport(numericChannelId, 'super_report', result, authCheck.userId, nicheCtx?.nicheId ?? null);
     return NextResponse.json({ summary: result });
   } catch (error: unknown) {
     return handleAiRouteError(error);

@@ -7,6 +7,7 @@ import { logger } from '../logger';
 import { AiOperationError, canonicalHash, operationContext, reserveOperation } from './store';
 import { parseAnalyzePostIds } from '../metrics/post-anatomy';
 import { isValidTargetFormat, parsePositiveIntId, parseReferencePostIds } from '../post-drafts';
+import { resolveRequestNiche } from '../user-niches';
 
 const MAX_POST_ACCESS_CHECK = 20;
 const STUDIO_TRANSFORM_ACTIONS = new Set([
@@ -46,18 +47,33 @@ function validateKindPayload(kind: string, body: Record<string, unknown>): strin
   return null;
 }
 
-export async function checkOperationAccess(userId: number | null, body: Record<string,unknown>): Promise<boolean> {
-  if (userId===null) return true;
-  const channelIds = [body.channelId,body.myChannelId,body.competitorChannelId, body.channelId1, body.channelId2].filter(v=>v!==undefined).map(Number);
+export async function checkOperationAccess(
+  userId: number | null,
+  body: Record<string, unknown>,
+  nicheId: number | null = null,
+): Promise<boolean> {
+  if (userId === null) return true;
+  const nicheFilter = nicheId !== null ? { nicheId } : {};
+  const channelIds = [body.channelId, body.myChannelId, body.competitorChannelId, body.channelId1, body.channelId2]
+    .filter(v => v !== undefined)
+    .map(Number);
   for (const id of channelIds) {
-    if (!Number.isSafeInteger(id) || id<=0 || !await prisma.userChannel.findFirst({where:{userId,channelId:id}})) return false;
+    if (
+      !Number.isSafeInteger(id) ||
+      id <= 0 ||
+      !(await prisma.userChannel.findFirst({ where: { userId, channelId: id, ...nicheFilter } }))
+    ) {
+      return false;
+    }
   }
-  for (const id of [body.reportId,body.reportId1,body.reportId2].filter(v=>v!==undefined).map(Number)) {
-    if (!Number.isSafeInteger(id) || !await prisma.aiReport.findFirst({where:{id,userId}})) return false;
+  for (const id of [body.reportId, body.reportId1, body.reportId2].filter(v => v !== undefined).map(Number)) {
+    if (!Number.isSafeInteger(id) || !(await prisma.aiReport.findFirst({ where: { id, userId, ...nicheFilter } }))) {
+      return false;
+    }
   }
   if (body.draftId !== undefined && body.draftId !== null) {
     const draftId = parsePositiveIntId(body.draftId);
-    if (!draftId || !(await prisma.postDraft.findFirst({ where: { id: draftId, userId }, select: { id: true } }))) {
+    if (!draftId || !(await prisma.postDraft.findFirst({ where: { id: draftId, userId, ...nicheFilter }, select: { id: true } }))) {
       return false;
     }
   }
@@ -86,7 +102,7 @@ export async function checkOperationAccess(userId: number | null, body: Record<s
         id: { in: uniquePostIds },
         channel: {
           isActive: true,
-          userChannels: { some: { userId, isActive: true } },
+          userChannels: { some: { userId, isActive: true, ...nicheFilter } },
         },
       },
     });
@@ -102,7 +118,7 @@ export async function checkOperationAccess(userId: number | null, body: Record<s
           deletedAt: null,
           channel: {
             isActive: true,
-            userChannels: { some: { userId, isActive: true } },
+            userChannels: { some: { userId, isActive: true, ...nicheFilter } },
           },
         },
       });
@@ -122,13 +138,21 @@ export function withAiOperation(kind: string, handler: (request: NextRequest)=>P
       const body = parsed as Record<string,unknown>;
       const payloadError = validateKindPayload(kind, body);
       if (payloadError) return NextResponse.json({ error: payloadError }, { status: 400 });
-      if (!await checkOperationAccess(auth.userId,body)) return NextResponse.json({error:'Нет доступа к исходным данным'}, {status:403});
       if(kind==='persona' && auth.role!=='ADMIN') return NextResponse.json({error:'Доступно только администратору'},{status:403});
-      const access = auth.userId === null ? [] : await prisma.userChannel.findMany({where:{userId:auth.userId},select:{channelId:true,isActive:true,isMine:true},orderBy:{channelId:'asc'}});
+      let nicheId: number | null = null;
+      if (auth.userId !== null) {
+        const nicheCtx = await resolveRequestNiche(request, auth.userId);
+        if (nicheCtx.nicheId === null) {
+          return NextResponse.json({ error: 'Сначала создайте или выберите нишу' }, { status: 400 });
+        }
+        nicheId = nicheCtx.nicheId;
+      }
+      if (!await checkOperationAccess(auth.userId, body, nicheId)) return NextResponse.json({error:'Нет доступа к исходным данным'}, {status:403});
+      const access = auth.userId === null ? [] : await prisma.userChannel.findMany({where:{userId:auth.userId, ...(nicheId !== null ? { nicheId } : {})},select:{channelId:true,isActive:true,isMine:true},orderBy:{channelId:'asc'}});
       const actor = auth.userId!==null ? `user:${auth.userId}` : request.headers.has('authorization') ? 'system:bearer' : 'admin:master';
       const supplied = request.headers.get('Idempotency-Key');
       if (supplied!==null && !/^[a-zA-Z0-9_-]{8,128}$/.test(supplied)) return NextResponse.json({error:'Некорректный ключ операции'}, {status:400});
-      const {operation,created} = await reserveOperation(actor,auth.userId,kind,supplied ?? randomUUID(),canonicalHash({body,access,role:auth.role}));
+      const {operation,created} = await reserveOperation(actor,auth.userId,kind,supplied ?? randomUUID(),canonicalHash({body,access,role:auth.role,...(auth.userId !== null ? { nicheId } : {})}));
       const headers = {'X-AI-Operation-Id':operation.id,'X-AI-Operation-Key':operation.key,'X-AI-Operation-State':operation.status};
       if (!created) {
         if (operation.status==='RUNNING') return NextResponse.json({operationId:operation.id,status:'RUNNING'}, {status:202,headers:{...headers,'Retry-After':'2'}});

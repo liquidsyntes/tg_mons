@@ -86,7 +86,8 @@ export async function saveAiReport(
   channelId: number | null,
   type: AiReportType,
   content: string,
-  userId?: number | null
+  userId?: number | null,
+  nicheId?: number | null,
 ): Promise<number | null> {
   try {
     const report = await prisma.aiReport.create({
@@ -95,6 +96,7 @@ export async function saveAiReport(
         type,
         content,
         ...(userId ? { userId } : {}),
+        ...(nicheId != null ? { nicheId } : {}),
       },
     });
     return report.id;

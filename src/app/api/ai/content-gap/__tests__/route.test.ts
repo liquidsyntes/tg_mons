@@ -4,6 +4,7 @@ import { NextRequest, NextResponse } from 'next/server';
 
 const mocks = vi.hoisted(() => ({
   auth: vi.fn(),
+  resolveNiche: vi.fn(),
   subscriptions: vi.fn(),
   channels: vi.fn(),
   posts: vi.fn(),
@@ -12,6 +13,7 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock('@/lib/auth', () => ({ verifyBearerToken: mocks.auth }));
+vi.mock('@/lib/user-niches', () => ({ resolveRequestNiche: mocks.resolveNiche }));
 vi.mock('@/lib/prisma', () => ({
   prisma: {
     userChannel: { findMany: mocks.subscriptions },
@@ -36,6 +38,11 @@ describe('POST /api/ai/content-gap', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.auth.mockResolvedValue({ authorized: true, userId: 7, role: 'USER' });
+    mocks.resolveNiche.mockImplementation(async (_req: unknown, userId: number | null) => ({
+      userId,
+      nicheId: userId !== null ? 1 : null,
+      niche: userId !== null ? { id: 1, userId, name: 'Основная ниша' } : null,
+    }));
     mocks.ai.mockResolvedValue(
       JSON.stringify({
         summary: 'Конкуренты активно разбирают ИИ-агентов',
@@ -101,19 +108,33 @@ describe('POST /api/ai/content-gap', () => {
     expect(mocks.ai).not.toHaveBeenCalled();
   });
 
-  it('selects competitors by the personal niche', async () => {
+  it('uses all competitors from the active UserNiche for user sessions and falls back to CPM category in master mode', async () => {
     mocks.subscriptions.mockResolvedValue([
-      { isMine: true, niche: 'personal', channel: { id: 1, title: 'Мой канал', niche: 'global' } },
-      { isMine: false, niche: 'personal', channel: { id: 2, title: 'Первый', niche: 'other' } },
-      { isMine: false, niche: 'personal', channel: { id: 3, title: 'Второй', niche: 'other' } },
-      { isMine: false, niche: 'global', channel: { id: 4, title: 'Третий', niche: 'global' } },
+      { isMine: true, niche: 'general', channel: { id: 1, title: 'Мой канал', niche: 'global' } },
+      { isMine: false, niche: 'coffee', channel: { id: 2, title: 'Первый', niche: 'other' } },
+      { isMine: false, niche: 'tech', channel: { id: 3, title: 'Второй', niche: 'other' } },
     ]);
     mocks.posts.mockResolvedValue([]);
 
     await POST(makeRequest());
 
+    expect(mocks.subscriptions).toHaveBeenCalledWith(expect.objectContaining({
+      where: { userId: 7, nicheId: 1, isActive: true, channel: { isActive: true } },
+    }));
     expect(mocks.posts).toHaveBeenCalledWith(expect.objectContaining({
       where: expect.objectContaining({ channelId: { in: [2, 3] } }),
+    }));
+
+    mocks.auth.mockResolvedValueOnce({ authorized: true, userId: null, role: 'ADMIN' });
+    mocks.channels.mockResolvedValueOnce([
+      { id: 1, title: 'Мой канал', niche: 'global', isMine: true },
+      { id: 2, title: 'Первый', niche: 'other', isMine: false },
+      { id: 3, title: 'Второй', niche: 'global', isMine: false },
+      { id: 4, title: 'Третий', niche: 'global', isMine: false },
+    ]);
+    await POST(makeRequest());
+    expect(mocks.posts).toHaveBeenLastCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ channelId: { in: [3, 4] } }),
     }));
   });
 
@@ -173,6 +194,7 @@ describe('POST /api/ai/content-gap', () => {
       expect.objectContaining({
         where: {
           userId: 7,
+          nicheId: 1,
           isActive: true,
           channel: { isActive: true },
         },
@@ -181,6 +203,6 @@ describe('POST /api/ai/content-gap', () => {
     expect(mocks.ai).toHaveBeenCalledTimes(1);
     expect(mocks.ai.mock.calls[0][0]).toContain('Мой Техно Канал');
     expect(mocks.ai.mock.calls[0][0]).toContain('Агенты уже закрывают 40% рутины');
-    expect(mocks.save).toHaveBeenCalledWith(1, 'content-gap', expect.any(String), 7);
+    expect(mocks.save).toHaveBeenCalledWith(1, 'content-gap', expect.any(String), 7, 1);
   });
 });

@@ -13,6 +13,7 @@ import { loadMyChannelVoiceProfile } from '@/lib/my-channel-voice';
 import { callOpenRouter, OPENROUTER_LONG_TIMEOUT_MS } from '@/lib/openrouter';
 import { isValidTargetFormat, parseReferencePostIds } from '@/lib/post-drafts';
 import { inspectTelegramPostText } from '@/lib/telegram-post-limits';
+import { resolveRequestNiche } from '@/lib/user-niches';
 import type { PostDraftTargetFormat } from '@/lib/types';
 
 export const dynamic = 'force-dynamic';
@@ -42,9 +43,23 @@ async function handlePost(request: NextRequest): Promise<Response> {
       );
     }
 
+    let nicheId: number | null = null;
+    if (auth.userId !== null) {
+      const nicheCtx = await resolveRequestNiche(request, auth.userId);
+      if (nicheCtx.nicheId === null) {
+        return NextResponse.json(
+          { error: 'Сначала создайте или выберите нишу' },
+          { status: 400 },
+        );
+      }
+      nicheId = nicheCtx.nicheId;
+    }
+
     const [loadedAnatomy, voiceProfile] = await Promise.all([
-      refsParsed.ids.length > 0 ? loadPostsAnatomy(refsParsed.ids, auth.userId) : Promise.resolve(null),
-      loadMyChannelVoiceProfile(auth.userId),
+      refsParsed.ids.length > 0
+        ? loadPostsAnatomy(refsParsed.ids, auth.userId, new Date(), nicheId)
+        : Promise.resolve(null),
+      loadMyChannelVoiceProfile(auth.userId, new Date(), undefined, nicheId),
     ]);
 
     if (loadedAnatomy) {

@@ -4,6 +4,7 @@ import { NextRequest, NextResponse } from 'next/server';
 const mocks = vi.hoisted(() => ({
   kinds: [] as string[],
   auth: vi.fn(),
+  resolveNiche: vi.fn(),
   postFindMany: vi.fn(),
   callOpenRouter: vi.fn(),
   saveAiReport: vi.fn(),
@@ -17,6 +18,7 @@ vi.mock('@/lib/ai-operations/route', () => ({
   },
 }));
 vi.mock('@/lib/auth', () => ({ verifyBearerToken: mocks.auth }));
+vi.mock('@/lib/user-niches', () => ({ resolveRequestNiche: mocks.resolveNiche }));
 vi.mock('@/lib/prisma', () => ({
   prisma: { post: { findMany: mocks.postFindMany } },
 }));
@@ -40,6 +42,11 @@ describe('POST /api/ai/audience', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.auth.mockResolvedValue({ authorized: true, userId: 4, role: 'USER' });
+    mocks.resolveNiche.mockImplementation(async (_req: unknown, userId: number | null) => ({
+      userId,
+      nicheId: userId !== null ? 1 : null,
+      niche: userId !== null ? { id: 1, userId, name: 'Основная ниша' } : null,
+    }));
     mocks.postFindMany.mockResolvedValue([{ text: 'Пост 1' }, { text: 'Пост 2' }]);
     mocks.callOpenRouter.mockResolvedValue('{"summary":"Целевая аудитория"}');
     mocks.saveAiReport.mockResolvedValue(undefined);
@@ -73,7 +80,7 @@ describe('POST /api/ai/audience', () => {
     const res = await POST(makeRequest({ channelId: 2 }));
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ audience: '{"summary":"Целевая аудитория"}' });
-    expect(mocks.saveAiReport).toHaveBeenCalledWith(2, 'audience', '{"summary":"Целевая аудитория"}', 4);
+    expect(mocks.saveAiReport).toHaveBeenCalledWith(2, 'audience', '{"summary":"Целевая аудитория"}', 4, 1);
 
     const err = new Error('provider failed');
     mocks.callOpenRouter.mockRejectedValueOnce(err);

@@ -4,6 +4,7 @@ import { prisma } from '@/lib/prisma';
 import { verifyBearerToken } from '@/lib/auth';
 import { callOpenRouter } from '@/lib/openrouter';
 import { handleAiRouteError, saveAiReport } from '@/lib/ai-reports';
+import { resolveRequestNiche } from '@/lib/user-niches';
 
 export const dynamic = 'force-dynamic';
 
@@ -18,12 +19,19 @@ async function handlePost(req: NextRequest) {
     }
 
 
+    const nicheCtx = authCheck.userId !== null ? await resolveRequestNiche(req, authCheck.userId) : null;
+
     const baseReport = await prisma.aiReport.findUnique({ 
       where: { id: Number(reportId) }, 
       include: { channel: true } 
     });
 
-    if (!baseReport || (baseReport.type === 'persona' && authCheck.role !== 'ADMIN')) {
+    if (
+      !baseReport ||
+      (baseReport.type === 'persona' && authCheck.role !== 'ADMIN') ||
+      (authCheck.userId !== null && baseReport.userId !== null && baseReport.userId !== authCheck.userId) ||
+      (nicheCtx?.nicheId != null && baseReport.nicheId != null && baseReport.nicheId !== nicheCtx.nicheId)
+    ) {
       return NextResponse.json({ error: 'Отчет не найден.' }, { status: 404 });
     }
 
@@ -65,7 +73,13 @@ ${baseReport.content}
 `;
 
     const result = await callOpenRouter(prompt);
-    await saveAiReport(baseReport.channelId, 'action_plan', result, authCheck.userId);
+    await saveAiReport(
+      baseReport.channelId,
+      'action_plan',
+      result,
+      authCheck.userId,
+      nicheCtx?.nicheId ?? baseReport.nicheId ?? null,
+    );
     return NextResponse.json({ summary: result });
   } catch (error: unknown) {
     return handleAiRouteError(error);

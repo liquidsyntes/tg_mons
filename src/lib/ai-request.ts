@@ -1,7 +1,17 @@
 const pending = new Map<string,{key:string; promise:Promise<Response> | null; unknown?: boolean}>();
+function readActiveNicheScope(): string | null {
+  try {
+    return typeof sessionStorage !== 'undefined' ? sessionStorage.getItem('tgmon:niche-id') : null;
+  } catch {
+    return null;
+  }
+}
 /** Keep the action key after network uncertainty; a completed action gets a new key next time. */
 export async function aiRequest(url: string, init: RequestInit = {}): Promise<Response> {
-  const fingerprint=JSON.stringify([url,init.body ?? null]);
+  const nicheScope = readActiveNicheScope();
+  const fingerprint = nicheScope
+    ? JSON.stringify([url, init.body ?? null, nicheScope])
+    : JSON.stringify([url, init.body ?? null]);
   let entry=pending.get(fingerprint);
   if (entry?.unknown) {
     if (!window.confirm('Исход предыдущей операции неизвестен. Новая генерация может привести к повторной оплате. Начать новую?')) throw new Error('Новая генерация отменена');

@@ -4,6 +4,7 @@ import { prisma } from '@/lib/prisma';
 import { verifyBearerToken } from '@/lib/auth';
 import { callOpenRouter } from '@/lib/openrouter';
 import { handleAiRouteError, saveAiReport } from '@/lib/ai-reports';
+import { resolveRequestNiche } from '@/lib/user-niches';
 
 export const dynamic = 'force-dynamic';
 
@@ -18,6 +19,8 @@ async function handlePost(req: NextRequest) {
     }
 
 
+    const nicheCtx = authCheck.userId !== null ? await resolveRequestNiche(req, authCheck.userId) : null;
+
     const [report1, report2] = await Promise.all([
       prisma.aiReport.findUnique({ where: { id: Number(reportId1) }, include: { channel: true } }),
       prisma.aiReport.findUnique({ where: { id: Number(reportId2) }, include: { channel: true } })
@@ -26,7 +29,13 @@ async function handlePost(req: NextRequest) {
     if (
       !report1 ||
       !report2 ||
-      ((report1.type === 'persona' || report2.type === 'persona') && authCheck.role !== 'ADMIN')
+      ((report1.type === 'persona' || report2.type === 'persona') && authCheck.role !== 'ADMIN') ||
+      (authCheck.userId !== null &&
+        ((report1.userId !== null && report1.userId !== authCheck.userId) ||
+          (report2.userId !== null && report2.userId !== authCheck.userId))) ||
+      (nicheCtx?.nicheId != null &&
+        ((report1.nicheId != null && report1.nicheId !== nicheCtx.nicheId) ||
+          (report2.nicheId != null && report2.nicheId !== nicheCtx.nicheId)))
     ) {
       return NextResponse.json({ error: 'Один или оба отчета не найдены.' }, { status: 404 });
     }
@@ -88,7 +97,13 @@ ${newerReport.content}
 `;
 
     const result = await callOpenRouter(prompt);
-    await saveAiReport(olderReport.channelId, 'evolution', result, authCheck.userId);
+    await saveAiReport(
+      olderReport.channelId,
+      'evolution',
+      result,
+      authCheck.userId,
+      nicheCtx?.nicheId ?? olderReport.nicheId ?? null,
+    );
     return NextResponse.json({ summary: result });
   } catch (error: unknown) {
     return handleAiRouteError(error);

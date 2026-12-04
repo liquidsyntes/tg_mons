@@ -5,6 +5,7 @@ import { detectNewsTopicClusters, type NewsjackingSourcePost } from '@/lib/metri
 import { prisma } from '@/lib/prisma';
 import type { NewsjackingApiResponse, NewsjackingWindowHours } from '@/lib/types';
 import { listUserChannels } from '@/lib/user-channels';
+import { resolveRequestNiche } from '@/lib/user-niches';
 
 export const dynamic = 'force-dynamic';
 
@@ -53,7 +54,28 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
   }
 
   try {
-    const accessibleChannels = await listUserChannels(auth.userId, { onlyActive: true });
+    let nicheId: number | null = null;
+    if (auth.userId !== null) {
+      const nicheCtx = await resolveRequestNiche(request, auth.userId);
+      if (nicheCtx.nicheId === null) {
+        const emptyPayload: NewsjackingApiResponse = {
+          windowHours: hours,
+          analyzedPostsCount: 0,
+          totalClusters: 0,
+          uncoveredByMyChannelCount: 0,
+          clusters: [],
+          speedLeaderboard: [],
+          tag,
+          niche,
+          myChannelId: null,
+          availableTags: [],
+        };
+        return NextResponse.json(emptyPayload);
+      }
+      nicheId = nicheCtx.nicheId;
+    }
+
+    const accessibleChannels = await listUserChannels(auth.userId, { onlyActive: true, nicheId });
     const myChannelId = accessibleChannels.find((channel) => channel.isMine)?.id ?? null;
 
     const tagSet = new Set<string>();

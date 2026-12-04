@@ -8,6 +8,7 @@ import {
   isAdPlacementStatus,
   serializeAdPlacementDeal,
 } from '@/lib/adAttribution';
+import { resolveRequestNiche } from '@/lib/user-niches';
 
 interface RouteContext {
   params: Promise<{ id: string }>;
@@ -48,7 +49,11 @@ function parseOptionalString(value: unknown, maxLength: number): string | null |
   return trimmed.length > 0 ? trimmed : null;
 }
 
-async function hasChannelAccess(channelIds: number[], userId: number | null): Promise<boolean> {
+async function hasChannelAccess(
+  channelIds: number[],
+  userId: number | null,
+  nicheId: number | null = null,
+): Promise<boolean> {
   const uniqueIds = [...new Set(channelIds)];
   if (uniqueIds.length === 0) return false;
   if (userId === null) {
@@ -58,7 +63,13 @@ async function hasChannelAccess(channelIds: number[], userId: number | null): Pr
     return count === uniqueIds.length;
   }
   const count = await prisma.userChannel.count({
-    where: { userId, isActive: true, channelId: { in: uniqueIds }, channel: { isActive: true } },
+    where: {
+      userId,
+      ...(nicheId !== null ? { nicheId } : {}),
+      isActive: true,
+      channelId: { in: uniqueIds },
+      channel: { isActive: true },
+    },
   });
   return count === uniqueIds.length;
 }
@@ -74,7 +85,16 @@ export async function GET(request: NextRequest, context: RouteContext): Promise<
   }
 
   try {
-    const accessible = await hasChannelAccess([channelId], auth.userId);
+    let nicheId: number | null = null;
+    if (auth.userId !== null) {
+      const nicheCtx = await resolveRequestNiche(request, auth.userId);
+      if (nicheCtx.nicheId === null) {
+        return NextResponse.json({ error: 'Канал не найден' }, { status: 404 });
+      }
+      nicheId = nicheCtx.nicheId;
+    }
+
+    const accessible = await hasChannelAccess([channelId], auth.userId, nicheId);
     if (!accessible) {
       return NextResponse.json({ error: 'Канал не найден' }, { status: 404 });
     }
@@ -82,6 +102,7 @@ export async function GET(request: NextRequest, context: RouteContext): Promise<
     const deals = await prisma.adPlacement.findMany({
       where: {
         userId: auth.userId,
+        ...(nicheId !== null ? { nicheId } : {}),
         OR: [{ targetChannelId: channelId }, { donorChannelId: channelId }],
       },
       include: {
@@ -203,7 +224,16 @@ export async function POST(request: NextRequest, context: RouteContext): Promise
   }
 
   try {
-    const accessible = await hasChannelAccess([targetChannelId, donorChannelId], auth.userId);
+    let nicheId: number | null = null;
+    if (auth.userId !== null) {
+      const nicheCtx = await resolveRequestNiche(request, auth.userId);
+      if (nicheCtx.nicheId === null) {
+        return NextResponse.json({ error: 'Сначала создайте или выберите нишу' }, { status: 400 });
+      }
+      nicheId = nicheCtx.nicheId;
+    }
+
+    const accessible = await hasChannelAccess([targetChannelId, donorChannelId], auth.userId, nicheId);
     if (!accessible) {
       return NextResponse.json({ error: 'Один из выбранных каналов недоступен' }, { status: 404 });
     }
@@ -228,9 +258,10 @@ export async function POST(request: NextRequest, context: RouteContext): Promise
     if (existingId !== null) {
       const existing = await prisma.adPlacement.findUnique({
         where: { id: existingId },
-        select: { id: true, userId: true, targetChannelId: true, donorChannelId: true },
+        select: { id: true, userId: true, nicheId: true, targetChannelId: true, donorChannelId: true },
       });
       if (!existing || existing.userId !== auth.userId ||
+          (nicheId !== null && existing.nicheId != null && existing.nicheId !== nicheId) ||
           (existing.targetChannelId !== routeChannelId && existing.donorChannelId !== routeChannelId)) {
         return NextResponse.json({ error: 'Запись о закупке не найдена' }, { status: 404 });
       }
@@ -238,6 +269,7 @@ export async function POST(request: NextRequest, context: RouteContext): Promise
       const byPost = await prisma.adPlacement.findFirst({
         where: {
           userId: auth.userId,
+          ...(nicheId !== null ? { nicheId } : {}),
           targetChannelId,
           donorChannelId,
           postId,
@@ -263,7 +295,14 @@ export async function POST(request: NextRequest, context: RouteContext): Promise
 
     const saved = existingId !== null
       ? await prisma.adPlacement.update({ where: { id: existingId }, data, include })
-      : await prisma.adPlacement.create({ data: { userId: auth.userId, ...data }, include });
+      : await prisma.adPlacement.create({
+          data: {
+            userId: auth.userId,
+            ...(nicheId !== null ? { nicheId } : {}),
+            ...data,
+          },
+          include,
+        });
 
     metricsCache.invalidate();
     return NextResponse.json(
@@ -303,11 +342,21 @@ export async function DELETE(request: NextRequest, context: RouteContext): Promi
   }
 
   try {
+    let nicheId: number | null = null;
+    if (auth.userId !== null) {
+      const nicheCtx = await resolveRequestNiche(request, auth.userId);
+      if (nicheCtx.nicheId === null) {
+        return NextResponse.json({ error: 'Запись о закупке не найдена' }, { status: 404 });
+      }
+      nicheId = nicheCtx.nicheId;
+    }
+
     const existing = await prisma.adPlacement.findUnique({
       where: { id: dealId },
-      select: { id: true, userId: true, targetChannelId: true, donorChannelId: true },
+      select: { id: true, userId: true, nicheId: true, targetChannelId: true, donorChannelId: true },
     });
     if (!existing || existing.userId !== auth.userId ||
+        (nicheId !== null && existing.nicheId != null && existing.nicheId !== nicheId) ||
         (existing.targetChannelId !== channelId && existing.donorChannelId !== channelId)) {
       return NextResponse.json({ error: 'Запись о закупке не найдена' }, { status: 404 });
     }

@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { verifyBearerToken } from '@/lib/auth';
 import { getChannelAdAttribution } from '@/lib/adAttribution';
 import { logger } from '@/lib/logger';
+import { resolveRequestNiche } from '@/lib/user-niches';
 
 interface RouteContext {
   params: Promise<{ id: string }>;
@@ -25,7 +26,18 @@ export async function GET(request: NextRequest, context: RouteContext): Promise<
   }
 
   try {
-    const attribution = await getChannelAdAttribution(channelId, days, auth.userId);
+    let nicheId: number | null = null;
+    if (auth.userId !== null) {
+      const nicheCtx = await resolveRequestNiche(request, auth.userId);
+      if (nicheCtx.nicheId === null) {
+        return NextResponse.json({ error: 'Канал не найден' }, { status: 404 });
+      }
+      nicheId = nicheCtx.nicheId;
+    }
+    const attribution =
+      auth.userId !== null
+        ? await getChannelAdAttribution(channelId, days, auth.userId, new Date(), nicheId)
+        : await getChannelAdAttribution(channelId, days, auth.userId);
     if (!attribution) return NextResponse.json({ error: 'Канал не найден' }, { status: 404 });
     return NextResponse.json(attribution);
   } catch (error) {

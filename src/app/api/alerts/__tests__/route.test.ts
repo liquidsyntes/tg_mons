@@ -2,16 +2,19 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { NextRequest, NextResponse } from 'next/server';
 
 const mocks = vi.hoisted(() => ({
-  auth: vi.fn(), rules: vi.fn(), channels: vi.fn(), channel: vi.fn(),
+  auth: vi.fn(), resolveNiche: vi.fn(), rules: vi.fn(), channels: vi.fn(), channel: vi.fn(),
+  userChannels: vi.fn(), userChannelFirst: vi.fn(),
   existing: vi.fn(), create: vi.fn(), updateMany: vi.fn(), findUnique: vi.fn(), deleteMany: vi.fn(),
 }));
 vi.mock('@/lib/auth', () => ({ verifyBearerToken: mocks.auth }));
+vi.mock('@/lib/user-niches', () => ({ resolveRequestNiche: mocks.resolveNiche }));
 vi.mock('@/lib/prisma', () => ({ prisma: {
   alertRule: {
     findMany: mocks.rules, findFirst: mocks.existing, create: mocks.create,
     updateMany: mocks.updateMany, findUnique: mocks.findUnique, deleteMany: mocks.deleteMany,
   },
   channel: { findMany: mocks.channels, findUnique: mocks.channel },
+  userChannel: { findMany: mocks.userChannels, findFirst: mocks.userChannelFirst },
 } }));
 vi.mock('@/lib/logger', () => ({ logger: { error: vi.fn() } }));
 import { DELETE, GET, PATCH, POST } from '../route';
@@ -27,8 +30,15 @@ function request(method: string, body?: object) {
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.auth.mockResolvedValue({ authorized: true });
+  mocks.resolveNiche.mockImplementation(async (_req: unknown, userId: number | null) => ({
+    userId,
+    nicheId: userId !== null ? 2 : null,
+    niche: userId !== null ? { id: 2, userId, name: 'Вторая ниша' } : null,
+  }));
   mocks.rules.mockResolvedValue([]);
   mocks.channels.mockResolvedValue([]);
+  mocks.userChannels.mockResolvedValue([]);
+  mocks.userChannelFirst.mockResolvedValue({ id: 1 });
   mocks.channel.mockResolvedValue({ id: 3 });
   mocks.existing.mockResolvedValue(null);
   mocks.create.mockResolvedValue({ id: 10, channelId: null, metric: 'followers', operator: 'gt', threshold: 100 });
@@ -161,5 +171,45 @@ describe('/api/alerts', () => {
     expect(mocks.updateMany).toHaveBeenCalledWith({ where: { id: 10 }, data: { enabled: false } });
     expect((await DELETE(request('DELETE', { id: 10 }))).status).toBe(200);
     expect(mocks.deleteMany).toHaveBeenCalledWith({ where: { id: 10 } });
+  });
+
+  it('isolates alert rule GET, POST, PATCH and DELETE by active user niche', async () => {
+    mocks.auth.mockResolvedValue({ authorized: true, userId: 5, role: 'USER' });
+    mocks.userChannels.mockResolvedValueOnce([
+      { isActive: true, channel: { id: 3, title: 'Niche 2 Ch', username: 'n2', isActive: true } },
+    ]);
+
+    const getRes = await GET(request('GET'));
+    expect(getRes.status).toBe(200);
+    expect(mocks.rules).toHaveBeenCalledWith(expect.objectContaining({
+      where: { userId: 5, nicheId: 2 },
+    }));
+    expect(mocks.userChannels).toHaveBeenCalledWith(expect.objectContaining({
+      where: { userId: 5, nicheId: 2 },
+    }));
+
+    const postRes = await POST(request('POST', { channelId: 3, metric: 'followers', operator: 'gt', threshold: 200 }));
+    expect(postRes.status).toBe(201);
+    expect(mocks.userChannelFirst).toHaveBeenCalledWith({
+      where: { userId: 5, nicheId: 2, channelId: 3 },
+      select: { id: true },
+    });
+    expect(mocks.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({ userId: 5, nicheId: 2, channelId: 3 }),
+    });
+
+    mocks.userChannelFirst.mockResolvedValueOnce(null);
+    expect((await POST(request('POST', { channelId: 99, metric: 'followers', operator: 'gt', threshold: 200 }))).status).toBe(404);
+
+    expect((await PATCH(request('PATCH', { id: 10, enabled: true }))).status).toBe(200);
+    expect(mocks.updateMany).toHaveBeenLastCalledWith({
+      where: { id: 10, userId: 5, nicheId: 2 },
+      data: { enabled: true },
+    });
+
+    expect((await DELETE(request('DELETE', { id: 10 }))).status).toBe(200);
+    expect(mocks.deleteMany).toHaveBeenLastCalledWith({
+      where: { id: 10, userId: 5, nicheId: 2 },
+    });
   });
 });

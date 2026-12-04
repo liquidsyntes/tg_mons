@@ -7,6 +7,7 @@ import {
   parseAnalyzePostIds,
   POST_EXTENDED_SIGNAL_LABELS,
 } from '@/lib/metrics/post-anatomy';
+import { resolveRequestNiche } from '@/lib/user-niches';
 import { callOpenRouter, OPENROUTER_LONG_TIMEOUT_MS } from '@/lib/openrouter';
 import type {
   AnalyzedPostAnatomy,
@@ -202,7 +203,19 @@ async function handlePost(req: NextRequest): Promise<Response> {
       );
     }
 
-    const loaded = await loadPostsAnatomy(postIds, authCheck.userId);
+    let nicheId: number | null = null;
+    if (authCheck.userId !== null) {
+      const nicheCtx = await resolveRequestNiche(req, authCheck.userId);
+      if (nicheCtx.nicheId === null) {
+        return NextResponse.json({ error: 'Нет доступа к каналу публикации' }, { status: 403 });
+      }
+      nicheId = nicheCtx.nicheId;
+    }
+
+    const loaded =
+      authCheck.userId !== null
+        ? await loadPostsAnatomy(postIds, authCheck.userId, new Date(), nicheId)
+        : await loadPostsAnatomy(postIds, authCheck.userId);
     if (loaded.status === 'not_found') {
       return NextResponse.json({ error: 'Одна или несколько публикаций не найдены' }, { status: 404 });
     }

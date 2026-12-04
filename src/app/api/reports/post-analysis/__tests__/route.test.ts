@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from 'next/server';
 
 const mocks = vi.hoisted(() => ({
   auth: vi.fn(),
+  resolveNiche: vi.fn(),
   opFindUnique: vi.fn(),
   reportFindMany: vi.fn(),
   saveAiReport: vi.fn(),
@@ -10,6 +11,7 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock('@/lib/auth', () => ({ verifyBearerToken: mocks.auth }));
+vi.mock('@/lib/user-niches', () => ({ resolveRequestNiche: mocks.resolveNiche }));
 vi.mock('@/lib/prisma', () => ({
   prisma: {
     aiOperation: { findUnique: mocks.opFindUnique },
@@ -67,6 +69,11 @@ describe('POST /api/reports/post-analysis', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.auth.mockResolvedValue({ authorized: true, userId: 7, role: 'USER' });
+    mocks.resolveNiche.mockImplementation(async (_req: unknown, userId: number | null) => ({
+      userId,
+      nicheId: userId !== null ? 1 : null,
+      niche: userId !== null ? { id: 1, userId, name: 'Основная ниша' } : null,
+    }));
     mocks.reportFindMany.mockResolvedValue([]);
     mocks.saveAiReport.mockResolvedValue(42);
   });
@@ -121,7 +128,7 @@ describe('POST /api/reports/post-analysis', () => {
     const singleRes = await POST(makeRequest({ operationId: 'op_12345678' }));
     expect(singleRes.status).toBe(200);
     expect(await singleRes.json()).toEqual({ reportId: 42, alreadySaved: false });
-    expect(mocks.saveAiReport).toHaveBeenCalledWith(5, 'post_analysis', expect.any(String), 7);
+    expect(mocks.saveAiReport).toHaveBeenCalledWith(5, 'post_analysis', expect.any(String), 7, 1);
 
     mocks.opFindUnique.mockResolvedValueOnce({
       id: 'op_abcdefgh',
@@ -138,7 +145,7 @@ describe('POST /api/reports/post-analysis', () => {
     const multiRes = await POST(makeRequest({ operationId: 'op_abcdefgh' }));
     expect(multiRes.status).toBe(200);
     expect(await multiRes.json()).toEqual({ reportId: 43, alreadySaved: false });
-    expect(mocks.saveAiReport).toHaveBeenLastCalledWith(null, 'post_analysis', expect.any(String), 7);
+    expect(mocks.saveAiReport).toHaveBeenLastCalledWith(null, 'post_analysis', expect.any(String), 7, 1);
   });
 
   it('is idempotent when operationId was already saved to AiReport', async () => {

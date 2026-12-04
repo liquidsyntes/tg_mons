@@ -12,6 +12,7 @@ import { loadMyChannelVoiceProfile } from '@/lib/my-channel-voice';
 import { callOpenRouter, OPENROUTER_EDIT_TIMEOUT_MS } from '@/lib/openrouter';
 import { isValidTargetFormat } from '@/lib/post-drafts';
 import { inspectTelegramPostText } from '@/lib/telegram-post-limits';
+import { resolveRequestNiche } from '@/lib/user-niches';
 import type { PostDraftTargetFormat, PostStudioTransformAction } from '@/lib/types';
 
 export const dynamic = 'force-dynamic';
@@ -48,7 +49,19 @@ async function handlePost(request: NextRequest): Promise<Response> {
     const instruction =
       typeof body.instruction === 'string' ? body.instruction.trim().slice(0, 300) : undefined;
 
-    const voiceProfile = await loadMyChannelVoiceProfile(auth.userId);
+    let nicheId: number | null = null;
+    if (auth.userId !== null) {
+      const nicheCtx = await resolveRequestNiche(request, auth.userId);
+      if (nicheCtx.nicheId === null) {
+        return NextResponse.json(
+          { error: 'Сначала создайте или выберите нишу' },
+          { status: 400 },
+        );
+      }
+      nicheId = nicheCtx.nicheId;
+    }
+
+    const voiceProfile = await loadMyChannelVoiceProfile(auth.userId, new Date(), undefined, nicheId);
     const prompt = buildPostStudioTransformPrompt({
       action,
       draftText,

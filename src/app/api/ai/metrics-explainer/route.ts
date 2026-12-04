@@ -4,6 +4,7 @@ import { verifyBearerToken } from '@/lib/auth';
 import { getChannelDetailStats, parseStatsPeriod } from '@/lib/metrics';
 import { callOpenRouter } from '@/lib/openrouter';
 import { handleAiRouteError, saveAiReport } from '@/lib/ai-reports';
+import { resolveRequestNiche } from '@/lib/user-niches';
 
 export const dynamic = 'force-dynamic';
 
@@ -34,8 +35,11 @@ async function handlePost(req: NextRequest) {
       typeof body?.period === 'string' ? body.period : null
     );
 
+    const nicheCtx = authCheck.userId !== null ? await resolveRequestNiche(req, authCheck.userId) : null;
+    const nicheId = nicheCtx?.nicheId ?? null;
+
     const detail = authCheck.userId
-      ? await getChannelDetailStats(parsedChannelId, period, authCheck.userId)
+      ? await getChannelDetailStats(parsedChannelId, period, authCheck.userId, nicheId ?? undefined)
       : await getChannelDetailStats(parsedChannelId, period);
 
     if (!detail) {
@@ -197,7 +201,7 @@ ${metricsContext}
 `.trim();
 
     const result = await callOpenRouter(prompt);
-    await saveAiReport(parsedChannelId, 'metrics_explainer', result, authCheck.userId);
+    await saveAiReport(parsedChannelId, 'metrics_explainer', result, authCheck.userId, nicheId);
     return NextResponse.json({ explainer: result });
   } catch (error: unknown) {
     return handleAiRouteError(error);

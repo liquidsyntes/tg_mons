@@ -4,6 +4,7 @@ import { NextRequest, NextResponse } from 'next/server';
 const mocks = vi.hoisted(() => ({
   kinds: [] as string[],
   auth: vi.fn(),
+  resolveNiche: vi.fn(),
   postFindMany: vi.fn(),
   channelFindUnique: vi.fn(),
   callOpenRouter: vi.fn(),
@@ -20,6 +21,7 @@ vi.mock('@/lib/ai-operations/route', () => ({
   },
 }));
 vi.mock('@/lib/auth', () => ({ verifyBearerToken: mocks.auth }));
+vi.mock('@/lib/user-niches', () => ({ resolveRequestNiche: mocks.resolveNiche }));
 vi.mock('@/lib/prisma', () => ({
   prisma: {
     post: { findMany: mocks.postFindMany },
@@ -48,6 +50,11 @@ describe('POST /api/ai/summary', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.auth.mockResolvedValue({ authorized: true, userId: 3, role: 'USER' });
+    mocks.resolveNiche.mockImplementation(async (_req: unknown, userId: number | null) => ({
+      userId,
+      nicheId: userId !== null ? 1 : null,
+      niche: userId !== null ? { id: 1, userId, name: 'Основная ниша' } : null,
+    }));
     mocks.postFindMany.mockResolvedValue([{ text: 'Пост за период', publishedAt: new Date() }]);
     mocks.channelFindUnique.mockResolvedValue({ id: 5, title: 'Summary Channel' });
     mocks.formatPosts.mockReturnValue('formatted posts');
@@ -88,7 +95,7 @@ describe('POST /api/ai/summary', () => {
       maxChars: 30000,
       charLimitLabel: '30 000',
     });
-    expect(mocks.saveAiReport).toHaveBeenCalledWith(5, 'summary', '{"summary":"Готово"}', 3);
+    expect(mocks.saveAiReport).toHaveBeenCalledWith(5, 'summary', '{"summary":"Готово"}', 3, 1);
 
     const err = new Error('boom');
     mocks.callOpenRouter.mockRejectedValueOnce(err);

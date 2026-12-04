@@ -7,12 +7,14 @@ import { NextRequest, NextResponse } from 'next/server';
 
 const mocks = vi.hoisted(() => ({
   auth: vi.fn(),
+  resolveNiche: vi.fn(),
   loadPostsAnatomy: vi.fn(),
   callOpenRouter: vi.fn(),
   saveAiReport: vi.fn(),
 }));
 
 vi.mock('@/lib/auth', () => ({ verifyBearerToken: mocks.auth }));
+vi.mock('@/lib/user-niches', () => ({ resolveRequestNiche: mocks.resolveNiche }));
 vi.mock('@/lib/openrouter', () => ({ callOpenRouter: mocks.callOpenRouter, OPENROUTER_LONG_TIMEOUT_MS: 150_000 }));
 vi.mock('@/lib/ai-reports', () => ({
   saveAiReport: mocks.saveAiReport,
@@ -108,6 +110,11 @@ describe('POST /api/ai/post-analysis', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.auth.mockResolvedValue({ authorized: true, userId: 7, role: 'USER' });
+    mocks.resolveNiche.mockImplementation(async (_req: unknown, userId: number | null) => ({
+      userId,
+      nicheId: userId !== null ? 1 : null,
+      niche: userId !== null ? { id: 1, userId, name: 'Основная ниша' } : null,
+    }));
   });
 
   it('rejects unauthenticated requests with 401', async () => {
@@ -130,9 +137,14 @@ describe('POST /api/ai/post-analysis', () => {
     expect(mocks.callOpenRouter).not.toHaveBeenCalled();
   });
 
-  it('returns 403 when post access is denied', async () => {
+  it('returns 403 when post access is denied or active niche is missing', async () => {
+    mocks.resolveNiche.mockResolvedValueOnce({ userId: 7, nicheId: null, niche: null });
+    expect((await POST(makeRequest({ postIds: [10] }))).status).toBe(403);
+    expect(mocks.loadPostsAnatomy).not.toHaveBeenCalled();
+
     mocks.loadPostsAnatomy.mockResolvedValueOnce({ status: 'forbidden' });
     expect((await POST(makeRequest({ postIds: [10] }))).status).toBe(403);
+    expect(mocks.loadPostsAnatomy).toHaveBeenCalledWith([10], 7, expect.any(Date), 1);
   });
 
   it('sanitizes U+2014 from AI output and does not auto-save to AiReport', async () => {
