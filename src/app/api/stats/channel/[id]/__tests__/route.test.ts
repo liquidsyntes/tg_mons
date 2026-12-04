@@ -3,6 +3,7 @@ import { NextRequest } from 'next/server';
 
 const mocks = vi.hoisted(() => ({
   extractRequestSession: vi.fn(),
+  resolveRequestNiche: vi.fn(),
   getChannelDetailStats: vi.fn(),
   cacheGet: vi.fn(),
   cacheSet: vi.fn(),
@@ -10,6 +11,7 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock('@/lib/auth', () => ({ extractRequestSession: mocks.extractRequestSession }));
+vi.mock('@/lib/user-niches', () => ({ resolveRequestNiche: mocks.resolveRequestNiche }));
 vi.mock('@/lib/metrics', () => ({
   getChannelDetailStats: mocks.getChannelDetailStats,
   parseStatsPeriod: (raw: string | null) => (raw === '24h' || raw === '30d' ? raw : '7d'),
@@ -27,6 +29,11 @@ describe('GET /api/stats/channel/[id]', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.extractRequestSession.mockResolvedValue({ authorized: true, userId: 5, role: 'USER' });
+    mocks.resolveRequestNiche.mockResolvedValue({
+      userId: 5,
+      nicheId: 2,
+      niche: { id: 2, name: 'Кофейни' },
+    });
     mocks.cacheGet.mockReturnValue(undefined);
     mocks.getChannelDetailStats.mockResolvedValue({ channel: { id: 9, title: 'Demo' } });
   });
@@ -46,7 +53,7 @@ describe('GET /api/stats/channel/[id]', () => {
     const res = await GET(req, { params: Promise.resolve({ id: '9' }) });
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual(cached);
-    expect(mocks.cacheGet).toHaveBeenCalledWith('channel:5:9:30d');
+    expect(mocks.cacheGet).toHaveBeenCalledWith('channel:5:2:9:30d');
     expect(mocks.getChannelDetailStats).not.toHaveBeenCalled();
   });
 
@@ -64,8 +71,8 @@ describe('GET /api/stats/channel/[id]', () => {
     const req = new NextRequest('http://localhost:4000/api/stats/channel/9?period=24h');
     const res = await GET(req, { params: Promise.resolve({ id: '9' }) });
     expect(res.status).toBe(200);
-    expect(mocks.getChannelDetailStats).toHaveBeenCalledWith(9, '24h', 5);
-    expect(mocks.cacheSet).toHaveBeenCalledWith('channel:5:9:24h', { channel: { id: 9, title: 'Demo' } });
+    expect(mocks.getChannelDetailStats).toHaveBeenCalledWith(9, '24h', 5, 2, 'Кофейни');
+    expect(mocks.cacheSet).toHaveBeenCalledWith('channel:5:2:9:24h', { channel: { id: 9, title: 'Demo' } });
 
     vi.clearAllMocks();
     mocks.extractRequestSession.mockResolvedValue({ authorized: true, userId: null, role: 'ADMIN' });

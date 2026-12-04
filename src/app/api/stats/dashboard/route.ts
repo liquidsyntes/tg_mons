@@ -1,21 +1,36 @@
 import { logger } from '@/lib/logger';
-import { NextResponse } from 'next/server';
+import { NextRequest, NextResponse } from 'next/server';
 import { getDashboardStats } from '@/lib/dashboard';
 import { metricsCache } from '@/lib/cache';
 import { getActiveSession } from '@/lib/users';
+import { resolveRequestNiche } from '@/lib/user-niches';
 
 export const dynamic = 'force-dynamic';
 
-export async function GET() {
+export async function GET(req: NextRequest) {
   try {
     const session = await getActiveSession();
-    const cacheKey = session.userId ? `dashboard:${session.userId}` : 'dashboard';
+    if (session.userId !== null) {
+      const nicheCtx = await resolveRequestNiche(req, session.userId);
+      const effectiveNicheId = nicheCtx.nicheId ?? -1;
+      const cacheKey = `dashboard:${session.userId}:${effectiveNicheId}`;
+      const cached = metricsCache.get(cacheKey);
+      if (cached) {
+        return NextResponse.json(cached);
+      }
+
+      const stats = await getDashboardStats(session.userId, effectiveNicheId);
+      metricsCache.set(cacheKey, stats);
+      return NextResponse.json(stats);
+    }
+
+    const cacheKey = 'dashboard';
     const cached = metricsCache.get(cacheKey);
     if (cached) {
       return NextResponse.json(cached);
     }
 
-    const stats = session.userId ? await getDashboardStats(session.userId) : await getDashboardStats();
+    const stats = await getDashboardStats();
     metricsCache.set(cacheKey, stats);
     return NextResponse.json(stats);
   } catch (error: unknown) {

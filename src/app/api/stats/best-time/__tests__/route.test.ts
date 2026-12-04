@@ -1,7 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { NextRequest } from 'next/server';
 
 const mocks = vi.hoisted(() => ({
   getActiveSession: vi.fn(),
+  resolveRequestNiche: vi.fn(),
   getBestTimeRecommendation: vi.fn(),
   cacheGet: vi.fn(),
   cacheSet: vi.fn(),
@@ -9,6 +11,7 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock('@/lib/users', () => ({ getActiveSession: mocks.getActiveSession }));
+vi.mock('@/lib/user-niches', () => ({ resolveRequestNiche: mocks.resolveRequestNiche }));
 vi.mock('@/lib/metrics', () => ({ getBestTimeRecommendation: mocks.getBestTimeRecommendation }));
 vi.mock('@/lib/cache', () => ({
   bestTimeCache: { get: mocks.cacheGet, set: mocks.cacheSet },
@@ -19,10 +22,13 @@ vi.mock('@/lib/logger', () => ({
 
 import { GET } from '../route';
 
+const req = () => new NextRequest('http://localhost:4000/api/stats/best-time');
+
 describe('GET /api/stats/best-time', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.getActiveSession.mockResolvedValue({ userId: 12, role: 'USER' });
+    mocks.resolveRequestNiche.mockResolvedValue({ userId: 12, nicheId: 4, niche: { id: 4 } });
     mocks.cacheGet.mockReturnValue(undefined);
     mocks.getBestTimeRecommendation.mockResolvedValue({ bestHourUtc: 15, slots: [] });
   });
@@ -31,25 +37,25 @@ describe('GET /api/stats/best-time', () => {
     const cachedValue = { bestHourUtc: 10, slots: [{ hour: 10, score: 95 }] };
     mocks.cacheGet.mockReturnValue(cachedValue);
 
-    const res = await GET();
+    const res = await GET(req());
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual(cachedValue);
-    expect(mocks.cacheGet).toHaveBeenCalledWith('best-time:12');
+    expect(mocks.cacheGet).toHaveBeenCalledWith('best-time:12:4');
     expect(mocks.getBestTimeRecommendation).not.toHaveBeenCalled();
   });
 
   it('fetches and caches recommendation on cache miss for user and global sessions', async () => {
-    const resUser = await GET();
+    const resUser = await GET(req());
     expect(resUser.status).toBe(200);
-    expect(mocks.getBestTimeRecommendation).toHaveBeenCalledWith(12);
-    expect(mocks.cacheSet).toHaveBeenCalledWith('best-time:12', { bestHourUtc: 15, slots: [] });
+    expect(mocks.getBestTimeRecommendation).toHaveBeenCalledWith(12, 4);
+    expect(mocks.cacheSet).toHaveBeenCalledWith('best-time:12:4', { bestHourUtc: 15, slots: [] });
 
     vi.clearAllMocks();
     mocks.getActiveSession.mockResolvedValue({ userId: null, role: 'ADMIN' });
     mocks.cacheGet.mockReturnValue(undefined);
     mocks.getBestTimeRecommendation.mockResolvedValue({ bestHourUtc: 18, slots: [] });
 
-    const resGlobal = await GET();
+    const resGlobal = await GET(req());
     expect(resGlobal.status).toBe(200);
     expect(mocks.getBestTimeRecommendation).toHaveBeenCalledWith();
     expect(mocks.cacheSet).toHaveBeenCalledWith('best-time', { bestHourUtc: 18, slots: [] });
@@ -58,7 +64,7 @@ describe('GET /api/stats/best-time', () => {
   it('returns 500 when recommendation calculation fails', async () => {
     mocks.getBestTimeRecommendation.mockRejectedValue(new Error('best-time failure'));
 
-    const res = await GET();
+    const res = await GET(req());
     expect(res.status).toBe(500);
     expect(await res.json()).toEqual({ error: 'best-time failure' });
     expect(mocks.loggerError).toHaveBeenCalledTimes(1);

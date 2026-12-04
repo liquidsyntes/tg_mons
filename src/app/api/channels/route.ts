@@ -15,7 +15,7 @@ import {
 
 export const dynamic = 'force-dynamic';
 
-export async function GET(req?: NextRequest) {
+export async function GET(req: NextRequest) {
   try {
     const session = await getActiveSession();
     const nicheCtx = session.userId !== null ? await resolveRequestNiche(req, session.userId) : null;

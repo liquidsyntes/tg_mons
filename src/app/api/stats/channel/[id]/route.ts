@@ -3,6 +3,8 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getChannelDetailStats, parseStatsPeriod } from '@/lib/metrics';
 import { metricsCache } from '@/lib/cache';
 import { extractRequestSession } from '@/lib/auth';
+import { prisma } from '@/lib/prisma';
+import { resolveRequestNiche } from '@/lib/user-niches';
 
 interface RouteContext {
   params: Promise<{ id: string }>;
@@ -22,17 +24,63 @@ export async function GET(req: NextRequest, context: RouteContext) {
     const period = parseStatsPeriod(searchParams.get('period'));
     const session = await extractRequestSession(req);
 
-    const cacheKey = session.userId
-      ? `channel:${session.userId}:${channelId}:${period}`
-      : `channel:${channelId}:${period}`;
+    if (session.userId) {
+      const nicheCtx = await resolveRequestNiche(req, session.userId);
+      let effectiveNicheId = nicheCtx.nicheId;
+      let effectiveNicheName = nicheCtx.niche?.name ?? null;
+
+      if (typeof prisma?.userChannel?.findUnique === 'function') {
+        const inActiveNiche =
+          effectiveNicheId !== null
+            ? await prisma.userChannel.findUnique({
+                where: { nicheId_channelId: { nicheId: effectiveNicheId, channelId } },
+                select: { userId: true },
+              })
+            : null;
+        if ((!inActiveNiche || inActiveNiche.userId !== session.userId) && typeof prisma.userChannel.findFirst === 'function') {
+          const anySub = await prisma.userChannel.findFirst({
+            where: { userId: session.userId, channelId },
+            include: { userNiche: { select: { id: true, name: true, isArchived: true } } },
+            orderBy: [{ isActive: 'desc' }, { isMine: 'desc' }, { id: 'asc' }],
+          });
+          if (anySub && !anySub.userNiche.isArchived) {
+            effectiveNicheId = anySub.userNiche.id;
+            effectiveNicheName = anySub.userNiche.name;
+          }
+        }
+      }
+
+      const cacheKey =
+        effectiveNicheId !== null
+          ? `channel:${session.userId}:${effectiveNicheId}:${channelId}:${period}`
+          : `channel:${session.userId}:${channelId}:${period}`;
+      const cached = metricsCache.get(cacheKey);
+      if (cached) {
+        return NextResponse.json(cached);
+      }
+
+      const detailStats = await getChannelDetailStats(
+        channelId,
+        period,
+        session.userId,
+        effectiveNicheId,
+        effectiveNicheName,
+      );
+      if (!detailStats) {
+        return NextResponse.json({ error: 'Канал не найден' }, { status: 404 });
+      }
+
+      metricsCache.set(cacheKey, detailStats);
+      return NextResponse.json(detailStats);
+    }
+
+    const cacheKey = `channel:${channelId}:${period}`;
     const cached = metricsCache.get(cacheKey);
     if (cached) {
       return NextResponse.json(cached);
     }
 
-    const detailStats = session.userId
-      ? await getChannelDetailStats(channelId, period, session.userId)
-      : await getChannelDetailStats(channelId, period);
+    const detailStats = await getChannelDetailStats(channelId, period);
     if (!detailStats) {
       return NextResponse.json({ error: 'Канал не найден' }, { status: 404 });
     }

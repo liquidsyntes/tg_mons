@@ -1,7 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { NextRequest } from 'next/server';
 
 const mocks = vi.hoisted(() => ({
   getActiveSession: vi.fn(),
+  resolveRequestNiche: vi.fn(),
   getOverviewStats: vi.fn(),
   cacheGet: vi.fn(),
   cacheSet: vi.fn(),
@@ -9,6 +11,7 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock('@/lib/users', () => ({ getActiveSession: mocks.getActiveSession }));
+vi.mock('@/lib/user-niches', () => ({ resolveRequestNiche: mocks.resolveRequestNiche }));
 vi.mock('@/lib/metrics', () => ({ getOverviewStats: mocks.getOverviewStats }));
 vi.mock('@/lib/cache', () => ({
   metricsCache: { get: mocks.cacheGet, set: mocks.cacheSet },
@@ -19,10 +22,13 @@ vi.mock('@/lib/logger', () => ({
 
 import { GET } from '../route';
 
+const req = () => new NextRequest('http://localhost:4000/api/stats/overview');
+
 describe('GET /api/stats/overview', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.getActiveSession.mockResolvedValue({ userId: 8, role: 'USER' });
+    mocks.resolveRequestNiche.mockResolvedValue({ userId: 8, nicheId: 3, niche: { id: 3 } });
     mocks.cacheGet.mockReturnValue(undefined);
     mocks.getOverviewStats.mockResolvedValue({ channels: [] });
   });
@@ -30,25 +36,25 @@ describe('GET /api/stats/overview', () => {
   it('returns cached overview stats on hit', async () => {
     mocks.cacheGet.mockReturnValue({ channels: [{ id: 1 }] });
 
-    const res = await GET();
+    const res = await GET(req());
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ channels: [{ id: 1 }] });
-    expect(mocks.cacheGet).toHaveBeenCalledWith('overview:8');
+    expect(mocks.cacheGet).toHaveBeenCalledWith('overview:8:3');
     expect(mocks.getOverviewStats).not.toHaveBeenCalled();
   });
 
   it('fetches and caches overview stats on miss for user and global sessions', async () => {
-    const resUser = await GET();
+    const resUser = await GET(req());
     expect(resUser.status).toBe(200);
-    expect(mocks.getOverviewStats).toHaveBeenCalledWith(8);
-    expect(mocks.cacheSet).toHaveBeenCalledWith('overview:8', { channels: [] });
+    expect(mocks.getOverviewStats).toHaveBeenCalledWith(8, 3);
+    expect(mocks.cacheSet).toHaveBeenCalledWith('overview:8:3', { channels: [] });
 
     vi.clearAllMocks();
     mocks.getActiveSession.mockResolvedValue({ userId: null, role: 'ADMIN' });
     mocks.cacheGet.mockReturnValue(undefined);
     mocks.getOverviewStats.mockResolvedValue({ channels: [{ id: 2 }] });
 
-    const resGlobal = await GET();
+    const resGlobal = await GET(req());
     expect(resGlobal.status).toBe(200);
     expect(mocks.getOverviewStats).toHaveBeenCalledWith();
     expect(mocks.cacheSet).toHaveBeenCalledWith('overview', { channels: [{ id: 2 }] });
@@ -57,7 +63,7 @@ describe('GET /api/stats/overview', () => {
   it('returns 500 when getOverviewStats throws', async () => {
     mocks.getOverviewStats.mockRejectedValue(new Error('overview failed'));
 
-    const res = await GET();
+    const res = await GET(req());
     expect(res.status).toBe(500);
     expect(await res.json()).toEqual({ error: 'overview failed' });
     expect(mocks.loggerError).toHaveBeenCalledTimes(1);
