@@ -9,7 +9,7 @@ import { PostStudioModal } from './PostStudioModal';
 
 export const MAX_SELECTED_POSTS = 5;
 const STORAGE_KEY = 'tgmon:post-selection:v1';
-const SUPPRESSED_PREFIXES = ['/login', '/pending', '/about'] as const;
+const SUPPRESSED_PREFIXES = ['/login', '/pending', '/about', '/niches'] as const;
 
 export interface StudioSessionState {
   draft?: PostDraftItem;
@@ -200,6 +200,23 @@ export function PostSelectionProvider({ children }: { children: React.ReactNode 
   const clearSelection = useCallback(() => {
     setSelectionNotice(null);
     setSelectedPosts([]);
+  }, []);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const handleNicheChanged = () => {
+      setSelectionNotice(null);
+      setSelectedPosts([]);
+      setActiveAnalysisPostIds(null);
+      setStudioSession(null);
+      try {
+        window.sessionStorage.removeItem(STORAGE_KEY);
+      } catch {
+        // Ignore restricted storage contexts.
+      }
+    };
+    window.addEventListener('tgmon:niche-changed', handleNicheChanged);
+    return () => window.removeEventListener('tgmon:niche-changed', handleNicheChanged);
   }, []);
 
   const dismissNotice = useCallback(() => {

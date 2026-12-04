@@ -1,32 +1,43 @@
 # Текущее состояние проекта
 
-Обновлено: **2026-12-03** (ветка `main`, базовый коммит `c91d4ef` + актуализация документации).
+Дата снимка: 2026-12-04  
+Ветка: `feat/multi-niche-workspaces` (ответвлена от `main` на коммите `c952443`)
 
-## Реализованная работа
+## Реализовано (Итерация 1: Мульти-нишевые рабочие пространства)
 
-1. **Итерация 1 - точечный анализ 1..5 выбранных постов**:
-   - `src/lib/metrics/post-anatomy.ts`, `POST /api/posts/analyze`, `POST /api/ai/post-analysis` (`withAiOperation`), `POST /api/reports/post-analysis`, `PostSelectionContext`, `PostSelectionTray`, `PostAnalysisModal`.
-2. **Итерация 2 - модель `PostDraft` и Студия «Моего канала»**:
-   - Миграция `20261202213000_post_drafts` (`post_drafts`, `post_draft_references`, `32` модели в `schema.prisma`), перенос активных карточек `user_saved_posts`, поддержка `draftPublications` в замерах 24ч/48ч.
-   - `src/lib/telegram-post-limits.ts` (AST-инспектор `1024`/`4096`), `src/lib/my-channel-voice.ts` (профиль голоса за 60 дней), CRUD `/api/posts/drafts`, AI-операции `/api/ai/post-studio/draft` и `transform`, двухпанельная `PostStudioModal`, `TelegramHtmlPreview`, обновлённая доска `ContentPlanBoard`.
-3. **Итерация 3 - безопасное личное Telegram-превью, команды бота и экспорт Markdown**:
-   - `src/lib/telegram-preview.ts`: 4-уровневая защита отправки превью без MTProto, без `chatId` из тела и без fallback на `TELEGRAM_CHAT_ID`; строгий фильтр `/^[1-9]\d{0,19}$/`, проверка `getChat.type === 'private'` и двухшаговое HTML-превью (`422 bot_not_started` при отсутствии `/start`).
-   - `POST /api/posts/drafts/preview` и `POST /api/posts/drafts/[id]/preview`.
-   - `src/lib/telegram-bot/`: приватные команды `/drafts [ready|work|idea|all]` (`/plan`) и `/preview <id>` (`/draft <id>`), плюс авторизация личного чата по `User.telegramSub`.
-   - `telegramHtmlToMarkdown` в `telegram-post-limits.ts`, кнопки «Тест в Telegram-бот» и «Скачать .md» в `PostStudioModal`, кнопка «В бот» в `ContentPlanBoard`, обновление `/help`.
-4. **Таймауты длительной генерации AI (`c91d4ef`) и полная синхронизация документации**:
-   - В `src/lib/openrouter.ts` выделены `OPENROUTER_LONG_TIMEOUT_MS = 150_000` (для `post-analysis` и `post-studio/draft`) и `OPENROUTER_EDIT_TIMEOUT_MS = 120_000` (для `post-studio/transform`), ниже 180-секундного lease `AiProviderCall`, и ограничена многословность служебных полей в `src/lib/ai-studio-prompts.ts`.
-   - Синхронизированы с кодовой базой `README.md`, `docs/overview.md`, `docs/architecture.md`, `docs/analytics-formulas.md`, `docs/database.md` (также исправлена склейка `5a. AdPlacement` / `5b. PostDraft`), `docs/api-reference.md` и `docs/deployment.md`.
+1. **Модель данных и миграция (`feat(db)`):**
+   - Добавлена модель `UserNiche` и поле `User.activeNicheId` в `prisma/schema.prisma` (33 модели Prisma, 39 миграций).
+   - К `UserChannel`, `UserSavedPost`, `PostDraft`, `AiReport`, `AlertRule`, `AdPlacement` добавлен внешний ключ `nicheId`, обновлены уникальные ключи (`@@unique([nicheId, channelId])` и др.).
+   - Миграция `20261204080000_multi_niche_workspaces` добавила частичный уникальный индекс `user_channels_one_mine_per_niche_idx` (не более одного `isMine = true` на нишу) и перенесла данные существующих пользователей в автоматически созданную «Основную нишу».
+   - Реализован модуль `src/lib/user-niches.ts` (разрешение ниши по приоритету `x-niche-id` -> `?nicheId=` -> cookie `tgmon_niche` -> `User.activeNicheId`), обновлены `user-channels.ts`, `dashboard.ts`, `metrics/queries.ts`, `metrics/best-time.ts`, `pricing.ts`, `nicheBenchmarks.ts` и `src/worker/index.ts` при сохранении единого MTProto-пула сбора.
 
-## Проверки в текущей сессии (`2026-12-03`)
+2. **API ниш и изоляция статистики (`feat(api)`):**
+   - Добавлены маршруты `/api/niches`, `/api/niches/[id]`, `/api/niches/[id]/activate`, `/api/niches/deactivate`.
+   - Маршруты `/api/stats/overview`, `/api/stats/dashboard`, `/api/stats/best-time` и `/api/stats/channel/[id]` переведены на строгую фильтрацию по нише и ключи кэша формата `*:${userId}:${nicheId}`.
 
-- В рамках документационной задачи (коммит `c91d4ef` с правками таймаутов проверен перед этим: `tsc --noEmit` `0` ошибок, `eslint` `0` ошибок, `vitest run src/app/api/ai src/lib` - `690 passed | 9 skipped`):
-  - Проверка отсутствия `U+2014` во всех 620 текстовых файлах (`README.md`, `src/`, `prisma/`, `docs/`, `scripts/`): пройдено (`EMDASH_TEXT_FILES=0`).
-  - Проверка локальных относительных markdown-ссылок в `README.md` и изменённых документах `docs/*.md`: все ссылки в обновлённых файлах разрешаются к существующим путям (единственная битая ссылка обнаружена в нетронутом историческом `docs/adr/0001-anti-fraud-detection-architecture.md` на перенесённый `src/lib/citationIndex.ts`).
-  - Инспекция `git diff --stat` (8 обновлённых файлов, без секретов и посторонних правок).
-  - Docker-образы для документационных правок по правилам `AGENTS.md` не пересобирались; полный набор тестов и `next build` в рамках этого документационного шага не запускались.
+3. **Хаб ниш `/niches`, навигация и клиентский контекст (`feat(ui)`):**
+   - Реализованы `NicheProvider` / `useNiche` (`sessionStorage['tgmon:niche-id']` + заголовок `x-niche-id`), страница `/niches`, компоненты `NichesHubClient`, `NicheModal`, `niche-theme.ts`.
+   - Обновлены `Header.tsx` (переключатель ниш и кнопка «Все ниши»), `AddChannelModal.tsx`, `src/app/page.tsx`, `PostSelectionContext.tsx` (очистка выбора на `/niches` и при событии `tgmon:niche-changed`).
+   - Обновлены `src/middleware.ts` и auth-маршруты (`/api/auth/login`, `/api/auth/telegram/callback`, `/api/auth/logout`): пользовательские входы ведут на `/niches`, старая cookie `tgmon_niche` очищается.
 
-## Текущее состояние и следующий шаг
+## Выполненные проверки
 
-- **Блокеры**: отсутствуют (остаётся проверить в UI генерацию черновика в Студии под текущей рассуждающей моделью).
-- **Следующий шаг**: подтвердить работу кнопки «Сгенерировать черновик AI» в живой Студии и далее переходить к задачам бэклога, включая `#90`.
+- Миграция `20261204080000_multi_niche_workspaces` применена в dev БД `tgmon` и тестовой БД `tgmon_ai87_test`.
+- `npx prisma generate`: успешно (exit 0).
+- `npx tsc --noEmit` и `npm run lint`: пройдены без ошибок.
+- `npx vitest run --maxWorkers=2`: `212 passed | 3 skipped (215)`, `1300 passed | 10 skipped (1310)` (пропущены 3 env-gated интеграционных файла).
+- Интеграционные тесты PostgreSQL на `tgmon_ai87_test` (`--fileParallelism=false --maxWorkers=1`): `3 passed (3)`, `10 passed (10)` (`user-niches.integration.test.ts`, `store.integration.test.ts`, `publication-performance.integration.test.ts`).
+- Production-сборка `NODE_ENV=production npm run build`: успешна (`23/23` страниц сгенерированы).
+- Проверка отсутствия `U+2014` в текстовых файлах (`src/`, `docs/`, `prisma/`, `scripts/`, `README.md`): `0` вхождений.
+- Локальный `tgmon-web`: `GET http://localhost:4000/api/health?scope=web` -> HTTP 200, `/login` -> HTTP 200, `/niches` без сессии -> `307 /login` (общий `/api/health` возвращает 503 `sync job stale`, так как `tgmon-worker` не запущен).
+
+## Незавершённые работы и риски
+
+- Итерация 2: полная нишевая изоляция маршрутов `/posts`, Студии поста (`PostDraft`), `/reports`, `/events`, AI-маршрутов и `AlertRule`.
+- Итерация 3: перенос и копирование каналов между нишами.
+- Итерация 4: команда бота `/niche` и секционный ежедневный дайджест по нишам.
+- Режим `ADMIN` без `userId` работает вне пользовательских ниш как глобальный мастер-просмотр.
+
+## Следующий конкретный шаг
+
+Проверить Хаб `/niches` и переключение ниш в браузере (`http://localhost:4000/niches`), после чего приступить к Итерации 2.

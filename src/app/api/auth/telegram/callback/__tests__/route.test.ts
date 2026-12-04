@@ -13,6 +13,7 @@ vi.mock('@/lib/logger', () => ({ logger: { warn: vi.fn() } }));
 import { GET } from '../route';
 import { encodeTelegramCookie, TELEGRAM_FLOW_COOKIE } from '@/lib/telegram-login';
 import { SESSION_COOKIE_NAME } from '@/lib/auth';
+import { ACTIVE_NICHE_COOKIE_NAME } from '@/lib/user-niches';
 import { logger } from '@/lib/logger';
 
 function request(mode: 'login' | 'link' = 'login', state = 'state-1'): NextRequest {
@@ -78,6 +79,15 @@ describe('Telegram OIDC callback', () => {
     const response = await GET(request());
     expect(response.headers.get('location')).toContain('telegramError=blocked');
     expect(response.headers.get('set-cookie')).not.toContain(`${SESSION_COOKIE_NAME}=`);
+  });
+
+  it('redirects active users to the /niches hub and clears stale active niche cookie', async () => {
+    mocks.findUser.mockResolvedValue({ id: 9, role: 'USER', accessStatus: 'ACTIVE' });
+    mocks.updateUser.mockResolvedValue({ id: 9, role: 'USER', accessStatus: 'ACTIVE' });
+    const response = await GET(request());
+    expect(response.status).toBe(303);
+    expect(response.headers.get('location')).toBe('http://localhost:4000/niches');
+    expect(response.headers.get('set-cookie')).toContain(`${ACTIVE_NICHE_COOKIE_NAME}=;`);
   });
 
   it('keeps account linking separate from registration', async () => {

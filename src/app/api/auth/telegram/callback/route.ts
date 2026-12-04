@@ -6,6 +6,7 @@ import {
   decodeTelegramCookie, encodeTelegramCookie, exchangeTelegramCode, internalTelegramUsername, isTelegramFlow,
   telegramAppUrl, TELEGRAM_FLOW_COOKIE, TELEGRAM_FLOW_SECONDS, TELEGRAM_LINK_COOKIE,
 } from '@/lib/telegram-login';
+import { ACTIVE_NICHE_COOKIE_NAME } from '@/lib/user-niches';
 
 export const dynamic = 'force-dynamic';
 
@@ -83,7 +84,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
       return redirectWithClearedFlow(request, '/login?telegramError=blocked');
     }
     const role: UserRole = user.role === 'ADMIN' ? 'ADMIN' : 'USER';
-    const response = redirectWithClearedFlow(request, user.accessStatus === 'PENDING' ? '/pending' : '/');
+    const response = redirectWithClearedFlow(request, user.accessStatus === 'PENDING' ? '/pending' : '/niches');
     response.cookies.set({
       name: SESSION_COOKIE_NAME,
       value: await createSessionCookieValue({ userId: user.id, role }),
@@ -91,6 +92,15 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
       secure: isSecureRequest(request),
       sameSite: 'strict',
       maxAge: SESSION_MAX_AGE_SECONDS,
+      path: '/',
+    });
+    response.cookies.set({
+      name: ACTIVE_NICHE_COOKIE_NAME,
+      value: '',
+      httpOnly: true,
+      secure: isSecureRequest(request),
+      sameSite: 'strict',
+      expires: new Date(0),
       path: '/',
     });
     return response;

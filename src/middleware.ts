@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { SESSION_COOKIE_NAME, verifyBearerToken, verifyServiceBearerToken } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
+import { ACTIVE_NICHE_COOKIE_NAME } from '@/lib/user-niches';
 
 export async function middleware(request: NextRequest): Promise<NextResponse> {
   const path = request.nextUrl.pathname;
@@ -37,7 +38,14 @@ export async function middleware(request: NextRequest): Promise<NextResponse> {
           : NextResponse.redirect(new URL('/login?telegramError=unavailable', request.url));
       }
     }
-    if (path === '/pending') return NextResponse.redirect(new URL('/', request.url));
+    if (path === '/pending') return NextResponse.redirect(new URL('/niches', request.url));
+    if (
+      path === '/' &&
+      auth.userId !== null &&
+      !request.cookies.get(ACTIVE_NICHE_COOKIE_NAME)?.value
+    ) {
+      return NextResponse.redirect(new URL('/niches', request.url));
+    }
     const response = NextResponse.next();
     response.headers.set('Cache-Control', 'private, no-store');
     return response;
@@ -50,6 +58,7 @@ export const config = {
   runtime: 'nodejs',
   matcher: [
     '/',
+    '/niches',
     '/channel/:path*',
     '/compare',
     '/reports/:path*',

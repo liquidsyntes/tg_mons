@@ -11,6 +11,7 @@ import {
 } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
 import { claimOrphanedDataForAdmin, normalizeUsername } from '@/lib/users';
+import { ACTIVE_NICHE_COOKIE_NAME } from '@/lib/user-niches';
 
 export async function POST(request: NextRequest): Promise<NextResponse> {
   if (!hasSameOrigin(request)) {
@@ -67,6 +68,15 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
       maxAge: SESSION_MAX_AGE_SECONDS,
       path: '/',
     });
+    response.cookies.set({
+      name: ACTIVE_NICHE_COOKIE_NAME,
+      value: '',
+      httpOnly: true,
+      secure: isSecureRequest(request),
+      sameSite: 'strict',
+      expires: new Date(0),
+      path: '/',
+    });
     return response;
   }
 
@@ -103,5 +113,16 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     maxAge: SESSION_MAX_AGE_SECONDS,
     path: '/',
   });
+  if (adminUserId !== null) {
+    response.cookies.set({
+      name: ACTIVE_NICHE_COOKIE_NAME,
+      value: '',
+      httpOnly: true,
+      secure: isSecureRequest(request),
+      sameSite: 'strict',
+      expires: new Date(0),
+      path: '/',
+    });
+  }
   return response;
 }

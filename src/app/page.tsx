@@ -15,8 +15,10 @@ import { TrendSpotterWidget } from '@/components/TrendSpotterWidget';
 import { NewsjackingWidget } from '@/components/NewsjackingWidget';
 import Link from 'next/link';
 import { Plus, Radio, AlertCircle, GitCompareArrows } from 'lucide-react';
+import { useNiche } from '@/components/niches/NicheContext';
 
 export default function OverviewPage() {
+  const { activeNiche, activeNicheId, refreshNiches } = useNiche();
   const [stats, setStats] = useState<OverviewStats | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -40,15 +42,35 @@ export default function OverviewPage() {
   }, []);
 
   useEffect(() => {
-    fetchOverview();
+    setLoading(true);
+    void fetchOverview();
+  }, [fetchOverview, activeNicheId]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const handleNicheChanged = () => {
+      setLoading(true);
+      void fetchOverview();
+    };
+    window.addEventListener('tgmon:niche-changed', handleNicheChanged);
+    return () => window.removeEventListener('tgmon:niche-changed', handleNicheChanged);
   }, [fetchOverview]);
+
+  const handleChannelAddedOrImported = useCallback(async () => {
+    await Promise.all([fetchOverview(), refreshNiches()]);
+  }, [fetchOverview, refreshNiches]);
 
   return (
     <div className="min-h-screen flex flex-col bg-background text-slate-100">
-      <Header onRefresh={fetchOverview} />
+      <Header
+        onRefresh={handleChannelAddedOrImported}
+        totalChannels={stats?.totalChannels ?? 0}
+        activeChannels={stats?.activeChannels ?? 0}
+        lastGlobalUpdate={stats?.lastGlobalUpdate ?? null}
+      />
 
       <main className="flex-1 site-shell w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8 space-y-6 sm:space-y-8">
-        <ChannelListTransfer onImported={fetchOverview} />
+        <ChannelListTransfer onImported={handleChannelAddedOrImported} />
         {loading ? (
           <OverviewSkeleton />
         ) : error ? (
@@ -70,9 +92,13 @@ export default function OverviewPage() {
               <Radio className="w-7 h-7 stroke-[2.2]" />
             </div>
             <div className="space-y-2">
-              <h2 className="text-xl font-bold text-white">Добро пожаловать в TG Monitor</h2>
+              <h2 className="text-xl font-bold text-white">
+                {activeNiche ? `В нише «${activeNiche.name}» пока нет каналов` : 'Добро пожаловать в TG Monitor'}
+              </h2>
               <p className="text-xs sm:text-sm text-slate-400 max-w-md mx-auto leading-relaxed">
-                Добавьте свой первый канал или каналы конкурентов для отслеживания динамики подписчиков, частоты постов и сравнительного анализа.
+                {activeNiche
+                  ? 'Добавьте свой канал или каналы конкурентов в эту нишу для отслеживания динамики подписчиков, частоты постов и сравнительного анализа.'
+                  : 'Добавьте свой первый канал или каналы конкурентов для отслеживания динамики подписчиков, частоты постов и сравнительного анализа.'}
               </p>
             </div>
             <button
@@ -80,11 +106,11 @@ export default function OverviewPage() {
               className="inline-flex items-center gap-2 px-5 py-3 rounded-xl bg-accent hover:bg-accent-hover text-slate-950 text-xs font-bold transition-all shadow-lg shadow-accent/15"
             >
               <Plus className="w-4 h-4 stroke-[2.5]" />
-              <span>Добавить первый канал</span>
+              <span>{activeNiche ? 'Добавить первый канал в нишу' : 'Добавить первый канал'}</span>
             </button>
           </div>
         ) : stats ? (
-          <>
+          <div key={activeNicheId ?? 'global'} className="space-y-6 sm:space-y-8">
             <div className="flex flex-col gap-[6px]">
               {/* My Channel Hero Card */}
               <MyChannelCard
@@ -112,14 +138,14 @@ export default function OverviewPage() {
             <ChannelsTable
               channels={stats.channels}
             />
-          </>
+          </div>
         ) : null}
       </main>
 
       <AddChannelModal
         isOpen={isAddModalOpen}
         onClose={() => setIsAddModalOpen(false)}
-        onSuccess={fetchOverview}
+        onSuccess={handleChannelAddedOrImported}
       />
     </div>
   );

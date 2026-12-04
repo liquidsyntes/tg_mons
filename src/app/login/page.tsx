@@ -43,7 +43,12 @@ function LoginForm() {
       }
       setPassword('');
       setAccessKey('');
-      router.replace('/');
+      try {
+        window.sessionStorage.removeItem('tgmon:niche-id');
+      } catch {
+        // Ignore restricted storage contexts.
+      }
+      router.replace(mode === 'login' ? '/niches' : '/');
       router.refresh();
     } catch {
       setError('Не удалось связаться с сервером');

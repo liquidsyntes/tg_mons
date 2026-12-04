@@ -2,6 +2,8 @@
 
 import React, { useState } from 'react';
 import { X, Plus, AlertCircle, Sparkles, Send } from 'lucide-react';
+import { useNiche } from '@/components/niches/NicheContext';
+import { getNicheColorTheme } from '@/components/niches/niche-theme';
 
 interface AddChannelModalProps {
   isOpen: boolean;
@@ -14,6 +16,7 @@ export function AddChannelModal({
   onClose,
   onSuccess,
 }: AddChannelModalProps) {
+  const { activeNiche } = useNiche();
   const [input, setInput] = useState('');
   const [isMine, setIsMine] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -71,6 +74,12 @@ export function AddChannelModal({
           <div>
             <h2 className="text-lg font-semibold text-white">Добавить канал</h2>
             <p className="text-xs text-slate-400">Мониторинг подписчиков и постов</p>
+            {activeNiche && (
+              <div className="mt-1.5 inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md border border-border bg-slate-900/80 text-[11px] text-slate-300">
+                <span className={`w-2 h-2 rounded-full ${getNicheColorTheme(activeNiche.color).dotClass}`} />
+                <span>Ниша: «{activeNiche.name}»</span>
+              </div>
+            )}
           </div>
         </div>
 

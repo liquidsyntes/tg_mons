@@ -4,6 +4,7 @@ const findSessionUser = vi.hoisted(() => vi.fn());
 vi.mock('@/lib/prisma', () => ({ prisma: { user: { findUnique: findSessionUser } } }));
 import { middleware, config as middlewareConfig } from '../middleware';
 import { createSessionCookieValue, SESSION_COOKIE_NAME } from '../lib/auth';
+import { ACTIVE_NICHE_COOKIE_NAME } from '../lib/user-niches';
 
 describe('middleware access boundary', () => {
   beforeEach(() => {
@@ -13,6 +14,7 @@ describe('middleware access boundary', () => {
   afterEach(() => vi.unstubAllEnvs());
 
   it('redirects pages and blocks API mutations without credentials', async () => {
+    expect(middlewareConfig.matcher).toContain('/niches');
     expect(middlewareConfig.matcher).toContain('/help');
     expect(middlewareConfig.matcher).toContain('/help/:path*');
 
@@ -97,6 +99,18 @@ describe('middleware access boundary', () => {
 
     findSessionUser.mockResolvedValue({ role: 'USER', accessStatus: 'ACTIVE' });
     expect((await middleware(new NextRequest('http://localhost:4000/api/channels', { headers }))).status).toBe(200);
+    const rootWithoutNiche = await middleware(new NextRequest('http://localhost:4000/', { headers }));
+    expect(rootWithoutNiche.status).toBe(307);
+    expect(rootWithoutNiche.headers.get('location')).toBe('http://localhost:4000/niches');
+
+    const rootWithNiche = await middleware(new NextRequest('http://localhost:4000/', {
+      headers: { Cookie: `${SESSION_COOKIE_NAME}=${cookie}; ${ACTIVE_NICHE_COOKIE_NAME}=4` },
+    }));
+    expect(rootWithNiche.status).toBe(200);
+
+    const pendingRedirect = await middleware(new NextRequest('http://localhost:4000/pending', { headers }));
+    expect(pendingRedirect.status).toBe(307);
+    expect(pendingRedirect.headers.get('location')).toBe('http://localhost:4000/niches');
 
     findSessionUser.mockResolvedValue({ role: 'USER', accessStatus: 'BLOCKED' });
     const blocked = await middleware(new NextRequest('http://localhost:4000/api/channels', { headers }));

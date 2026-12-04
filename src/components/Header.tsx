@@ -13,6 +13,7 @@ import {
   ChevronDown,
   FileText,
   GitCompareArrows,
+  LayoutGrid,
   ListTodo,
   LogOut,
   Megaphone,
@@ -24,6 +25,8 @@ import {
 } from 'lucide-react';
 import { formatRelativeTime } from '@/lib/utils';
 import { AddChannelModal } from '@/components/AddChannelModal';
+import { NICHE_SESSION_STORAGE_KEY, useNiche } from '@/components/niches/NicheContext';
+import { getNicheColorTheme } from '@/components/niches/niche-theme';
 
 interface HeaderProps {
   lastGlobalUpdate?: string | null;
@@ -32,7 +35,7 @@ interface HeaderProps {
   onRefresh?: () => Promise<void>;
 }
 
-type HeaderMenuKey = 'posts' | 'analytics' | 'manage';
+type HeaderMenuKey = 'niche' | 'posts' | 'analytics' | 'manage';
 
 interface NavMenuItem {
   href: string;
@@ -115,6 +118,9 @@ export function Header({
     active: number;
     lastUpdate: string | null;
   } | null>(null);
+  const { niches, activeNiche, isMasterMode, switchNiche, exitToHub, openCreateModal, refreshNiches } = useNiche();
+  const showNicheControls = !isMasterMode && (activeNiche !== null || niches.length > 0);
+  const activeNicheTheme = getNicheColorTheme(activeNiche?.color);
   const headerRef = useRef<HTMLElement>(null);
   const rawPathname = usePathname();
   const pathname =
@@ -192,6 +198,18 @@ export function Header({
     if (totalChannels === 0 && activeChannels === 0) {
       fetchStats();
     }
+  }, [totalChannels, activeChannels]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const handleNicheChanged = () => {
+      setLocalStats(null);
+      if (totalChannels === 0 && activeChannels === 0) {
+        void fetchStats();
+      }
+    };
+    window.addEventListener('tgmon:niche-changed', handleNicheChanged);
+    return () => window.removeEventListener('tgmon:niche-changed', handleNicheChanged);
   }, [totalChannels, activeChannels]);
 
   useEffect(() => {
@@ -323,6 +341,115 @@ export function Header({
             </Link>
 
             <div className="hidden md:block w-px h-5 bg-border ml-1 mr-1" />
+
+            {showNicheControls && (
+              <div className="flex items-center gap-1.5 mr-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setOpenMenu(null);
+                    void exitToHub();
+                  }}
+                  title="Вернуться к списку ниш без выхода из аккаунта"
+                  aria-label="Все ниши"
+                  className="hidden sm:inline-flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-xs font-medium text-slate-300 hover:text-white hover:bg-slate-800 border border-border/80 transition-colors"
+                >
+                  <LayoutGrid className="w-3.5 h-3.5 text-slate-400" />
+                  <span className="hidden lg:inline">Все ниши</span>
+                </button>
+
+                <div className="relative">
+                  <button
+                    type="button"
+                    aria-haspopup="menu"
+                    aria-expanded={openMenu === 'niche'}
+                    onClick={() => toggleMenu('niche')}
+                    className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold border transition-colors max-w-[180px] ${
+                      openMenu === 'niche'
+                        ? 'bg-slate-800 text-white border-accent/40'
+                        : 'bg-slate-900/80 text-white border-border hover:border-slate-600'
+                    }`}
+                  >
+                    <span className={`w-2 h-2 rounded-full shrink-0 ${activeNicheTheme.dotClass}`} />
+                    <span className="truncate">{activeNiche?.name ?? 'Ниши'}</span>
+                    <ChevronDown
+                      className={`w-3.5 h-3.5 text-slate-400 shrink-0 transition-transform ${
+                        openMenu === 'niche' ? 'rotate-180' : ''
+                      }`}
+                    />
+                  </button>
+
+                  {openMenu === 'niche' && (
+                    <div
+                      role="menu"
+                      aria-label="Переключение ниши"
+                      className="absolute left-0 mt-2 w-72 rounded-xl border border-border bg-slate-900/95 backdrop-blur shadow-2xl p-1.5 z-50 space-y-1"
+                    >
+                      <div className="px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-slate-500">
+                        Рабочие пространства
+                      </div>
+                      <div className="max-h-60 overflow-y-auto space-y-0.5">
+                        {niches.map((niche) => {
+                          const isCurrent = niche.id === activeNiche?.id;
+                          const theme = getNicheColorTheme(niche.color);
+                          return (
+                            <button
+                              key={niche.id}
+                              type="button"
+                              role="menuitem"
+                              onClick={() => {
+                                setOpenMenu(null);
+                                void switchNiche(niche.id);
+                              }}
+                              className={`w-full flex items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left text-xs border transition-colors ${
+                                isCurrent
+                                  ? 'bg-slate-800/90 text-white border-accent/30'
+                                  : 'text-slate-200 hover:bg-slate-800 border-transparent'
+                              }`}
+                            >
+                              <span className="flex items-center gap-2 min-w-0">
+                                <span className={`w-2 h-2 rounded-full shrink-0 ${theme.dotClass}`} />
+                                <span className="truncate font-medium">{niche.name}</span>
+                              </span>
+                              <span className="flex items-center gap-1.5 shrink-0 font-mono text-[11px] text-slate-400">
+                                <span>{niche.activeChannels}</span>
+                                {isCurrent && <Check className="w-3.5 h-3.5 text-accent" />}
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                      <div className="border-t border-border/80 pt-1 space-y-0.5">
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => {
+                            setOpenMenu(null);
+                            openCreateModal();
+                          }}
+                          className="w-full flex items-center gap-2 rounded-lg px-2.5 py-2 text-xs font-medium text-accent hover:bg-slate-800 transition-colors"
+                        >
+                          <Plus className="w-3.5 h-3.5" />
+                          <span>Создать новую нишу</span>
+                        </button>
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => {
+                            setOpenMenu(null);
+                            void exitToHub();
+                          }}
+                          className="w-full flex items-center gap-2 rounded-lg px-2.5 py-2 text-xs font-medium text-slate-300 hover:bg-slate-800 transition-colors"
+                        >
+                          <LayoutGrid className="w-3.5 h-3.5 text-slate-400" />
+                          <span>К списку всех ниш</span>
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
 
             <nav aria-label="Основная навигация" className="hidden md:flex items-center gap-1">
               <Link
@@ -563,6 +690,20 @@ export function Header({
 
                   {/* Навигация для компактных экранов (< md) */}
                   <div className="md:hidden border-t border-border/80 pt-1.5 space-y-0.5">
+                    {showNicheControls && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setOpenMenu(null);
+                          void exitToHub();
+                        }}
+                        className="w-full flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs text-slate-200 hover:bg-slate-800 border border-transparent transition-colors"
+                      >
+                        <LayoutGrid className="w-3.5 h-3.5 text-accent" />
+                        <span>Все ниши</span>
+                      </button>
+                    )}
                     <Link
                       role="menuitem"
                       href="/"
@@ -651,10 +792,17 @@ export function Header({
                         type="submit"
                         role="menuitem"
                         aria-label="Выйти"
+                        onClick={() => {
+                          try {
+                            window.sessionStorage.removeItem(NICHE_SESSION_STORAGE_KEY);
+                          } catch {
+                            // Ignore restricted storage contexts.
+                          }
+                        }}
                         className="w-full flex items-center gap-2 rounded-lg px-2.5 py-2 text-xs font-medium text-rose-300 hover:bg-rose-500/10 transition-colors"
                       >
                         <LogOut className="w-3.5 h-3.5" />
-                        <span>Выйти</span>
+                        <span>Выйти из аккаунта</span>
                       </button>
                     </form>
                   </div>
@@ -670,7 +818,7 @@ export function Header({
         onClose={() => setIsAddModalOpen(false)}
         onSuccess={async () => {
           setIsAddModalOpen(false);
-          await fetchStats();
+          await Promise.all([fetchStats(), refreshNiches()]);
           if (onRefresh) {
             await onRefresh();
           } else {
