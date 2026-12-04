@@ -12,11 +12,15 @@ const mocks = vi.hoisted(() => ({
   transaction: vi.fn(),
   metrics: vi.fn(),
   invalidate: vi.fn(),
+  resolveRequestNiche: vi.fn(),
 }));
 
 vi.mock('@/lib/auth', () => ({
   verifyBearerToken: mocks.verify,
   extractRequestSession: vi.fn(),
+}));
+vi.mock('@/lib/user-niches', () => ({
+  resolveRequestNiche: mocks.resolveRequestNiche,
 }));
 vi.mock('@/lib/prisma', () => ({
   prisma: {
@@ -58,10 +62,12 @@ describe('PATCH /api/channels/[id] tags', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.verify.mockResolvedValue({ authorized: true, userId: 3, role: 'USER' });
+    mocks.resolveRequestNiche.mockResolvedValue({ userId: 3, nicheId: 11, niche: { id: 11 } });
     mocks.channelFindUnique.mockResolvedValue({ id: 7, title: 'Tech', isActive: true });
     mocks.userChannelFindUnique.mockResolvedValue({
       id: 15,
       userId: 3,
+      nicheId: 11,
       channelId: 7,
       tags: [],
     });
@@ -91,7 +97,7 @@ describe('PATCH /api/channels/[id] tags', () => {
     );
     expect(response.status).toBe(200);
     expect(mocks.userChannelUpdate).toHaveBeenCalledWith({
-      where: { userId_channelId: { userId: 3, channelId: 7 } },
+      where: { nicheId_channelId: { nicheId: 11, channelId: 7 } },
       data: { tags: ['Конкуренты', 'AI'] },
     });
     const json = await response.json();
@@ -123,17 +129,17 @@ describe('PATCH /api/channels/[id] tags', () => {
     expect(response.status).toBe(400);
   });
 
-  it('assigns my channel only inside the current user list', async () => {
+  it('assigns my channel only inside the current niche', async () => {
     const response = await PATCH(
       makePatchRequest({ isMine: true }),
       { params: Promise.resolve({ id: '7' }) }
     );
     expect(response.status).toBe(200);
     expect(mocks.userChannelUpdateMany).toHaveBeenCalledWith({
-      where: { userId: 3, isMine: true }, data: { isMine: false },
+      where: { nicheId: 11, isMine: true }, data: { isMine: false },
     });
     expect(mocks.userChannelUpdate).toHaveBeenCalledWith({
-      where: { userId_channelId: { userId: 3, channelId: 7 } },
+      where: { nicheId_channelId: { nicheId: 11, channelId: 7 } },
       data: { isMine: true },
     });
   });

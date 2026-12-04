@@ -29,8 +29,11 @@ export interface DashboardStats {
   subscribersTimeline: Array<{ date: string; count: number }>;
 }
 
-export async function getDashboardStats(userId?: number | null): Promise<DashboardStats> {
-  const overview = await getOverviewStats(userId);
+export async function getDashboardStats(
+  userId?: number | null,
+  nicheId?: number | null,
+): Promise<DashboardStats> {
+  const overview = nicheId != null ? await getOverviewStats(userId, nicheId) : await getOverviewStats(userId);
   
   // Combine all active channels
   const allMetrics = overview.channels.filter(c => c.isActive);

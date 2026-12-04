@@ -13,6 +13,7 @@ import {
   suggestNextPublishSlots,
 } from '@/lib/metrics/content-plan';
 import { findUserMyChannel } from '@/lib/user-channels';
+import { resolveRequestNiche } from '@/lib/user-niches';
 import type { ContentPlanRecommendations, ContentPlanStatus } from '@/lib/types';
 
 export const dynamic = 'force-dynamic';
@@ -271,6 +272,12 @@ async function handleUpsert(request: NextRequest): Promise<NextResponse> {
   }
 
   try {
+    const nicheCtx = await resolveRequestNiche(request, userId);
+    if (nicheCtx.nicheId === null) {
+      return NextResponse.json({ error: 'Сначала создайте или выберите нишу' }, { status: 400 });
+    }
+    const nicheId = nicheCtx.nicheId;
+
     const post = await prisma.post.findUnique({
       where: { id: postId },
       select: {
@@ -285,11 +292,11 @@ async function handleUpsert(request: NextRequest): Promise<NextResponse> {
 
     const subscription = await prisma.userChannel.findUnique({
       where: {
-        userId_channelId: { userId: userId, channelId: post.channelId },
+        nicheId_channelId: { nicheId, channelId: post.channelId },
       },
-      select: { isActive: true },
+      select: { userId: true, isActive: true },
     });
-    if (!subscription || !subscription.isActive) {
+    if (!subscription || subscription.userId !== userId || !subscription.isActive) {
       return NextResponse.json({ error: 'Нет доступа к каналу публикации' }, { status: 403 });
     }
 
@@ -307,10 +314,11 @@ async function handleUpsert(request: NextRequest): Promise<NextResponse> {
       }
       return tx.userSavedPost.upsert({
       where: {
-        userId_postId: { userId: userId, postId },
+        nicheId_postId: { nicheId, postId },
       },
       create: {
         userId: userId,
+        nicheId,
         postId,
         status: hasPublication && publishedPostId !== null ? 'published' : parsedStatus,
         ...(hasPublication ? {publishedPostId,publicationLinkedAt:publishedPostId === null ? null : new Date()} : {}),

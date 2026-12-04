@@ -1,8 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const db = vi.hoisted(() => ({ channel: vi.fn(), subscription: vi.fn(), posts: vi.fn(), curve: vi.fn() }));
+const db = vi.hoisted(() => ({ channel: vi.fn(), subscription: vi.fn(), subscriptionFirst: vi.fn(), posts: vi.fn(), curve: vi.fn() }));
 vi.mock('../prisma', () => ({ prisma: {
-  channel: { findUnique: db.channel }, userChannel: { findUnique: db.subscription }, post: { findMany: db.posts },
+  channel: { findUnique: db.channel },
+  userChannel: { findUnique: db.subscription, findFirst: db.subscriptionFirst },
+  post: { findMany: db.posts },
 } }));
 vi.mock('../metrics/queries', () => ({ getAdReachCurve: db.curve }));
 
@@ -11,7 +13,8 @@ import { calculatePlacementPrice, estimateAdPrice, getNicheCpm } from '../pricin
 beforeEach(() => {
   vi.clearAllMocks();
   db.channel.mockResolvedValue({ niche: 'general' });
-  db.subscription.mockResolvedValue({ niche: 'news', customAdPriceUah: null, customCpmUah: null });
+  db.subscription.mockResolvedValue({ userId: 3, niche: 'news', customAdPriceUah: null, customCpmUah: null });
+  db.subscriptionFirst.mockResolvedValue({ niche: 'news', customAdPriceUah: null, customCpmUah: null });
   db.posts.mockResolvedValue([{ id: 1, views: 1000 }, { id: 2, views: 2000 }]);
   db.curve.mockResolvedValue([]);
 });
@@ -39,25 +42,27 @@ describe('personal ad pricing', () => {
   });
 
   it('uses only the requesting users settings and returns the selected price source', async () => {
-    db.subscription.mockResolvedValue({ niche: 'news', customAdPriceUah: 700, customCpmUah: 300 });
-    const fixed = await estimateAdPrice(7, 3);
+    db.subscription.mockResolvedValue({ userId: 3, niche: 'news', customAdPriceUah: 700, customCpmUah: 300 });
+    const fixed = await estimateAdPrice(7, 3, 11);
     expect(fixed).toMatchObject({ estimatedPricePerPost: 700, priceSource: 'custom_price',
       customAdPriceUah: 700, customCpmUah: 300 });
-    expect(db.subscription).toHaveBeenCalledWith({ where: { userId_channelId: { userId: 3, channelId: 7 } },
-      select: { niche: true, customAdPriceUah: true, customCpmUah: true } });
+    expect(db.subscription).toHaveBeenCalledWith({ where: { nicheId_channelId: { nicheId: 11, channelId: 7 } },
+      select: { userId: true, niche: true, customAdPriceUah: true, customCpmUah: true } });
     expect(db.channel).not.toHaveBeenCalled();
 
-    db.subscription.mockResolvedValue({ niche: 'news', customAdPriceUah: null, customCpmUah: 300 });
+    db.subscriptionFirst.mockResolvedValue({ niche: 'news', customAdPriceUah: null, customCpmUah: 300 });
     expect(await estimateAdPrice(7, 3)).toMatchObject({ estimatedPricePerPost: 450,
       priceSource: 'custom_cpm', cpm: 300 });
-    db.subscription.mockResolvedValue({ niche: 'news', customAdPriceUah: null, customCpmUah: null });
+    db.subscriptionFirst.mockResolvedValue({ niche: 'news', customAdPriceUah: null, customCpmUah: null });
     expect(await estimateAdPrice(7, 3)).toMatchObject({ estimatedPricePerPost: 150,
       priceSource: 'niche_estimate', cpm: 100 });
   });
 
   it('does not expose a channel absent from the users list', async () => {
     db.subscription.mockResolvedValue(null);
+    db.subscriptionFirst.mockResolvedValue(null);
     expect(await estimateAdPrice(7, 3)).toBeNull();
+    expect(await estimateAdPrice(7, 3, 11)).toBeNull();
     expect(db.posts).not.toHaveBeenCalled();
   });
 });

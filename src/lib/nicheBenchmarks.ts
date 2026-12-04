@@ -34,12 +34,19 @@ function benchmarkMetric(
   };
 }
 
-export function calculateNicheBenchmarks(channels: ChannelMetrics[], targetChannelId: number): NicheBenchmarkResult {
+export function calculateNicheBenchmarks(
+  channels: ChannelMetrics[],
+  targetChannelId: number,
+  workspaceName?: string | null,
+): NicheBenchmarkResult {
   const target = channels.find(channel => channel.id === targetChannelId);
-  const targetNiche = target?.niche?.trim();
+  const customWorkspaceName = workspaceName?.trim();
+  const targetNiche = customWorkspaceName || target?.niche?.trim();
   const niche = targetNiche || 'Без ниши';
   const cohort = target && target.isActive && targetNiche
-    ? channels.filter(channel => channel.isActive && channel.type === target.type && channel.niche?.trim() === targetNiche)
+    ? customWorkspaceName
+      ? channels.filter(channel => channel.isActive && channel.type === target.type)
+      : channels.filter(channel => channel.isActive && channel.type === target.type && channel.niche?.trim() === targetNiche)
     : [];
   if (cohort.length < 3 || !target) {
     return { status: 'insufficient_cohort', niche, cohortSize: cohort.length };

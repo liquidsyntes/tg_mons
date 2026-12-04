@@ -29,8 +29,8 @@ export async function GET(request: NextRequest, context: RouteContext): Promise<
 
   try {
     if (auth.userId !== null) {
-      const access = await prisma.userChannel.findUnique({
-        where: { userId_channelId: { userId: auth.userId, channelId } }, select: { channelId: true },
+      const access = await prisma.userChannel.findFirst({
+        where: { userId: auth.userId, channelId }, select: { channelId: true },
       });
       if (!access) return NextResponse.json({ error: 'Канал не найден' }, { status: 404 });
     } else {

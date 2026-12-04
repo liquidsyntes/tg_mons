@@ -14,9 +14,11 @@ const mocks = vi.hoisted(() => ({
   snapshotFindFirst: vi.fn(),
   getBestTimeRecommendation: vi.fn(),
   findUserMyChannel: vi.fn(),
+  resolveRequestNiche: vi.fn(),
 }));
 
 vi.mock('@/lib/auth', () => ({ verifyBearerToken: mocks.auth }));
+vi.mock('@/lib/user-niches', () => ({ resolveRequestNiche: mocks.resolveRequestNiche }));
 vi.mock('@/lib/prisma', () => ({
   prisma: {
     $transaction: async (callback: (tx: unknown)=>Promise<unknown>) => callback({post:{findFirst:mocks.postFindFirst,findMany:mocks.postFindMany},postPerformanceCheckpoint:{createMany:mocks.checkpointUpsert},userSavedPost:{upsert:mocks.savedPostUpsert}}),
@@ -52,12 +54,13 @@ describe('/api/posts/saved', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.auth.mockResolvedValue({ authorized: true, userId: 3, role: 'USER' });
+    mocks.resolveRequestNiche.mockResolvedValue({ userId: 3, nicheId: 1, niche: { id: 1 } });
     mocks.postFindUnique.mockResolvedValue({
       id: 42,
       channelId: 7,
       channel: { isActive: true },
     });
-    mocks.userChannelFindUnique.mockResolvedValue({ isActive: true });
+    mocks.userChannelFindUnique.mockResolvedValue({ userId: 3, isActive: true });
     mocks.savedPostUpsert.mockResolvedValue({
       id: 101,
       postId: 42,
@@ -106,9 +109,10 @@ describe('/api/posts/saved', () => {
     );
     expect(res.status).toBe(200);
     expect(mocks.savedPostUpsert).toHaveBeenCalledWith({
-      where: { userId_postId: { userId: 3, postId: 42 } },
+      where: { nicheId_postId: { nicheId: 1, postId: 42 } },
       create: {
         userId: 3,
+        nicheId: 1,
         postId: 42,
         status: 'idea',
         note: 'Отличный заход для рекламы в пятницу',
@@ -153,7 +157,7 @@ describe('/api/posts/saved', () => {
     expect(res.status).toBe(200);
     expect(mocks.savedPostUpsert).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { userId_postId: { userId: 3, postId: 42 } },
+        where: { nicheId_postId: { nicheId: 1, postId: 42 } },
         update: { note: null },
       }),
     );
@@ -184,7 +188,7 @@ describe('/api/posts/saved', () => {
     expect(res.status).toBe(200);
     expect(mocks.savedPostUpsert).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { userId_postId: { userId: 3, postId: 42 } },
+        where: { nicheId_postId: { nicheId: 1, postId: 42 } },
         update: {
           status: 'ready',
           plannedFor: new Date(plannedIso),
@@ -293,7 +297,7 @@ describe('/api/posts/saved', () => {
     const response=await PATCH(makeJsonRequest('PATCH',{postId:42,publishedPostId:88}));
     expect(response.status).toBe(200);
     expect(mocks.postFindFirst).toHaveBeenCalledWith(expect.objectContaining({where:expect.objectContaining({id:88,deletedAt:null,channel:expect.objectContaining({userChannels:{some:{userId:3,isActive:true,isMine:true}}})})}));
-    expect(mocks.savedPostUpsert).toHaveBeenCalledWith(expect.objectContaining({where:{userId_postId:{userId:3,postId:42}},update:expect.objectContaining({publishedPostId:88,status:'published'})}));
+    expect(mocks.savedPostUpsert).toHaveBeenCalledWith(expect.objectContaining({where:{nicheId_postId:{nicheId:1,postId:42}},update:expect.objectContaining({publishedPostId:88,status:'published'})}));
   });
   it('rejects inaccessible publications and permits explicit unlink without resetting status',async()=>{
     mocks.postFindFirst.mockResolvedValue(null);

@@ -57,8 +57,11 @@ model User {
   digestEnabled  Boolean   @default(false) @map("digest_enabled")
   digestHour     Int       @default(9) @map("digest_hour")
   lastDigestAt   DateTime? @map("last_digest_at")
+  activeNicheId  Int?      @map("active_niche_id")
   createdAt      DateTime  @default(now()) @map("created_at")
 
+  niches          UserNiche[]          @relation("UserNiches")
+  activeNiche     UserNiche?           @relation("UserActiveNiche", fields: [activeNicheId], references: [id], onDelete: SetNull)
   userChannels    UserChannel[]
   aiReports       AiReport[]
   alertRules      AlertRule[]
@@ -70,6 +73,31 @@ model User {
   postDrafts      PostDraft[]
 
   @@map("users")
+}
+
+model UserNiche {
+  id                 Int      @id @default(autoincrement())
+  userId             Int      @map("user_id")
+  name               String
+  description        String?
+  color              String   @default("cyan")
+  defaultCpmCategory String   @default("general") @map("default_cpm_category")
+  sortOrder          Int      @default(0) @map("sort_order")
+  isArchived         Boolean  @default(false) @map("is_archived")
+  createdAt          DateTime @default(now()) @map("created_at")
+  updatedAt          DateTime @default(now()) @updatedAt @map("updated_at")
+
+  user           User            @relation("UserNiches", fields: [userId], references: [id], onDelete: Cascade)
+  activeForUsers User[]          @relation("UserActiveNiche")
+  userChannels   UserChannel[]
+  postDrafts     PostDraft[]
+  savedPosts     UserSavedPost[]
+  aiReports      AiReport[]
+  adPlacements   AdPlacement[]
+  alertRules     AlertRule[]
+
+  @@index([userId, isArchived, sortOrder])
+  @@map("user_niches")
 }
 
 enum UserAccessStatus {
@@ -97,6 +125,7 @@ model InviteCode {
 model UserChannel {
   id         Int      @id @default(autoincrement())
   userId     Int      @map("user_id")
+  nicheId    Int      @map("niche_id")
   channelId  Int      @map("channel_id")
   isMine     Boolean  @default(false) @map("is_mine")
   isFavorite Boolean  @default(false) @map("is_favorite")
@@ -107,11 +136,14 @@ model UserChannel {
   isActive   Boolean  @default(true) @map("is_active")
   createdAt  DateTime @default(now()) @map("created_at")
 
-  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
-  channel Channel @relation(fields: [channelId], references: [id], onDelete: Cascade)
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  userNiche UserNiche @relation(fields: [nicheId], references: [id], onDelete: Cascade)
+  channel   Channel   @relation(fields: [channelId], references: [id], onDelete: Cascade)
 
-  @@unique([userId, channelId])
+  @@unique([nicheId, channelId])
   @@index([userId])
+  @@index([userId, isActive])
+  @@index([nicheId, isActive])
   @@index([channelId])
   @@map("user_channels")
 }
@@ -137,6 +169,7 @@ model UserSavedPost {
   publishedPost Post? @relation("PlanPublication", fields: [publishedPostId], references: [id], onDelete: SetNull)
   id         Int       @id @default(autoincrement())
   userId     Int       @map("user_id")
+  nicheId    Int       @map("niche_id")
   postId     Int       @map("post_id")
   note       String?
   status     String    @default("idea")
@@ -145,11 +178,13 @@ model UserSavedPost {
   createdAt  DateTime  @default(now()) @map("created_at")
   updatedAt  DateTime  @default(now()) @updatedAt @map("updated_at")
 
-  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
-  post Post @relation("PlanReference", fields: [postId], references: [id], onDelete: Cascade)
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  userNiche UserNiche @relation(fields: [nicheId], references: [id], onDelete: Cascade)
+  post      Post      @relation("PlanReference", fields: [postId], references: [id], onDelete: Cascade)
 
   @@index([publishedPostId])
-  @@unique([userId, postId])
+  @@unique([nicheId, postId])
+  @@index([nicheId, createdAt])
   @@index([userId, createdAt])
   @@index([userId, status])
   @@map("user_saved_posts")
@@ -158,6 +193,7 @@ model UserSavedPost {
 model PostDraft {
   id                  Int                  @id @default(autoincrement())
   userId              Int                  @map("user_id")
+  nicheId             Int                  @map("niche_id")
   targetChannelId     Int?                 @map("target_channel_id")
   title               String?
   draftText           String               @default("") @map("draft_text")
@@ -173,10 +209,13 @@ model PostDraft {
   updatedAt           DateTime             @default(now()) @updatedAt @map("updated_at")
 
   user          User                 @relation(fields: [userId], references: [id], onDelete: Cascade)
+  userNiche     UserNiche            @relation(fields: [nicheId], references: [id], onDelete: Cascade)
   targetChannel Channel?             @relation("PostDraftTargetChannel", fields: [targetChannelId], references: [id], onDelete: SetNull)
   publishedPost Post?                @relation("DraftPublication", fields: [publishedPostId], references: [id], onDelete: SetNull)
   references    PostDraftReference[]
 
+  @@index([nicheId, status])
+  @@index([nicheId, updatedAt])
   @@index([userId, status])
   @@index([userId, updatedAt])
   @@index([publishedPostId])
@@ -201,15 +240,18 @@ model PostDraftReference {
 model AiReport {
   id        Int      @id @default(autoincrement())
   userId    Int?     @map("user_id")
+  nicheId   Int?     @map("niche_id")
   channelId Int?     @map("channel_id")
   type      String // "summary" | "compare" | "trend"
   content   String // The JSON string payload
   createdAt DateTime @default(now()) @map("created_at")
 
-  user    User?    @relation(fields: [userId], references: [id], onDelete: Cascade)
-  channel Channel? @relation(fields: [channelId], references: [id], onDelete: Cascade)
+  user      User?      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  userNiche UserNiche? @relation(fields: [nicheId], references: [id], onDelete: Cascade)
+  channel   Channel?   @relation(fields: [channelId], references: [id], onDelete: Cascade)
 
   @@index([userId, createdAt])
+  @@index([userId, nicheId, createdAt])
   @@index([channelId, createdAt])
   @@map("ai_reports")
 }
@@ -452,6 +494,7 @@ model SystemSetting {
 model AlertRule {
   id           Int       @id @default(autoincrement())
   userId       Int?      @map("user_id")
+  nicheId      Int?      @map("niche_id")
   channelId    Int?      @map("channel_id")
   metric       String // "followers" | "delta24h" | "delta7d" | "er7d" | "err7d" | "vr7d" | "avgViews7d" | "posts7d" | "contentScore" | "keyword"
   operator     String // "lt" | "gt"
@@ -462,11 +505,13 @@ model AlertRule {
   createdAt    DateTime  @default(now()) @map("created_at")
 
   user      User?               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  userNiche UserNiche?          @relation(fields: [nicheId], references: [id], onDelete: Cascade)
   channel   Channel?            @relation(fields: [channelId], references: [id], onDelete: Cascade)
   fires     AlertRuleFire[]
   postFires AlertRulePostFire[]
 
   @@index([userId])
+  @@index([nicheId])
   @@index([channelId])
   @@map("alert_rules")
 }
@@ -531,6 +576,7 @@ model PostViewSnapshot {
 model AdPlacement {
   id              Int       @id @default(autoincrement())
   userId          Int?      @map("user_id")
+  nicheId         Int?      @map("niche_id")
   targetChannelId Int       @map("target_channel_id")
   donorChannelId  Int       @map("donor_channel_id")
   postId          Int?      @map("post_id")
@@ -545,13 +591,15 @@ model AdPlacement {
   createdAt       DateTime  @default(now()) @map("created_at")
   updatedAt       DateTime  @updatedAt @map("updated_at")
 
-  user          User?   @relation(fields: [userId], references: [id], onDelete: Cascade)
-  targetChannel Channel @relation("AdPlacementTarget", fields: [targetChannelId], references: [id], onDelete: Cascade)
-  donorChannel  Channel @relation("AdPlacementDonor", fields: [donorChannelId], references: [id], onDelete: Cascade)
-  post          Post?   @relation(fields: [postId], references: [id], onDelete: SetNull)
+  user          User?      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  userNiche     UserNiche? @relation(fields: [nicheId], references: [id], onDelete: Cascade)
+  targetChannel Channel    @relation("AdPlacementTarget", fields: [targetChannelId], references: [id], onDelete: Cascade)
+  donorChannel  Channel    @relation("AdPlacementDonor", fields: [donorChannelId], references: [id], onDelete: Cascade)
+  post          Post?      @relation(fields: [postId], references: [id], onDelete: SetNull)
 
   @@index([userId, targetChannelId])
   @@index([userId, donorChannelId])
+  @@index([nicheId])
   @@index([targetChannelId])
   @@index([donorChannelId])
   @@index([postId])

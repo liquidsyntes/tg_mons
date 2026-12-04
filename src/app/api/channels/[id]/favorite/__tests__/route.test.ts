@@ -7,9 +7,11 @@ const mocks = vi.hoisted(() => ({
   channelUpdate: vi.fn(),
   invalidate: vi.fn(),
   loggerError: vi.fn(),
+  resolveRequestNiche: vi.fn(),
 }));
 
 vi.mock('@/lib/auth', () => ({ verifyBearerToken: mocks.verifyBearerToken }));
+vi.mock('@/lib/user-niches', () => ({ resolveRequestNiche: mocks.resolveRequestNiche }));
 vi.mock('@/lib/prisma', () => ({
   prisma: {
     userChannel: { update: mocks.userChannelUpdate },
@@ -37,6 +39,7 @@ describe('PUT /api/channels/[id]/favorite', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.verifyBearerToken.mockResolvedValue({ authorized: true, userId: 10, role: 'USER' });
+    mocks.resolveRequestNiche.mockResolvedValue({ userId: 10, nicheId: 11, niche: { id: 11 } });
     mocks.userChannelUpdate.mockResolvedValue({ isFavorite: true });
     mocks.channelUpdate.mockResolvedValue({ isFavorite: true });
   });
@@ -66,7 +69,7 @@ describe('PUT /api/channels/[id]/favorite', () => {
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({ success: true, isFavorite: false });
     expect(mocks.userChannelUpdate).toHaveBeenCalledWith({
-      where: { userId_channelId: { userId: 10, channelId: 7 } },
+      where: { nicheId_channelId: { nicheId: 11, channelId: 7 } },
       data: { isFavorite: false },
     });
     expect(mocks.channelUpdate).not.toHaveBeenCalled();

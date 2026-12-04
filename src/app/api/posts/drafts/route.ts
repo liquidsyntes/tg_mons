@@ -7,6 +7,7 @@ import { isValidContentPlanStatus } from '@/lib/metrics/content-plan';
 import { performanceCoverage } from '@/lib/metrics/publication-performance';
 import { loadDraftPublicationResults } from '@/lib/publication-results';
 import { findUserMyChannel } from '@/lib/user-channels';
+import { resolveRequestNiche } from '@/lib/user-niches';
 import { loadMyChannelVoiceProfile } from '@/lib/my-channel-voice';
 import {
   MAX_DRAFT_NOTE_LENGTH,
@@ -222,6 +223,14 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
   }
 
   try {
+    const nicheCtx = await resolveRequestNiche(request, auth.userId);
+    if (nicheCtx.nicheId === null) {
+      return NextResponse.json(
+        { error: 'Сначала создайте или выберите нишу' },
+        { status: 400 },
+      );
+    }
+
     const refAccess = await verifyReferencePostsAccess(auth.userId, refParsed.ids);
     if (!refAccess.ok) {
       return NextResponse.json({ error: refAccess.error }, { status: refAccess.status });
@@ -231,22 +240,23 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     if (explicitTargetChannelId !== undefined) {
       if (explicitTargetChannelId !== null) {
         const sub = await prisma.userChannel.findUnique({
-          where: { userId_channelId: { userId: auth.userId, channelId: explicitTargetChannelId } },
-          select: { isActive: true, channel: { select: { isActive: true } } },
+          where: { nicheId_channelId: { nicheId: nicheCtx.nicheId, channelId: explicitTargetChannelId } },
+          select: { userId: true, isActive: true, channel: { select: { isActive: true } } },
         });
-        if (!sub || !sub.isActive || !sub.channel.isActive) {
+        if (!sub || sub.userId !== auth.userId || !sub.isActive || !sub.channel.isActive) {
           return NextResponse.json({ error: 'Нет доступа к целевому каналу' }, { status: 403 });
         }
       }
       targetChannelId = explicitTargetChannelId;
     } else {
-      const myChannel = await findUserMyChannel(auth.userId);
+      const myChannel = await findUserMyChannel(auth.userId, nicheCtx.nicheId);
       targetChannelId = myChannel?.id ?? null;
     }
 
     const created = await prisma.postDraft.create({
       data: {
         userId: auth.userId,
+        nicheId: nicheCtx.nicheId,
         targetChannelId,
         title,
         draftText,

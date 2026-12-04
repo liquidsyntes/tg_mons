@@ -1,6 +1,7 @@
 import { cookies } from 'next/headers';
 import { prisma } from './prisma';
 import { parseSessionCookieValue, SESSION_COOKIE_NAME, type SessionIdentity } from './auth';
+import { ensureDefaultNicheForUser } from './user-niches';
 
 const INVITE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 
@@ -44,11 +45,16 @@ export function generateInviteCodeString(): string {
 export async function claimOrphanedDataForAdmin(adminUserId: number): Promise<void> {
   if (typeof prisma.userChannel?.count !== 'function') return;
 
+  const defaultNiche =
+    typeof prisma.userNiche?.findFirst === 'function'
+      ? await ensureDefaultNicheForUser(adminUserId)
+      : null;
+
   const existingSubCount = await prisma.userChannel.count({
     where: { userId: adminUserId },
   });
 
-  if (existingSubCount === 0) {
+  if (existingSubCount === 0 && defaultNiche) {
     const allChannels = await prisma.channel.findMany({
       select: {
         id: true,
@@ -60,15 +66,21 @@ export async function claimOrphanedDataForAdmin(adminUserId: number): Promise<vo
     });
 
     if (allChannels.length > 0) {
+      let seenMine = false;
       await prisma.userChannel.createMany({
-        data: allChannels.map((ch) => ({
-          userId: adminUserId,
-          channelId: ch.id,
-          isMine: ch.isMine,
-          isFavorite: ch.isFavorite,
-          niche: ch.niche || 'general',
-          isActive: ch.isActive,
-        })),
+        data: allChannels.map((ch) => {
+          const isMine = ch.isMine && !seenMine;
+          if (isMine) seenMine = true;
+          return {
+            userId: adminUserId,
+            nicheId: defaultNiche.id,
+            channelId: ch.id,
+            isMine,
+            isFavorite: ch.isFavorite,
+            niche: ch.niche || 'general',
+            isActive: ch.isActive,
+          };
+        }),
         skipDuplicates: true,
       });
     }
@@ -77,14 +89,30 @@ export async function claimOrphanedDataForAdmin(adminUserId: number): Promise<vo
   if (typeof prisma.aiReport?.updateMany === 'function') {
     await prisma.aiReport.updateMany({
       where: { userId: null },
-      data: { userId: adminUserId },
+      data: {
+        userId: adminUserId,
+        ...(defaultNiche ? { nicheId: defaultNiche.id } : {}),
+      },
     });
   }
 
   if (typeof prisma.alertRule?.updateMany === 'function') {
     await prisma.alertRule.updateMany({
       where: { userId: null },
-      data: { userId: adminUserId },
+      data: {
+        userId: adminUserId,
+        ...(defaultNiche ? { nicheId: defaultNiche.id } : {}),
+      },
+    });
+  }
+
+  if (typeof prisma.adPlacement?.updateMany === 'function') {
+    await prisma.adPlacement.updateMany({
+      where: { userId: null },
+      data: {
+        userId: adminUserId,
+        ...(defaultNiche ? { nicheId: defaultNiche.id } : {}),
+      },
     });
   }
 

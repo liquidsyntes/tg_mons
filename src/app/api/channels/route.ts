@@ -7,13 +7,22 @@ import { getActiveSession } from '@/lib/users';
 import { normalizeChannelTags } from '@/lib/tags';
 import { metricsCache, bestTimeCache } from '@/lib/cache';
 import { prisma } from '@/lib/prisma';
+import {
+  parsePositiveNicheId,
+  resolveRequestNiche,
+  resolveUserNicheContext,
+} from '@/lib/user-niches';
 
 export const dynamic = 'force-dynamic';
 
-export async function GET() {
+export async function GET(req?: NextRequest) {
   try {
     const session = await getActiveSession();
-    const overview = await getOverviewStats(session.userId);
+    const nicheCtx = session.userId !== null ? await resolveRequestNiche(req, session.userId) : null;
+    if (session.userId !== null && nicheCtx?.nicheId === null) {
+      return NextResponse.json([]);
+    }
+    const overview = await getOverviewStats(session.userId, nicheCtx?.nicheId ?? undefined);
     return NextResponse.json(overview.channels);
   } catch (error: unknown) {
     logger.error('GET /api/channels error:', undefined, error);
@@ -50,19 +59,47 @@ export async function POST(req: NextRequest) {
       normalizedTags = parsed;
     }
 
+    let targetNicheId: number | null = null;
+    let defaultCpmCategory = 'general';
+    if (authCheck.userId) {
+      const explicitNicheId =
+        body.nicheId !== undefined && body.nicheId !== null
+          ? parsePositiveNicheId(body.nicheId)
+          : null;
+      if (body.nicheId !== undefined && body.nicheId !== null && explicitNicheId === null) {
+        return NextResponse.json({ error: 'Некорректный ID ниши' }, { status: 400 });
+      }
+      const nicheCtx =
+        explicitNicheId !== null
+          ? await resolveUserNicheContext(authCheck.userId, explicitNicheId)
+          : await resolveRequestNiche(req, authCheck.userId);
+      if (explicitNicheId !== null && nicheCtx.nicheId !== explicitNicheId) {
+        return NextResponse.json({ error: 'Ниша не найдена' }, { status: 404 });
+      }
+      if (nicheCtx.nicheId === null) {
+        return NextResponse.json(
+          { error: 'Сначала создайте или выберите нишу' },
+          { status: 400 }
+        );
+      }
+      targetNicheId = nicheCtx.nicheId;
+      defaultCpmCategory = nicheCtx.niche?.defaultCpmCategory ?? 'general';
+    }
+
     const channelId = await requestWorkerAddChannel(input, authCheck.userId ? false : Boolean(isMine));
 
-    if (authCheck.userId && typeof prisma.userChannel?.upsert === 'function') {
+    if (authCheck.userId && targetNicheId !== null && typeof prisma.userChannel?.upsert === 'function') {
       const userId = authCheck.userId;
+      const nicheId = targetNicheId;
       await prisma.$transaction(async (tx) => {
         if (isMine) {
           await tx.userChannel.updateMany({
-            where: { userId, isMine: true },
+            where: { nicheId, isMine: true },
             data: { isMine: false },
           });
         }
         await tx.userChannel.upsert({
-          where: { userId_channelId: { userId, channelId } },
+          where: { nicheId_channelId: { nicheId, channelId } },
           update: {
             isActive: true,
             ...(typeof isMine === 'boolean' ? { isMine } : {}),
@@ -70,9 +107,11 @@ export async function POST(req: NextRequest) {
           },
           create: {
             userId,
+            nicheId,
             channelId,
             isMine: Boolean(isMine),
             isActive: true,
+            niche: defaultCpmCategory,
             ...(normalizedTags !== undefined ? { tags: normalizedTags } : {}),
           },
         });
@@ -82,7 +121,7 @@ export async function POST(req: NextRequest) {
     metricsCache.invalidate();
     bestTimeCache.invalidate();
     const metrics = authCheck.userId
-      ? await calculateChannelMetrics(channelId, new Date(), authCheck.userId)
+      ? await calculateChannelMetrics(channelId, new Date(), authCheck.userId, targetNicheId)
       : await calculateChannelMetrics(channelId);
     return NextResponse.json(metrics, { status: 201 });
   } catch (error) {

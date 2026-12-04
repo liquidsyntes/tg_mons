@@ -4,6 +4,7 @@ import { verifyBearerToken } from '@/lib/auth';
 import { metricsCache, bestTimeCache } from '@/lib/cache';
 import { logger } from '@/lib/logger';
 import { prisma } from '@/lib/prisma';
+import { resolveRequestNiche } from '@/lib/user-niches';
 
 export const dynamic = 'force-dynamic';
 
@@ -48,12 +49,16 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
   if (auth.role !== 'ADMIN') return NextResponse.json({ error: 'Доступно только администратору' }, { status: 403 });
 
   try {
+    const nicheCtx = auth.userId !== null ? await resolveRequestNiche(request, auth.userId) : null;
     const channelIds = auth.userId === null
       ? (await prisma.channel.findMany({
         select: { id: true }, orderBy: { id: 'asc' },
       })).map(channel => channel.id)
       : (await prisma.userChannel.findMany({
-        where: { userId: auth.userId },
+        where: {
+          userId: auth.userId,
+          ...(nicheCtx?.nicheId != null ? { nicheId: nicheCtx.nicheId } : {}),
+        },
         select: { channelId: true }, orderBy: { channelId: 'asc' },
       })).map(subscription => subscription.channelId);
 
@@ -100,6 +105,12 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     if (!await hasValidSignature(file)) {
       return NextResponse.json({ error: 'Подпись списка недействительна' }, { status: 400 });
     }
+    const nicheCtx = await resolveRequestNiche(request, userId);
+    if (nicheCtx.nicheId === null) {
+      return NextResponse.json({ error: 'Сначала создайте или выберите нишу' }, { status: 400 });
+    }
+    const nicheId = nicheCtx.nicheId;
+    const defaultCpmCategory = nicheCtx.niche?.defaultCpmCategory ?? 'general';
     const channels = await prisma.channel.findMany({
       where: { id: { in: file.channelIds } }, select: { id: true },
     });
@@ -108,7 +119,13 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     }
 
     const result = await prisma.userChannel.createMany({
-      data: file.channelIds.map(channelId => ({ userId, channelId, isMine: false })),
+      data: file.channelIds.map(channelId => ({
+        userId,
+        nicheId,
+        channelId,
+        isMine: false,
+        niche: defaultCpmCategory,
+      })),
       skipDuplicates: true,
     });
     metricsCache.invalidate();

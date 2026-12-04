@@ -50,7 +50,7 @@ export async function checkOperationAccess(userId: number | null, body: Record<s
   if (userId===null) return true;
   const channelIds = [body.channelId,body.myChannelId,body.competitorChannelId, body.channelId1, body.channelId2].filter(v=>v!==undefined).map(Number);
   for (const id of channelIds) {
-    if (!Number.isSafeInteger(id) || id<=0 || !await prisma.userChannel.findUnique({where:{userId_channelId:{userId,channelId:id}}})) return false;
+    if (!Number.isSafeInteger(id) || id<=0 || !await prisma.userChannel.findFirst({where:{userId,channelId:id}})) return false;
   }
   for (const id of [body.reportId,body.reportId1,body.reportId2].filter(v=>v!==undefined).map(Number)) {
     if (!Number.isSafeInteger(id) || !await prisma.aiReport.findFirst({where:{id,userId}})) return false;

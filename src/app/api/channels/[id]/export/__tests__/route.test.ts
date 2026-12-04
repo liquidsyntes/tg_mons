@@ -6,7 +6,7 @@ const mocks = vi.hoisted(() => ({
 }));
 vi.mock('@/lib/auth', () => ({ verifyBearerToken: mocks.auth }));
 vi.mock('@/lib/prisma', () => ({ prisma: {
-  channel: { findUnique: mocks.channel }, userChannel: { findUnique: mocks.access },
+  channel: { findUnique: mocks.channel }, userChannel: { findFirst: mocks.access },
   channelMetricDaily: { findMany: mocks.daily }, snapshot: { findMany: mocks.snapshots },
   post: { findMany: mocks.posts },
 } }));

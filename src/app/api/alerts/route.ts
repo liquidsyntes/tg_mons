@@ -106,9 +106,9 @@ export async function POST(req: NextRequest) {
   try {
     const userId = auth.userId;
     if (channelId !== null) {
-      if (userId && typeof prisma.userChannel?.findUnique === 'function') {
-        const sub = await prisma.userChannel.findUnique({
-          where: { userId_channelId: { userId, channelId } },
+      if (userId && typeof prisma.userChannel?.findFirst === 'function') {
+        const sub = await prisma.userChannel.findFirst({
+          where: { userId, channelId },
           select: { id: true },
         });
         if (!sub) return NextResponse.json({ error: 'Канал не найден' }, { status: 404 });

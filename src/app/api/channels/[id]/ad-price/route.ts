@@ -3,6 +3,7 @@ import { verifyBearerToken } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
 import { estimateAdPrice, priceSource } from '@/lib/pricing';
 import { logger } from '@/lib/logger';
+import { resolveRequestNiche } from '@/lib/user-niches';
 
 interface RouteContext {
   params: Promise<{ id: string }>;
@@ -27,7 +28,8 @@ export async function GET(request: NextRequest, context: RouteContext): Promise<
   if (channelId === null) return NextResponse.json({ error: 'Некорректный ID канала' }, { status: 400 });
 
   try {
-    const result = await estimateAdPrice(channelId, auth.userId);
+    const nicheCtx = auth.userId !== null ? await resolveRequestNiche(request, auth.userId) : null;
+    const result = await estimateAdPrice(channelId, auth.userId, nicheCtx?.nicheId ?? undefined);
     if (!result) return NextResponse.json({ error: 'Канал не найден' }, { status: 404 });
     return NextResponse.json({ ...result, canEdit: auth.userId !== null });
   } catch (error) {
@@ -63,10 +65,16 @@ export async function PATCH(request: NextRequest, context: RouteContext): Promis
   if ('customAdPriceUah' in values && priceValue(values.customAdPriceUah)) data.customAdPriceUah = values.customAdPriceUah;
   if ('customCpmUah' in values && priceValue(values.customCpmUah)) data.customCpmUah = values.customCpmUah;
 
-  const where = { userId_channelId: { userId: auth.userId, channelId } };
   try {
-    const subscription = await prisma.userChannel.findUnique({ where, select: { id: true } });
-    if (!subscription) return NextResponse.json({ error: 'Канал не найден в вашем списке' }, { status: 404 });
+    const nicheCtx = await resolveRequestNiche(request, auth.userId);
+    if (nicheCtx.nicheId === null) {
+      return NextResponse.json({ error: 'Сначала выберите нишу' }, { status: 400 });
+    }
+    const where = { nicheId_channelId: { nicheId: nicheCtx.nicheId, channelId } };
+    const subscription = await prisma.userChannel.findUnique({ where, select: { id: true, userId: true } });
+    if (!subscription || subscription.userId !== auth.userId) {
+      return NextResponse.json({ error: 'Канал не найден в текущей нише' }, { status: 404 });
+    }
     const updated = await prisma.userChannel.update({ where, data,
       select: { customAdPriceUah: true, customCpmUah: true },
     });

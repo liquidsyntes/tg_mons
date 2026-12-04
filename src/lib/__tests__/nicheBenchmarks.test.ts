@@ -45,4 +45,18 @@ describe('calculateNicheBenchmarks', () => {
     if (result.status !== 'ready') return;
     expect(result.metrics.er7d.rank).toBe(50);
   });
+
+  it('treats all active same-type channels in a UserNiche workspace as a unified cohort regardless of CPM category', () => {
+    const channels = [
+      peer(1, 10, 40),
+      { ...peer(2, 20, 30), niche: 'Новости' },
+      { ...peer(3, 30, 20), niche: 'Бизнес' },
+      { ...peer(4, 100, 0), type: 'group' as const },
+    ];
+    const result = calculateNicheBenchmarks(channels, 2, 'Кофе / Кофейни');
+    expect(result.status).toBe('ready');
+    if (result.status !== 'ready') return;
+    expect(result.niche).toBe('Кофе / Кофейни');
+    expect(result.cohortSize).toBe(3);
+  });
 });

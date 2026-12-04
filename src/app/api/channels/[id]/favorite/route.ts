@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { verifyBearerToken } from '@/lib/auth';
 import { metricsCache } from '@/lib/cache';
+import { resolveRequestNiche } from '@/lib/user-niches';
 
 export async function PUT(
   req: NextRequest,
@@ -21,8 +22,12 @@ export async function PUT(
     const { isFavorite } = body;
 
     if (authCheck.userId && typeof prisma.userChannel?.update === 'function') {
+      const nicheCtx = await resolveRequestNiche(req, authCheck.userId);
+      if (nicheCtx.nicheId === null) {
+        return NextResponse.json({ error: 'Сначала выберите нишу' }, { status: 400 });
+      }
       const updatedSub = await prisma.userChannel.update({
-        where: { userId_channelId: { userId: authCheck.userId, channelId } },
+        where: { nicheId_channelId: { nicheId: nicheCtx.nicheId, channelId } },
         data: { isFavorite: Boolean(isFavorite) },
       });
       metricsCache.invalidate();

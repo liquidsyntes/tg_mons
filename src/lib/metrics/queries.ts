@@ -27,9 +27,10 @@ const MS_30D = 30 * 24 * MS_HOUR;
 export async function calculateChannelMetrics(
   channelId: number,
   now: Date = new Date(),
-  userId?: number | null
+  userId?: number | null,
+  nicheId?: number | null
 ): Promise<ChannelMetrics | null> {
-  const channel = await resolveUserChannel(channelId, userId);
+  const channel = await resolveUserChannel(channelId, userId, nicheId);
   if (!channel) return null;
 
   const date30dAgo = new Date(now.getTime() - MS_30D);
@@ -69,11 +70,16 @@ export async function calculateChannelMetrics(
   return metrics;
 }
 
-export async function getOverviewStats(userId?: number | null): Promise<OverviewStats> {
+export async function getOverviewStats(
+  userId?: number | null,
+  nicheId?: number | null,
+): Promise<OverviewStats> {
   const now = new Date();
   const date30dAgo = new Date(now.getTime() - MS_30D);
 
-  const allChannels = await listUserChannels(userId);
+  const allChannels = nicheId != null
+    ? await listUserChannels(userId, { nicheId })
+    : await listUserChannels(userId);
 
   if (allChannels.length === 0) {
     return { myChannel: null, channels: [], totalChannels: 0, activeChannels: 0, lastGlobalUpdate: null };
@@ -154,7 +160,7 @@ export async function getOverviewStats(userId?: number | null): Promise<Overview
     const rPosts = (postsByChannel.get(ch.id) || []).slice(0, 20);
     epSnapshots.push({
       channelId: ch.id.toString(),
-      niche: ch.niche || 'general',
+      niche: nicheId != null ? `workspace:${nicheId}` : (ch.niche || 'general'),
       subscribers: metrics.currentMembers || 0,
       newSubs24h: metrics.delta24h.abs || 0,
       newSubs7d: metrics.delta7d.abs || 0,
@@ -249,13 +255,20 @@ export async function getOverviewStats(userId?: number | null): Promise<Overview
 
 const overviewForDetailPromises = new Map<string, Promise<OverviewStats>>();
 
-async function getOverviewForDetail(userId?: number | null): Promise<OverviewStats> {
-  const cacheKey = userId ? `overview:${userId}` : 'overview';
+async function getOverviewForDetail(
+  userId?: number | null,
+  nicheId?: number | null,
+): Promise<OverviewStats> {
+  const cacheKey = userId
+    ? nicheId != null
+      ? `overview:${userId}:${nicheId}`
+      : `overview:${userId}`
+    : 'overview';
   const cached = metricsCache.get(cacheKey) as OverviewStats | null;
   if (cached) return cached;
   let promise = overviewForDetailPromises.get(cacheKey);
   if (!promise) {
-    promise = getOverviewStats(userId)
+    promise = getOverviewStats(userId, nicheId)
       .then(overview => {
         metricsCache.set(cacheKey, overview);
         return overview;
@@ -269,13 +282,15 @@ async function getOverviewForDetail(userId?: number | null): Promise<OverviewSta
 export async function getChannelDetailStats(
   channelId: number,
   period: '24h' | '7d' | '30d' = '7d',
-  userId?: number | null
+  userId?: number | null,
+  nicheId?: number | null,
+  nicheName?: string | null,
 ): Promise<ChannelDetailStats | null> {
   const now = new Date();
-  const channel = await calculateChannelMetrics(channelId, now, userId);
+  const channel = await calculateChannelMetrics(channelId, now, userId, nicheId);
   if (!channel) return null;
 
-  const overview = await getOverviewForDetail(userId);
+  const overview = await getOverviewForDetail(userId, nicheId);
   const overviewChannel = overview.channels.find(c => c.id === channelId)
     ?? (overview.myChannel?.id === channelId ? overview.myChannel : null);
   if (overviewChannel) {
@@ -285,9 +300,9 @@ export async function getChannelDetailStats(
     channel.fraudSignals = overviewChannel.fraudSignals;
   }
 
-  const myChannelRecord = overview.myChannel ?? await findUserMyChannel(userId);
+  const myChannelRecord = overview.myChannel ?? await findUserMyChannel(userId, nicheId);
   const myChannel = overview.myChannel ?? (myChannelRecord
-    ? await calculateChannelMetrics(myChannelRecord.id, now, userId)
+    ? await calculateChannelMetrics(myChannelRecord.id, now, userId, nicheId)
     : null);
 
   let periodDuration = MS_7D;
@@ -548,7 +563,7 @@ export async function getChannelDetailStats(
 
   return {
     channel,
-    nicheBenchmark: calculateNicheBenchmarks(overview.channels, channelId),
+    nicheBenchmark: calculateNicheBenchmarks(overview.channels, channelId, nicheName),
     myChannel,
     period,
     scoreBreakdown,

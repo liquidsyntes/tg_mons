@@ -4,6 +4,7 @@ import { logger } from '@/lib/logger';
 import { prisma } from '@/lib/prisma';
 import { runDailyDigestIfDue } from '@/lib/digest';
 import type { AddChannelCommandResult } from '@/lib/telegram-bot-commands';
+import { ensureDefaultNicheForUser, resolveUserNicheContext } from '@/lib/user-niches';
 import cron, { type ScheduledTask } from 'node-cron';
 import dotenv from 'dotenv';
 import type { Server } from 'node:http';
@@ -64,10 +65,18 @@ async function addChannelFromBotCommand(
         });
       }
       if (userId != null) {
+        const ctx = await resolveUserNicheContext(userId);
+        const targetNiche = ctx.niche ?? (await ensureDefaultNicheForUser(userId));
         await prisma.userChannel.upsert({
-          where: { userId_channelId: { userId, channelId: existing.id } },
+          where: { nicheId_channelId: { nicheId: targetNiche.id, channelId: existing.id } },
           update: { isActive: true },
-          create: { userId, channelId: existing.id, isActive: true },
+          create: {
+            userId,
+            nicheId: targetNiche.id,
+            channelId: existing.id,
+            isActive: true,
+            niche: targetNiche.defaultCpmCategory,
+          },
         });
       }
       await invalidateWebCacheBestEffort();
@@ -98,10 +107,18 @@ async function addChannelFromBotCommand(
     });
 
     if (userId != null) {
+      const ctx = await resolveUserNicheContext(userId);
+      const targetNiche = ctx.niche ?? (await ensureDefaultNicheForUser(userId));
       await prisma.userChannel.upsert({
-        where: { userId_channelId: { userId, channelId: addedChannel.id } },
+        where: { nicheId_channelId: { nicheId: targetNiche.id, channelId: addedChannel.id } },
         update: { isActive: true },
-        create: { userId, channelId: addedChannel.id, isActive: true },
+        create: {
+          userId,
+          nicheId: targetNiche.id,
+          channelId: addedChannel.id,
+          isActive: true,
+          niche: targetNiche.defaultCpmCategory,
+        },
       });
     }
 

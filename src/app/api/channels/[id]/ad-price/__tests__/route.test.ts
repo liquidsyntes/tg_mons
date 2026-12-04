@@ -1,8 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { NextRequest, NextResponse } from 'next/server';
 
-const mocks = vi.hoisted(() => ({ auth: vi.fn(), findUnique: vi.fn(), update: vi.fn(), estimate: vi.fn(), source: vi.fn() }));
+const mocks = vi.hoisted(() => ({ auth: vi.fn(), findUnique: vi.fn(), update: vi.fn(), estimate: vi.fn(), source: vi.fn(), resolveRequestNiche: vi.fn() }));
 vi.mock('@/lib/auth', () => ({ verifyBearerToken: mocks.auth }));
+vi.mock('@/lib/user-niches', () => ({ resolveRequestNiche: mocks.resolveRequestNiche }));
 vi.mock('@/lib/prisma', () => ({ prisma: { userChannel: { findUnique: mocks.findUnique, update: mocks.update } } }));
 vi.mock('@/lib/pricing', () => ({ estimateAdPrice: mocks.estimate, priceSource: mocks.source }));
 vi.mock('@/lib/logger', () => ({ logger: { error: vi.fn() } }));
@@ -19,7 +20,8 @@ function request(method: 'GET' | 'PATCH', body?: unknown): NextRequest {
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.auth.mockResolvedValue({ authorized: true, userId: 3 });
-  mocks.findUnique.mockResolvedValue({ id: 12 });
+  mocks.resolveRequestNiche.mockResolvedValue({ userId: 3, nicheId: 11, niche: { id: 11 } });
+  mocks.findUnique.mockResolvedValue({ id: 12, userId: 3 });
   mocks.update.mockResolvedValue({ customAdPriceUah: 800, customCpmUah: 300 });
   mocks.estimate.mockResolvedValue({ estimatedPricePerPost: 800, priceSource: 'custom_price' });
   mocks.source.mockReturnValue('custom_price');
@@ -37,7 +39,7 @@ describe('/api/channels/:id/ad-price', () => {
   it('reads the price only in the requesting users context', async () => {
     const response = await GET(request('GET'), context);
     expect(response.status).toBe(200);
-    expect(mocks.estimate).toHaveBeenCalledWith(7, 3);
+    expect(mocks.estimate).toHaveBeenCalledWith(7, 3, 11);
     expect(await response.json()).toMatchObject({ priceSource: 'custom_price', canEdit: true });
     mocks.estimate.mockResolvedValueOnce(null);
     expect((await GET(request('GET'), context)).status).toBe(404);
@@ -47,7 +49,7 @@ describe('/api/channels/:id/ad-price', () => {
     const response = await PATCH(request('PATCH', { customAdPriceUah: 800, customCpmUah: 300 }), context);
     expect(response.status).toBe(200);
     expect(mocks.update).toHaveBeenCalledWith({
-      where: { userId_channelId: { userId: 3, channelId: 7 } },
+      where: { nicheId_channelId: { nicheId: 11, channelId: 7 } },
       data: { customAdPriceUah: 800, customCpmUah: 300 },
       select: { customAdPriceUah: true, customCpmUah: true },
     });

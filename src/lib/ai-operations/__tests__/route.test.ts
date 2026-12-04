@@ -2,7 +2,7 @@ import {it,expect,vi,beforeEach} from 'vitest';
 import {NextRequest,NextResponse} from 'next/server';
 const mocks=vi.hoisted(()=>({auth:vi.fn(),channel:vi.fn(),channels:vi.fn(),report:vi.fn(),postDraftFindFirst:vi.fn(),postCount:vi.fn(),reserve:vi.fn(),update:vi.fn(),count:vi.fn()}));
 vi.mock('@/lib/auth',()=>({verifyBearerToken:mocks.auth}));
-vi.mock('@/lib/prisma',()=>({prisma:{userChannel:{findUnique:mocks.channel,findMany:mocks.channels},aiReport:{findFirst:mocks.report},postDraft:{findFirst:mocks.postDraftFindFirst},post:{count:mocks.postCount},aiOperation:{updateMany:mocks.update},aiProviderCall:{count:mocks.count}}}));
+vi.mock('@/lib/prisma',()=>({prisma:{userChannel:{findFirst:mocks.channel,findMany:mocks.channels},aiReport:{findFirst:mocks.report},postDraft:{findFirst:mocks.postDraftFindFirst},post:{count:mocks.postCount},aiOperation:{updateMany:mocks.update},aiProviderCall:{count:mocks.count}}}));
 vi.mock('../store',async original=>({...await original<typeof import('../store')>(),reserveOperation:mocks.reserve}));
 import {withAiOperation} from '../route';
 beforeEach(()=>{vi.clearAllMocks();mocks.auth.mockResolvedValue({authorized:true,userId:1,role:'USER'});mocks.channel.mockResolvedValue({});mocks.channels.mockResolvedValue([{channelId:1,isActive:true,isMine:false}]);mocks.postCount.mockResolvedValue(0);mocks.count.mockResolvedValue(0);mocks.update.mockResolvedValue({count:1});});

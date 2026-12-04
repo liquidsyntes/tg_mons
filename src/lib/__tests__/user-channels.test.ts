@@ -22,7 +22,7 @@ const channel = (id: number, overrides: Record<string, unknown> = {}) => ({
 });
 
 const subscription = (id: number, overrides: Record<string, unknown> = {}) => ({
-  id, userId: 7, channelId: id, isMine: true, isFavorite: true, niche: 'personal',
+  id, userId: 7, nicheId: 11, channelId: id, isMine: true, isFavorite: true, niche: 'personal',
   tags: ['one'], isActive: true, customAdPriceUah: 1200, customCpmUah: 90,
   createdAt: new Date('2026-10-02T00:00:00Z'), ...overrides,
 });
@@ -39,18 +39,27 @@ beforeEach(() => {
 
 describe('user channel access', () => {
   it('merges personal fields and prices for a subscribed channel', async () => {
-    const result = await resolveUserChannel(1, 7);
+    const result = await resolveUserChannel(1, 7, 11);
     expect(result).toMatchObject({
-      id: 1, niche: 'personal', tags: ['one'], isMine: true, isFavorite: true,
+      id: 1, nicheId: 11, niche: 'personal', tags: ['one'], isMine: true, isFavorite: true,
       isActive: true, customAdPriceUah: 1200, customCpmUah: 90,
     });
-    expect(db.subscriptionFindUnique).toHaveBeenCalledWith({ where: { userId_channelId: { userId: 7, channelId: 1 } } });
+    expect(db.subscriptionFindUnique).toHaveBeenCalledWith({ where: { nicheId_channelId: { nicheId: 11, channelId: 1 } } });
+
+    const fallback = await resolveUserChannel(1, 7);
+    expect(fallback).toMatchObject({ id: 1, nicheId: 11 });
+    expect(db.subscriptionFindFirst).toHaveBeenCalledWith({
+      where: { userId: 7, channelId: 1 },
+      orderBy: [{ isActive: 'desc' }, { isMine: 'desc' }, { id: 'asc' }],
+    });
   });
 
   it('denies a user without a subscription without exposing the global channel', async () => {
     db.subscriptionFindUnique.mockResolvedValue(null);
+    db.subscriptionFindFirst.mockResolvedValue(null);
     db.subscriptionFindMany.mockResolvedValue([]);
     expect(await resolveUserChannel(1, 7)).toBeNull();
+    expect(await resolveUserChannel(1, 7, 11)).toBeNull();
     expect(await listUserChannels(7)).toEqual([]);
     expect(db.channelFindMany).not.toHaveBeenCalled();
   });
@@ -67,11 +76,11 @@ describe('user channel access', () => {
     db.subscriptionFindMany.mockResolvedValue([
       { ...subscription(1), channel: channel(1, { isActive: false }) },
     ]);
-    expect(await listUserChannels(7, { onlyActive: true, excludeMine: true })).toMatchObject([
-      { id: 1, isActive: false, niche: 'personal', tags: ['one'] },
+    expect(await listUserChannels(7, { onlyActive: true, excludeMine: true, nicheId: 11 })).toMatchObject([
+      { id: 1, isActive: false, nicheId: 11, niche: 'personal', tags: ['one'] },
     ]);
     expect(db.subscriptionFindMany).toHaveBeenCalledWith(expect.objectContaining({
-      where: { userId: 7, isActive: true, isMine: false, channel: { isActive: true } },
+      where: { userId: 7, nicheId: 11, isActive: true, isMine: false, channel: { isActive: true } },
     }));
     await listUserChannels(null, { onlyActive: true, excludeMine: true });
     expect(db.channelFindMany).toHaveBeenCalledWith(expect.objectContaining({
@@ -80,8 +89,10 @@ describe('user channel access', () => {
   });
 
   it('finds the personal or global My Channel', async () => {
-    expect(await findUserMyChannel(7)).toMatchObject({ id: 1, niche: 'personal', isMine: true });
-    expect(db.subscriptionFindFirst).toHaveBeenCalledWith(expect.objectContaining({ where: { userId: 7, isMine: true } }));
+    expect(await findUserMyChannel(7, 11)).toMatchObject({ id: 1, nicheId: 11, niche: 'personal', isMine: true });
+    expect(db.subscriptionFindFirst).toHaveBeenCalledWith(expect.objectContaining({
+      where: { userId: 7, nicheId: 11, isMine: true },
+    }));
     expect(await findUserMyChannel(null)).toMatchObject({ id: 1, isMine: true });
     db.subscriptionFindFirst.mockResolvedValue(null);
     expect(await findUserMyChannel(7)).toBeNull();

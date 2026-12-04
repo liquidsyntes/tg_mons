@@ -5,6 +5,7 @@ import { isClearlyEventDigest } from '../events/digest';
 import { isSameEvent } from '../events/matching';
 import { calculateChannelMetrics } from '../metrics';
 import { runFraudAudit } from '../fraudDetector';
+import { ensureDefaultNicheForUser, resolveUserNicheContext } from '../user-niches';
 import {
   deliverDraftPreviewToPrivateChat,
   isStrictPrivateTelegramChatId,
@@ -255,8 +256,8 @@ export async function defaultFindChannelCardData(
 
   let isTrackedByUser = true;
   if (userId != null) {
-    const sub = await prisma.userChannel.findUnique({
-      where: { userId_channelId: { userId, channelId: channel.id } },
+    const sub = await prisma.userChannel.findFirst({
+      where: { userId, channelId: channel.id, isActive: true },
       select: { isActive: true },
     });
     isTrackedByUser = Boolean(sub && sub.isActive);
@@ -332,10 +333,18 @@ export async function defaultAddChannel(target: string, userId: number | null): 
       });
     }
     if (userId != null) {
+      const ctx = await resolveUserNicheContext(userId);
+      const targetNiche = ctx.niche ?? (await ensureDefaultNicheForUser(userId));
       await prisma.userChannel.upsert({
-        where: { userId_channelId: { userId, channelId: existing.id } },
+        where: { nicheId_channelId: { nicheId: targetNiche.id, channelId: existing.id } },
         update: { isActive: true },
-        create: { userId, channelId: existing.id, isActive: true },
+        create: {
+          userId,
+          nicheId: targetNiche.id,
+          channelId: existing.id,
+          isActive: true,
+          niche: targetNiche.defaultCpmCategory,
+        },
       });
     }
     return {

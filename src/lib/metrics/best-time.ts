@@ -4,7 +4,10 @@ import type { BestTimeRecommendation } from '../types';
 import { getAppTimezone, getZonedDateParts } from '../timezone';
 import { listUserChannels } from '../user-channels';
 
-export async function getBestTimeRecommendation(userId?: number | null): Promise<BestTimeRecommendation | null> {
+export async function getBestTimeRecommendation(
+  userId?: number | null,
+  nicheId?: number | null,
+): Promise<BestTimeRecommendation | null> {
   const MS_DAY = 24 * 60 * 60 * 1000;
   const periodStart = new Date(Date.now() - 30 * MS_DAY);
 
@@ -12,6 +15,7 @@ export async function getBestTimeRecommendation(userId?: number | null): Promise
     onlyActive: true,
     excludeMine: true,
     withLatestSnapshot: true,
+    ...(nicheId != null ? { nicheId } : {}),
   });
   const compIds = competitorChannels.map(c => c.id);
 

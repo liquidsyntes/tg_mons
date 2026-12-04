@@ -1186,3 +1186,38 @@ export interface PostStudioTransformAiResult {
   hooks: string[];
   ctas: string[];
 }
+
+export type NicheColor = 'cyan' | 'emerald' | 'amber' | 'violet' | 'rose' | 'sky';
+
+export interface UserNicheMyChannelSummary {
+  id: number;
+  title: string;
+  username: string | null;
+  currentMembers: number | null;
+  delta7dPercent: number | null;
+}
+
+export interface UserNicheSummary {
+  id: number;
+  name: string;
+  description: string | null;
+  color: NicheColor;
+  defaultCpmCategory: string;
+  sortOrder: number;
+  totalChannels: number;
+  activeChannels: number;
+  myChannel: UserNicheMyChannelSummary | null;
+  totalSubscribers: number;
+  avgErr7d: number | null;
+  posts24h: number;
+  fraudSignals24h: number;
+  activeDraftsCount: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface NichesHubResponse {
+  niches: UserNicheSummary[];
+  activeNicheId: number | null;
+  isMasterMode?: boolean;
+}

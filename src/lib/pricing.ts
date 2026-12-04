@@ -16,6 +16,25 @@ const CPM_BENCHMARKS: Record<string, number> = {
   education: 200,
 };
 
+export const CPM_BENCHMARK_KEYS = Object.keys(CPM_BENCHMARKS) as ReadonlyArray<string>;
+
+export const NICHE_CPM_LABELS: Record<string, string> = {
+  general: 'Общая тематика (200 грн/1k)',
+  crypto: 'Криптовалюты (500 грн/1k)',
+  investments: 'Инвестиции и финансы (400 грн/1k)',
+  it: 'IT и технологии (300 грн/1k)',
+  business: 'Бизнес (300 грн/1k)',
+  marketing: 'Маркетинг и PR (250 грн/1k)',
+  news: 'Новости и медиа (100 грн/1k)',
+  entertainment: 'Развлечения (60 грн/1k)',
+  humor: 'Юмор и мемы (60 грн/1k)',
+  education: 'Образование (200 грн/1k)',
+};
+
+export function isValidCpmCategory(value: unknown): value is string {
+  return typeof value === 'string' && Object.prototype.hasOwnProperty.call(CPM_BENCHMARKS, value);
+}
+
 const DEFAULT_CPM = 150;
 
 export function getNicheCpm(niche: string): number {
@@ -47,21 +66,36 @@ export function calculatePlacementPrice(
     ? nicheEstimatedPrice : Math.round(views * cpm / 1000), source, cpm };
 }
 
-export async function estimateAdPrice(channelId: number, userId: number | null = null): Promise<AdPriceResult | null> {
+export async function estimateAdPrice(
+  channelId: number,
+  userId: number | null = null,
+  nicheId?: number | null,
+): Promise<AdPriceResult | null> {
   let niche: string;
   let overrides: PriceOverrides = {};
   if (userId === null) {
     const channel = await prisma.channel.findUnique({ where: { id: channelId }, select: { niche: true } });
     if (!channel) return null;
     niche = channel.niche;
-  } else {
+  } else if (nicheId != null && typeof prisma.userChannel?.findUnique === 'function') {
     const subscription = await prisma.userChannel.findUnique({
-      where: { userId_channelId: { userId, channelId } },
+      where: { nicheId_channelId: { nicheId, channelId } },
+      select: { userId: true, niche: true, customAdPriceUah: true, customCpmUah: true },
+    });
+    if (!subscription || subscription.userId !== userId) return null;
+    niche = subscription.niche;
+    overrides = subscription;
+  } else if (typeof prisma.userChannel?.findFirst === 'function') {
+    const subscription = await prisma.userChannel.findFirst({
+      where: { userId, channelId, ...(nicheId != null ? { nicheId } : {}) },
+      orderBy: [{ isActive: 'desc' }, { id: 'asc' }],
       select: { niche: true, customAdPriceUah: true, customCpmUah: true },
     });
     if (!subscription) return null;
     niche = subscription.niche;
     overrides = subscription;
+  } else {
+    return null;
   }
 
   const source = priceSource(overrides);

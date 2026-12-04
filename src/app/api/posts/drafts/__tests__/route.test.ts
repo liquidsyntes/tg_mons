@@ -13,9 +13,14 @@ const mockLoadDraftPublicationResults = vi.hoisted(() => vi.fn());
 const mockGetBestTimeRecommendation = vi.hoisted(() => vi.fn());
 const mockLoadMyChannelVoiceProfile = vi.hoisted(() => vi.fn());
 const mockCacheInvalidate = vi.hoisted(() => vi.fn());
+const mockResolveRequestNiche = vi.hoisted(() => vi.fn());
 
 vi.mock('@/lib/auth', () => ({
   verifyBearerToken: mockVerifyBearerToken,
+}));
+
+vi.mock('@/lib/user-niches', () => ({
+  resolveRequestNiche: mockResolveRequestNiche,
 }));
 
 vi.mock('@/lib/cache', () => ({
@@ -86,6 +91,7 @@ describe('/api/posts/drafts', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mockVerifyBearerToken.mockResolvedValue({ authorized: true, userId: 5 });
+    mockResolveRequestNiche.mockResolvedValue({ userId: 5, nicheId: 1, niche: { id: 1, defaultCpmCategory: 'general' } });
     mockFindUserMyChannel.mockResolvedValue({ id: 3, title: 'Мой канал', username: 'mych', lastCollectedAt: null });
     mockGetBestTimeRecommendation.mockResolvedValue(null);
     mockLoadMyChannelVoiceProfile.mockResolvedValue(null);
@@ -164,6 +170,7 @@ describe('/api/posts/drafts', () => {
       expect.objectContaining({
         data: expect.objectContaining({
           userId: 5,
+          nicheId: 1,
           targetChannelId: 3,
           targetFormat: 'media',
           references: undefined,

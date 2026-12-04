@@ -7,9 +7,11 @@ const mocks = vi.hoisted(() => ({
   channels: vi.fn(),
   createMany: vi.fn(),
   invalidate: vi.fn(),
+  resolveRequestNiche: vi.fn(),
 }));
 
 vi.mock('@/lib/auth', () => ({ verifyBearerToken: mocks.verify }));
+vi.mock('@/lib/user-niches', () => ({ resolveRequestNiche: mocks.resolveRequestNiche }));
 vi.mock('@/lib/prisma', () => ({ prisma: {
   userChannel: { findMany: mocks.subscriptions, createMany: mocks.createMany },
   channel: { findMany: mocks.channels },
@@ -33,6 +35,11 @@ describe('channel list transfer', () => {
     vi.clearAllMocks();
     process.env.COLLECT_API_TOKEN = 'test-only-channel-list-key';
     mocks.verify.mockResolvedValue({ authorized: true, userId: 1, role: 'ADMIN' });
+    mocks.resolveRequestNiche.mockResolvedValue({
+      userId: 1,
+      nicheId: 15,
+      niche: { id: 15, defaultCpmCategory: 'general' },
+    });
     mocks.subscriptions.mockResolvedValue([{ channelId: 3 }, { channelId: 7 }]);
     mocks.channels.mockResolvedValue([{ id: 3 }, { id: 7 }]);
     mocks.createMany.mockResolvedValue({ count: 2 });
@@ -47,16 +54,24 @@ describe('channel list transfer', () => {
     expect(exported.status).toBe(200);
     expect(exported.headers.get('content-disposition')).toContain('attachment');
     expect(mocks.subscriptions).toHaveBeenCalledWith({
-      where: { userId: 1 },
+      where: { userId: 1, nicheId: 15 },
       select: { channelId: true }, orderBy: { channelId: 'asc' },
     });
     const file = await exported.text();
     mocks.verify.mockResolvedValue({ authorized: true, userId: 2, role: 'USER' });
+    mocks.resolveRequestNiche.mockResolvedValue({
+      userId: 2,
+      nicheId: 25,
+      niche: { id: 25, defaultCpmCategory: 'crypto' },
+    });
     const imported = await POST(postRequest(file));
     expect(imported.status).toBe(200);
     expect(await imported.json()).toEqual({ added: 2, alreadyPresent: 0 });
     expect(mocks.createMany).toHaveBeenCalledWith({
-      data: [{ userId: 2, channelId: 3, isMine: false }, { userId: 2, channelId: 7, isMine: false }],
+      data: [
+        { userId: 2, nicheId: 25, channelId: 3, isMine: false, niche: 'crypto' },
+        { userId: 2, nicheId: 25, channelId: 7, isMine: false, niche: 'crypto' },
+      ],
       skipDuplicates: true,
     });
   });
