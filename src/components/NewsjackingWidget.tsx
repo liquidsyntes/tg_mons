@@ -10,6 +10,7 @@ import type {
 import { NewsjackingClusterCard } from './newsjacking/NewsjackingClusterCard';
 import { NewsjackingSpeedTable } from './newsjacking/NewsjackingSpeedTable';
 import { formatDelayRu } from './newsjacking/newsjacking-ui';
+import { useNiche } from '@/components/niches/NicheContext';
 
 export { formatDelayRu };
 
@@ -32,6 +33,8 @@ export function NewsjackingWidget({
   defaultHours = 48,
 }: NewsjackingWidgetProps) {
   const widgetId = useId();
+  const { activeNicheId } = useNiche();
+  const [nicheReloadTick, setNicheReloadTick] = useState(0);
   const [hours, setHours] = useState<NewsjackingWindowHours>(defaultHours);
   const [selectedTag, setSelectedTag] = useState<string>(initialTag);
   const [activeTab, setActiveTab] = useState<NewsjackingTab>('topics');
@@ -71,10 +74,22 @@ export function NewsjackingWidget({
   }, [hours, selectedTag, initialNiche]);
 
   useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const handleNicheChanged = () => {
+      setSelectedTag(initialTag);
+      setOnlyUncovered(false);
+      setShowAll(false);
+      setNicheReloadTick((tick) => tick + 1);
+    };
+    window.addEventListener('tgmon:niche-changed', handleNicheChanged);
+    return () => window.removeEventListener('tgmon:niche-changed', handleNicheChanged);
+  }, [initialTag]);
+
+  useEffect(() => {
     const controller = new AbortController();
     void loadData(controller.signal);
     return () => controller.abort();
-  }, [loadData]);
+  }, [loadData, activeNicheId, nicheReloadTick]);
 
   const clusters = useMemo(
     () => (Array.isArray(data?.clusters) ? data.clusters : []),

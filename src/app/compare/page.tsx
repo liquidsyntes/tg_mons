@@ -15,6 +15,7 @@ import {
   type TagBenchmarkProfileResult,
 } from '@/lib/compare';
 import type { ChannelDetailStats, ChannelMetrics } from '@/lib/types';
+import { useNiche } from '@/components/niches/NicheContext';
 
 interface CompareData {
   a: ChannelDetailStats;
@@ -50,6 +51,8 @@ function buildCompareApiUrl(
 function ComparePage() {
   const searchParams = useSearchParams();
   const router = useRouter();
+  const { activeNicheId } = useNiche();
+  const [nicheReloadTick, setNicheReloadTick] = useState(0);
   const idsParam = searchParams.get('ids');
   const aId = searchParams.get('a');
   const bId = searchParams.get('b');
@@ -79,7 +82,29 @@ function ComparePage() {
       .then((r) => r.json())
       .then((list) => setChannels(Array.isArray(list) ? list : []))
       .catch(console.error);
-  }, []);
+  }, [activeNicheId, nicheReloadTick]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const handleNicheChanged = () => {
+      setSelectedIds(['', '']);
+      setUseBenchmark(false);
+      setBenchmarkTag('');
+      setData(null);
+      setError(null);
+      setNicheReloadTick((tick) => tick + 1);
+      if (idsParam || aId || bId || benchmarkParam) {
+        const routerWithReplace = router as { replace?: (href: string) => void; push: (href: string) => void };
+        if (typeof routerWithReplace.replace === 'function') {
+          routerWithReplace.replace('/compare');
+        } else {
+          routerWithReplace.push('/compare');
+        }
+      }
+    };
+    window.addEventListener('tgmon:niche-changed', handleNicheChanged);
+    return () => window.removeEventListener('tgmon:niche-changed', handleNicheChanged);
+  }, [idsParam, aId, bId, benchmarkParam, router]);
 
   useEffect(() => {
     if (idsParam) {

@@ -13,11 +13,12 @@ class ResizeObserverMock {
 const navigationState = vi.hoisted(() => ({
   params: new URLSearchParams(),
   push: vi.fn(),
+  replace: vi.fn(),
 }));
 
 vi.mock('next/navigation', () => ({
   useSearchParams: () => navigationState.params,
-  useRouter: () => ({ push: navigationState.push }),
+  useRouter: () => ({ push: navigationState.push, replace: navigationState.replace }),
   usePathname: () => '/compare',
 }));
 
@@ -112,6 +113,7 @@ afterEach(() => {
   cleanup();
   navigationState.params = new URLSearchParams();
   navigationState.push.mockReset();
+  navigationState.replace.mockReset();
   vi.unstubAllGlobals();
 });
 
@@ -237,5 +239,46 @@ describe('ComparePage', () => {
     render(React.createElement(ComparePageWrapper));
 
     expect(await screen.findByText('Ошибка загрузки данных')).toBeDefined();
+  });
+
+  it('clears selected comparison state and reloads /api/channels on tgmon:niche-changed', async () => {
+    navigationState.params = new URLSearchParams('a=1&b=2');
+    const channelA = buildChannelMetrics({ id: 1, title: 'Альфа Канал' });
+    const channelB = buildChannelMetrics({ id: 2, title: 'Бета Канал' });
+    const channelC = buildChannelMetrics({ id: 3, title: 'Кофе Канал' });
+    const comparePayload = {
+      a: buildDetailStats(channelA),
+      b: buildDetailStats(channelB),
+      period: '7d',
+    };
+
+    let channelsFetchCount = 0;
+    const fetchMock = vi.fn((input: string | URL | Request) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url === '/api/channels') {
+        channelsFetchCount += 1;
+        return Promise.resolve({
+          ok: true,
+          json: async () => (channelsFetchCount === 1 ? [channelA, channelB] : [channelC]),
+        });
+      }
+      if (url.startsWith('/api/stats/compare')) {
+        return Promise.resolve({ ok: true, json: async () => comparePayload });
+      }
+      return Promise.reject(new Error(`Unexpected URL: ${url}`));
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    render(React.createElement(ComparePageWrapper));
+    expect(await screen.findByRole('heading', { name: 'Альфа Канал' })).toBeDefined();
+
+    window.dispatchEvent(new CustomEvent('tgmon:niche-changed', { detail: { nicheId: 2 } }));
+
+    await waitFor(() => {
+      expect(channelsFetchCount).toBe(2);
+      expect(navigationState.replace).toHaveBeenCalledWith('/compare');
+      expect(screen.queryByRole('heading', { name: 'Альфа Канал' })).toBeNull();
+      expect(screen.getByText('Выберите два канала для сравнения')).toBeDefined();
+    });
   });
 });

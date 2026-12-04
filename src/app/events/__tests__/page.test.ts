@@ -204,4 +204,31 @@ describe('events page inline status banners and error handling', () => {
     expect(await screen.findByText('Восстановленное событие')).toBeDefined();
     expect(screen.queryByRole('alert')).toBeNull();
   });
+
+  it('reloads events on tgmon:niche-changed event', async () => {
+    const todayIso = new Date().toISOString();
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          events: [{ id: 1, title: 'Событие первой ниши', date: todayIso, timeStr: null, organizer: null, prices: [], mentions: [] }],
+        }),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          events: [{ id: 2, title: 'Событие второй ниши', date: todayIso, timeStr: null, organizer: null, prices: [], mentions: [] }],
+        }),
+      });
+    vi.stubGlobal('fetch', fetchMock);
+
+    render(React.createElement(EventsPage));
+    expect(await screen.findByText('Событие первой ниши')).toBeDefined();
+
+    window.dispatchEvent(new CustomEvent('tgmon:niche-changed', { detail: { nicheId: 2 } }));
+
+    expect(await screen.findByText('Событие второй ниши')).toBeDefined();
+    expect(screen.queryByText('Событие первой ниши')).toBeNull();
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
 });

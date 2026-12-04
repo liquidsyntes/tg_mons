@@ -28,6 +28,7 @@ import { ContentPlanBoard, type ContentPlanBoardPatchPayload } from '@/component
 import { AdRetentionBadge } from '@/components/AdRetentionBadge';
 import { NewsjackingWidget } from '@/components/NewsjackingWidget';
 import { isDeletedRetentionFormat } from '@/lib/adReach';
+import { useNiche } from '@/components/niches/NicheContext';
 
 type SortBy = 'publishedAt' | 'views' | 'er' | 'err' | 'forwards';
 
@@ -75,6 +76,8 @@ function toSearchPost(item: AdCreativePostItem): SearchPost {
 }
 
 export default function PostsPage() {
+  const { activeNiche, activeNicheId } = useNiche();
+  const [nicheReloadTick, setNicheReloadTick] = useState(0);
   const [q, setQ] = useState('');
   const [search, setSearch] = useState('');
   const [onlyAds, setOnlyAds] = useState(false);
@@ -259,7 +262,22 @@ export default function PostsPage() {
       })
       .finally(() => { if (version === requestVersion.current) setLoading(false); });
     return () => controller.abort();
-  }, [searchUrl, isUrlHydrated]);
+  }, [searchUrl, isUrlHydrated, activeNicheId, nicheReloadTick]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const handleNicheChanged = () => {
+      setNiche('');
+      setTag('');
+      setChannelId('');
+      setAdvertiserUsername('');
+      setActiveClusterId(null);
+      setSelectedPost(null);
+      setNicheReloadTick(tick => tick + 1);
+    };
+    window.addEventListener('tgmon:niche-changed', handleNicheChanged);
+    return () => window.removeEventListener('tgmon:niche-changed', handleNicheChanged);
+  }, []);
 
   const hasActiveFilters = Boolean(
     q.trim() ||
@@ -407,7 +425,11 @@ export default function PostsPage() {
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h1 className="text-2xl font-bold text-white flex items-center gap-2"><FileSearch className="w-6 h-6 text-accent" /><span>Поиск и креативы</span><HelpPopover sectionId="posts-search" /></h1>
-            <p className="mt-1 text-sm text-slate-400">Публикации из отслеживаемых вами каналов.</p>
+            <p className="mt-1 text-sm text-slate-400">
+              {activeNiche
+                ? `Публикации и студия постов в нише «${activeNiche.name}».`
+                : 'Публикации из отслеживаемых вами каналов.'}
+            </p>
           </div>
           <div className="flex items-center gap-2">
             <button

@@ -5,6 +5,7 @@ import Link from 'next/link';
 import type { TopAdvertiser, TopAdvertisersResponse } from '@/lib/types';
 import { HelpPopover } from '@/components/help/HelpPopover';
 import { formatNumber } from '@/lib/utils';
+import { useNiche } from '@/components/niches/NicheContext';
 
 interface TopAdvertisersPanelProps {
   niche: string;
@@ -52,9 +53,18 @@ function AdvertiserCard({ advertiser, selected, onSelect }: {
 }
 
 export function TopAdvertisersPanel({ niche, days, selectedUsername, onDaysChange, onSelect }: TopAdvertisersPanelProps) {
+  const { activeNicheId } = useNiche();
+  const [nicheReloadTick, setNicheReloadTick] = useState(0);
   const [advertisers, setAdvertisers] = useState<TopAdvertiser[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const handleNicheChanged = () => setNicheReloadTick(tick => tick + 1);
+    window.addEventListener('tgmon:niche-changed', handleNicheChanged);
+    return () => window.removeEventListener('tgmon:niche-changed', handleNicheChanged);
+  }, []);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -73,7 +83,7 @@ export function TopAdvertisersPanel({ niche, days, selectedUsername, onDaysChang
       })
       .finally(() => { if (!controller.signal.aborted) setLoading(false); });
     return () => controller.abort();
-  }, [days, niche]);
+  }, [days, niche, activeNicheId, nicheReloadTick]);
 
   return <section className="rounded-2xl border border-border bg-surface p-5 space-y-4" aria-label="Топ рекламодателей">
     <div className="flex flex-wrap items-center justify-between gap-3">

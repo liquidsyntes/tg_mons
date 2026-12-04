@@ -1,7 +1,7 @@
 'use client';
 import { aiRequest } from '@/lib/ai-request';
 
-import React, { useEffect, useState, useMemo } from 'react';
+import React, { useCallback, useEffect, useState, useMemo } from 'react';
 import { AlertCircle, Calendar as CalendarIcon, CheckCircle2, Loader2, RefreshCw, ScanSearch, Search, X } from 'lucide-react';
 import { ru } from 'date-fns/locale';
 import { DayPicker } from 'react-day-picker';
@@ -10,6 +10,7 @@ import { EventCard, type EventCardData } from '@/components/events/EventCard';
 import { Header } from '@/components/Header';
 import { HelpPopover } from '@/components/help/HelpPopover';
 import { filterEvents, type EventDatePreset } from '@/lib/events/calendar';
+import { useNiche } from '@/components/niches/NicheContext';
 
 const DATE_PRESETS: Array<{ id: EventDatePreset; label: string }> = [
   { id: 'month', label: 'В этом месяце' },
@@ -20,6 +21,7 @@ const DATE_PRESETS: Array<{ id: EventDatePreset; label: string }> = [
 ];
 
 export default function EventsPage() {
+  const { activeNiche, activeNicheId } = useNiche();
   const [events, setEvents] = useState<EventCardData[]>([]);
   const [loading, setLoading] = useState(true);
   const [scanning, setScanning] = useState(false);
@@ -31,7 +33,7 @@ export default function EventsPage() {
   const [searchQuery, setSearchQuery] = useState('');
   const [freeOnly, setFreeOnly] = useState(false);
   
-  const fetchEvents = async () => {
+  const fetchEvents = useCallback(async () => {
     setLoading(true);
     setLoadError(null);
     try {
@@ -47,11 +49,21 @@ export default function EventsPage() {
     } finally {
       setLoading(false);
     }
-  };
+  }, []);
 
   useEffect(() => {
-    fetchEvents();
-  }, []);
+    void fetchEvents();
+  }, [fetchEvents, activeNicheId]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const handleNicheChanged = () => {
+      setStatusBanner(null);
+      void fetchEvents();
+    };
+    window.addEventListener('tgmon:niche-changed', handleNicheChanged);
+    return () => window.removeEventListener('tgmon:niche-changed', handleNicheChanged);
+  }, [fetchEvents]);
 
   const handleScan = async () => {
     if (!confirm('Запустить глубокое сканирование постов? Это может занять несколько минут.')) return;
@@ -130,7 +142,9 @@ export default function EventsPage() {
               <HelpPopover sectionId="events-calendar" />
             </h1>
             <p className="text-sm text-slate-400 mt-1">
-              Анонсы мероприятий, автоматически найденные в постах каналов.
+              {activeNiche
+                ? `Анонсы мероприятий по каналам ниши «${activeNiche.name}».`
+                : 'Анонсы мероприятий, автоматически найденные в постах каналов.'}
             </p>
           </div>
           <div className="flex shrink-0 items-center justify-between gap-4 border-t border-border pt-4 sm:justify-end sm:border-l sm:border-t-0 sm:pl-6 sm:pt-0">

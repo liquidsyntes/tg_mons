@@ -1,8 +1,9 @@
 'use client';
 
-import { useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { Bell, Plus, Trash2 } from 'lucide-react';
 import { HelpPopover } from '@/components/help/HelpPopover';
+import { useNiche } from '@/components/niches/NicheContext';
 
 interface AlertRuleView {
   id: number;
@@ -46,6 +47,7 @@ async function readResponse<T>(response: Response, fallback: string): Promise<T>
 }
 
 export function AlertRulesSettings() {
+  const { activeNiche, activeNicheId } = useNiche();
   const [rules, setRules] = useState<AlertRuleView[]>([]);
   const [channels, setChannels] = useState<AlertChannelOption[]>([]);
   const [metrics, setMetrics] = useState<AlertMetricOption[]>([]);
@@ -61,18 +63,37 @@ export function AlertRulesSettings() {
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
 
-  useEffect(() => {
-    fetch('/api/alerts')
-      .then(response => readResponse<AlertListResponse>(response, 'Не удалось загрузить правила'))
-      .then(data => {
-        setRules(data.rules);
-        setChannels(data.channels);
-        setMetrics(data.metrics);
-        setDeliveryConfigured(data.deliveryConfigured);
-      })
-      .catch(reason => setError(reason instanceof Error ? reason.message : 'Не удалось загрузить правила'))
-      .finally(() => setLoading(false));
+  const loadAlerts = useCallback(async () => {
+    setLoading(true);
+    try {
+      const response = await fetch('/api/alerts');
+      const data = await readResponse<AlertListResponse>(response, 'Не удалось загрузить правила');
+      setRules(data.rules);
+      setChannels(data.channels);
+      setMetrics(data.metrics);
+      setDeliveryConfigured(data.deliveryConfigured);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'Не удалось загрузить правила');
+    } finally {
+      setLoading(false);
+    }
   }, []);
+
+  useEffect(() => {
+    void loadAlerts();
+  }, [loadAlerts, activeNicheId]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const handleNicheChanged = () => {
+      setChannelId('');
+      setError(null);
+      setSuccess(null);
+      void loadAlerts();
+    };
+    window.addEventListener('tgmon:niche-changed', handleNicheChanged);
+    return () => window.removeEventListener('tgmon:niche-changed', handleNicheChanged);
+  }, [loadAlerts]);
 
   async function createRule(event: FormEvent) {
     event.preventDefault();
@@ -163,7 +184,7 @@ export function AlertRulesSettings() {
             <HelpPopover sectionId="alerts-rules" />
           </div>
           <p className="text-xs text-slate-400 mt-1">
-            Пороги метрик проверяются не чаще раза в 24 часа на канал; ключевые слова и виральные посты - по каждому новому совпавшему посту.
+            {activeNiche ? `Ниша «${activeNiche.name}». ` : ''}Пороги метрик проверяются не чаще раза в 24 часа на канал; ключевые слова и виральные посты - по каждому новому совпавшему посту.
           </p>
         </div>
       </div>

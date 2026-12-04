@@ -1,18 +1,20 @@
 'use client';
 import { aiRequest } from '@/lib/ai-request';
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { Sparkles, Layers, Calendar, ChevronRight, FileText, Zap, Loader2, ListTodo, Users, Trash2, Target, BarChart3, Check } from 'lucide-react';
 import { format } from 'date-fns';
 import { ru } from 'date-fns/locale';
+import { getNicheColorTheme } from '@/components/niches/niche-theme';
 
 interface Report {
   id: number;
   type: string;
   createdAt: string;
   channel: { title: string };
+  niche?: { id: number; name: string; color: string } | null;
 }
 
 interface Props {
@@ -27,6 +29,17 @@ export function ReportsListClient({ reports }: Props) {
   const [isComparing, setIsComparing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const visibleReports = reports.filter(report => !deletedIds.includes(report.id));
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const handleNicheChanged = () => {
+      setSelectedIds([]);
+      setError(null);
+      router.refresh();
+    };
+    window.addEventListener('tgmon:niche-changed', handleNicheChanged);
+    return () => window.removeEventListener('tgmon:niche-changed', handleNicheChanged);
+  }, [router]);
 
   const toggleSelect = (id: number) => {
     setSelectedIds(prev => {
@@ -146,8 +159,15 @@ export function ReportsListClient({ reports }: Props) {
                     <h3 className="text-base font-bold text-white group-hover:text-accent transition-colors truncate">
                       {title}
                     </h3>
-                    <div className="flex items-center gap-3 mt-1 text-xs text-slate-400">
+                    <div className="flex flex-wrap items-center gap-3 mt-1 text-xs text-slate-400">
                       <span className="font-medium text-slate-300 truncate">{report.channel.title}</span>
+                      {report.niche && (
+                        <span
+                          className={`inline-flex items-center rounded-md border px-1.5 py-0.5 text-[11px] font-medium shrink-0 ${getNicheColorTheme(report.niche.color).badgeClass}`}
+                        >
+                          {report.niche.name}
+                        </span>
+                      )}
                       <span className="w-1 h-1 rounded-full bg-slate-700 shrink-0"></span>
                       <span className="flex items-center gap-1 shrink-0">
                         <Calendar className="w-3 h-3" />

@@ -495,4 +495,45 @@ describe('global post filters', () => {
     expect(screen.getByRole('button', { name: 'Добавить публикацию #701 в подборку' })).toBeDefined();
     expect(screen.getByRole('button', { name: 'В Студию по публикации #701' })).toBeDefined();
   });
+
+  it('resets niche-scoped filters and reloads search and newsjacking on tgmon:niche-changed', async () => {
+    window.history.replaceState(null, '', '/posts?niche=tech&tag=ai&channelId=7');
+    const fetchMock = vi.fn().mockImplementation(async (url: string) => ({
+      ok: true,
+      json: async () => url.includes('/api/analytics/newsjacking')
+        ? { clusters: [], speedLeaderboard: [], availableTags: [] }
+        : {
+            posts: [],
+            total: 0,
+            niches: ['tech'],
+            tags: ['ai'],
+            channels: [{ id: 7, title: 'Dev Channel', username: 'devchan', niche: 'tech' }],
+          },
+    }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    render(React.createElement(PostsPage));
+    await waitFor(() =>
+      expect(fetchMock.mock.calls.some(([url]) =>
+        String(url).includes('/api/posts/search') && String(url).includes('channelId=7'))).toBe(true),
+    );
+    const initialSearchCalls = fetchMock.mock.calls.filter(([url]) => String(url).includes('/api/posts/search')).length;
+    const initialNewsCalls = fetchMock.mock.calls.filter(([url]) => String(url).includes('/api/analytics/newsjacking')).length;
+
+    window.dispatchEvent(new CustomEvent('tgmon:niche-changed', { detail: { nicheId: 2 } }));
+
+    await waitFor(() => {
+      const searchCalls = fetchMock.mock.calls.filter(([url]) => String(url).includes('/api/posts/search'));
+      expect(searchCalls.length).toBeGreaterThan(initialSearchCalls);
+      const lastSearchUrl = String(searchCalls.at(-1)?.[0]);
+      expect(lastSearchUrl).not.toContain('channelId=');
+      expect(lastSearchUrl).not.toContain('tag=');
+      expect(lastSearchUrl).not.toContain('niche=');
+    });
+
+    await waitFor(() => {
+      const newsCalls = fetchMock.mock.calls.filter(([url]) => String(url).includes('/api/analytics/newsjacking'));
+      expect(newsCalls.length).toBeGreaterThan(initialNewsCalls);
+    });
+  });
 });

@@ -71,4 +71,26 @@ describe('ReportsListClient deletion', () => {
     expect(checkboxes[0].getAttribute('aria-checked')).toBe('false');
     expect(screen.getByText('1 / 2')).toBeDefined();
   });
+
+  it('renders niche badge when present and refreshes reports cleanly on tgmon:niche-changed', async () => {
+    const nicheReports = [
+      { ...reports[0], niche: { id: 1, name: 'Кофейни', color: 'amber' } },
+      { ...reports[1], niche: { id: 2, name: 'Техно', color: 'cyan' } },
+    ];
+    render(React.createElement(ReportsListClient, { reports: nicheReports }));
+
+    expect(screen.getByText('Кофейни')).toBeDefined();
+    expect(screen.getByText('Техно')).toBeDefined();
+
+    const checkboxes = screen.getAllByRole('checkbox');
+    fireEvent.click(checkboxes[0]);
+    expect(checkboxes[0].getAttribute('aria-checked')).toBe('true');
+
+    window.dispatchEvent(new CustomEvent('tgmon:niche-changed', { detail: { nicheId: 2 } }));
+
+    await waitFor(() => {
+      expect(router.refresh).toHaveBeenCalledOnce();
+      expect(screen.getAllByRole('checkbox')[0].getAttribute('aria-checked')).toBe('false');
+    });
+  });
 });

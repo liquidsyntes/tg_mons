@@ -43,7 +43,9 @@ export default async function ReportDetailPage({ params }: { params: Promise<{ i
     notFound();
   }
 
-  const myChannel = report.type === 'compare' ? await findUserMyChannel(session?.userId) : null;
+  const myChannel = report.type === 'compare'
+    ? await findUserMyChannel(session?.userId, report.nicheId)
+    : null;
 
   let parsedData = null;
   try {
