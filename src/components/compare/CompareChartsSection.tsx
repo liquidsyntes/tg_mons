@@ -174,6 +174,7 @@ export function CompareChartsSection({
                     </>
                   ) : (
                     <YAxis
+                      yAxisId="shared"
                       stroke="#94a3b8"
                       fontSize={11}
                       tickLine={false}
@@ -191,7 +192,7 @@ export function CompareChartsSection({
                     return (
                       <Line
                         key={participant.channel.id}
-                        yAxisId={isDualAxisAbsolute ? (idx === 0 ? 'left' : 'right') : undefined}
+                        yAxisId={isDualAxisAbsolute ? (idx === 0 ? 'left' : 'right') : 'shared'}
                         type="monotone"
                         dataKey={`ch_${participant.channel.id}`}
                         name={participant.channel.title}

@@ -1,15 +1,16 @@
 /** @vitest-environment jsdom */
 import React from 'react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { ChannelDetailStats, ChannelMetrics } from '@/lib/types';
 import { buildMultiChannelComparison, buildTagBenchmarkProfile } from '@/lib/compare';
 
-class ResizeObserverMock {
-  observe(): void {}
-  unobserve(): void {}
-  disconnect(): void {}
-}
+// jsdom не рассчитывает размеры контейнера. Сам график рендерит Recharts.
+vi.mock('recharts', async (importOriginal) => ({
+  ...await importOriginal<typeof import('recharts')>(),
+  ResponsiveContainer: ({ children }: { children: React.ReactElement<{ width: number; height: number }> }) =>
+    React.cloneElement(children, { width: 800, height: 320 }),
+}));
 
 const navigationState = vi.hoisted(() => ({
   params: new URLSearchParams(),
@@ -92,10 +93,6 @@ function buildStats(channel: ChannelMetrics): ChannelDetailStats {
   };
 }
 
-beforeEach(() => {
-  vi.stubGlobal('ResizeObserver', ResizeObserverMock);
-});
-
 afterEach(() => {
   cleanup();
   navigationState.params = new URLSearchParams();
@@ -165,7 +162,7 @@ describe('Multi-channel comparison and folder benchmark UI', () => {
     });
     vi.stubGlobal('fetch', fetchMock);
 
-    render(React.createElement(ComparePageWrapper));
+    const { container } = render(React.createElement(ComparePageWrapper));
 
     await screen.findByText('Выберите два канала для сравнения');
 
@@ -199,8 +196,12 @@ describe('Multi-channel comparison and folder benchmark UI', () => {
     expect(screen.getByText('@super_sponsor')).toBeDefined();
     expect(screen.getByText('Матрица взаимных упоминаний')).toBeDefined();
 
+    const subscriberLines = () => container.querySelector('.recharts-wrapper')?.querySelectorAll('.recharts-line');
+    expect(subscriberLines()).toHaveLength(participants.length);
+
     const relBtn = screen.getByRole('button', { name: 'Относительный рост (%)' });
     fireEvent.click(relBtn);
+    expect(subscriberLines()).toHaveLength(participants.length);
     expect(relBtn.getAttribute('aria-pressed')).toBe('true');
     expect(screen.getByText(/Относительный рост в % от первой точки выбранного периода/)).toBeDefined();
   });
