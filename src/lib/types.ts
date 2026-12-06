@@ -1222,3 +1222,18 @@ export interface NichesHubResponse {
   activeNicheId: number | null;
   isMasterMode?: boolean;
 }
+
+export type NicheChannelTransferMode = 'move' | 'copy';
+
+export interface NicheChannelTransferResult {
+  mode: NicheChannelTransferMode;
+  sourceNicheId: number;
+  targetNicheId: number;
+  targetNicheName: string;
+  requestedCount: number;
+  movedCount: number;
+  copiedCount: number;
+  mergedIntoTargetCount: number;
+  alreadyInTargetCount: number;
+  demotedMineCount: number;
+}
