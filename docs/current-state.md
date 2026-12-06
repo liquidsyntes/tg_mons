@@ -2,7 +2,7 @@
 
 Дата снимка: 2026-12-06
 
-Ветка: `feat/multi-niche-workspaces` (ответвлена от `main` на коммите `c952443`)
+Ветка: `main` (базовая ревизия: `c952443`, влита ветка `feat/multi-niche-workspaces` по коммит `35f20ed`)
 
 ## Реализовано (Итерации 1-3: Мульти-нишевые рабочие пространства, изоляция и распределение каналов)
 
@@ -15,7 +15,7 @@
    - Посты, закладки, рекламодатели и Студия поста (`/api/posts/*`, `PostDraft`), а также `ai-operations/route.ts` (`canonicalHash` с `nicheId`), `ai-request.ts`, все пользовательские AI-маршруты, аналитика, `/api/events`, `/api/alerts` и оценщик `alerts/evaluate.ts` переведены на строгую изоляцию по `nicheId`.
    - Страницы `/posts`, `/compare`, `/events`, `/reports` (с переключателем `/reports?scope=all`) и `/settings` подписаны на `useNiche().activeNicheId` и событие `tgmon:niche-changed`.
 
-3. **Итерация 3: Перенос и копирование каналов между нишами (`82c854d` + UI-коммит):**
+3. **Итерация 3: Перенос и копирование каналов между нишами (`82c854d`, `35f20ed`):**
    - Реализованы `src/lib/niche-channel-transfer.ts` и маршрут `POST /api/niches/transfer-channels` (72/72 API-маршрутов с соседними `route.test.ts`): транзакционный перенос (`move`) и копирование (`copy`) 1..200 каналов между нишами пользователя с сохранением тегов, избранного и ставок, слиянием дублей, соблюдением ограничения не более одного `isMine = true` на нишу и переносом канальных `AlertRule` / `AiReport` при `move`.
    - Реализованы модальное окно `src/components/niches/TransferChannelsModal.tsx` (включая создание новой целевой ниши прямо из диалога), режим группового отбора «Распределить по нишам» в `ChannelsTable.tsx` (`ChannelsDesktopTable.tsx`, `ChannelsMobileList.tsx`) с отбором отфильтрованных папок/тегов, кнопка одиночного переноса «В другую нишу» в `ChannelHeader.tsx` и реактивное обновление `ChannelDetailClient.tsx` при `tgmon:niche-changed`.
 
