@@ -22,7 +22,7 @@
 ## Выполненные проверки
 
 - `npx tsc --noEmit` и `npm run lint` в `tgmon-web`: пройдены без ошибок (exit 0).
-- `npx vitest run --maxWorkers=2` в `tgmon-web`: `215 passed | 3 skipped (218)`, `1334 passed | 11 skipped (1345)` (пропущены 3 env-gated интеграционных файла).
+- `npx vitest run --maxWorkers=2` в `tgmon-web`: `215 passed | 3 skipped (218)`, `1335 passed | 11 skipped (1346)` (включая прогон при недоступной `DATABASE_URL` как в CI; пропущены 3 env-gated интеграционных файла).
 - Интеграционные тесты PostgreSQL на `tgmon_ai87_test` (`--fileParallelism=false --maxWorkers=1`): `3 passed (3)`, `11 passed (11)` (`user-niches.integration.test.ts`, `store.integration.test.ts`, `publication-performance.integration.test.ts`).
 - Production-сборка `NODE_ENV=production npm run build`: успешна (`23/23` страниц сгенерированы, exit 0).
 - Проверка отсутствия `U+2014` в текстовых файлах (`src/`, `docs/`, `prisma/`, `scripts/`, `README.md`): `0` вхождений.

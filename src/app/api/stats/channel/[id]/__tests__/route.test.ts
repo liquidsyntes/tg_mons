@@ -4,6 +4,8 @@ import { NextRequest } from 'next/server';
 const mocks = vi.hoisted(() => ({
   extractRequestSession: vi.fn(),
   resolveRequestNiche: vi.fn(),
+  userChannelFindUnique: vi.fn(),
+  userChannelFindFirst: vi.fn(),
   getChannelDetailStats: vi.fn(),
   cacheGet: vi.fn(),
   cacheSet: vi.fn(),
@@ -12,6 +14,14 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('@/lib/auth', () => ({ extractRequestSession: mocks.extractRequestSession }));
 vi.mock('@/lib/user-niches', () => ({ resolveRequestNiche: mocks.resolveRequestNiche }));
+vi.mock('@/lib/prisma', () => ({
+  prisma: {
+    userChannel: {
+      findUnique: mocks.userChannelFindUnique,
+      findFirst: mocks.userChannelFindFirst,
+    },
+  },
+}));
 vi.mock('@/lib/metrics', () => ({
   getChannelDetailStats: mocks.getChannelDetailStats,
   parseStatsPeriod: (raw: string | null) => (raw === '24h' || raw === '30d' ? raw : '7d'),
@@ -34,6 +44,8 @@ describe('GET /api/stats/channel/[id]', () => {
       nicheId: 2,
       niche: { id: 2, name: 'Кофейни' },
     });
+    mocks.userChannelFindUnique.mockResolvedValue({ userId: 5 });
+    mocks.userChannelFindFirst.mockResolvedValue(null);
     mocks.cacheGet.mockReturnValue(undefined);
     mocks.getChannelDetailStats.mockResolvedValue({ channel: { id: 9, title: 'Demo' } });
   });
@@ -85,6 +97,21 @@ describe('GET /api/stats/channel/[id]', () => {
     expect(resGlobal.status).toBe(200);
     expect(mocks.getChannelDetailStats).toHaveBeenCalledWith(9, '7d');
     expect(mocks.cacheSet).toHaveBeenCalledWith('channel:9:7d', { channel: { id: 9, title: 'Global' } });
+  });
+
+  it('falls back to another non-archived user niche when channel is absent in active niche', async () => {
+    mocks.userChannelFindUnique.mockResolvedValue(null);
+    mocks.userChannelFindFirst.mockResolvedValue({
+      userId: 5,
+      channelId: 9,
+      userNiche: { id: 7, name: 'БДСМ', isArchived: false },
+    });
+
+    const req = new NextRequest('http://localhost:4000/api/stats/channel/9?period=7d');
+    const res = await GET(req, { params: Promise.resolve({ id: '9' }) });
+    expect(res.status).toBe(200);
+    expect(mocks.cacheGet).toHaveBeenCalledWith('channel:5:7:9:7d');
+    expect(mocks.getChannelDetailStats).toHaveBeenCalledWith(9, '7d', 5, 7, 'БДСМ');
   });
 
   it('returns 500 on unexpected errors', async () => {
