@@ -124,6 +124,10 @@ interface ChannelsDesktopTableProps {
   onToggleFavorite: (e: React.MouseEvent, channelId: number, currentFav: boolean) => void;
   availableTags?: string[];
   onTagsChange?: (channelId: number, nextTags: string[]) => void;
+  selectionMode?: boolean;
+  selectedIds?: ReadonlySet<number>;
+  onToggleSelect?: (channelId: number) => void;
+  onToggleSelectAllVisible?: () => void;
 }
 
 export function ChannelsDesktopTable({
@@ -135,7 +139,15 @@ export function ChannelsDesktopTable({
   onToggleFavorite,
   availableTags = [],
   onTagsChange,
+  selectionMode = false,
+  selectedIds,
+  onToggleSelect,
+  onToggleSelectAllVisible,
 }: ChannelsDesktopTableProps) {
+  const allVisibleSelected =
+    selectionMode &&
+    channels.length > 0 &&
+    channels.every((item) => selectedIds?.has(item.id));
   const renderSortIcon = (field: SortField) => {
     if (sortField !== field) {
       return <ArrowUpDown className="w-3 h-3 opacity-40 shrink-0" />;
@@ -160,11 +172,26 @@ export function ChannelsDesktopTable({
         <table className="w-full text-left border-separate border-spacing-0 text-xs [&_th]:whitespace-nowrap [&_th]:align-middle [&_td]:border-b [&_td]:border-border/60">
           <thead>
             <tr className="border-b border-border bg-slate-900/70 text-slate-400 font-medium select-none">
-              {DESKTOP_TABLE_COLUMNS.map((column) => {
+              {selectionMode && (
+                <th scope="col" className="sticky left-0 z-20 bg-slate-900 py-3.5 px-2.5 w-9 min-w-9 text-center">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(allVisibleSelected)}
+                    onChange={() => onToggleSelectAllVisible?.()}
+                    aria-label="Выбрать все показанные каналы"
+                    className="h-3.5 w-3.5 rounded border-slate-600 bg-slate-950 text-accent focus:ring-accent cursor-pointer"
+                  />
+                </th>
+              )}
+              {DESKTOP_TABLE_COLUMNS.map((column, colIdx) => {
                 const sortFieldName = column.field;
+                const resolvedClassName =
+                  selectionMode && colIdx === 0
+                    ? column.className.replace('left-0', 'left-9')
+                    : column.className;
                 if (!sortFieldName) {
                   return (
-                    <th key={column.label} scope="col" className={column.className}>
+                    <th key={column.label} scope="col" className={resolvedClassName}>
                       {renderHeaderLabel(column.label, undefined, column.hint)}
                     </th>
                   );
@@ -175,7 +202,7 @@ export function ChannelsDesktopTable({
                     key={column.label}
                     scope="col"
                     aria-sort={sortField === sortFieldName ? (sortOrder === 'asc' ? 'ascending' : 'descending') : 'none'}
-                    className={column.className}
+                    className={resolvedClassName}
                   >
                     <button type="button" onClick={() => onSort(sortFieldName)} className="w-full rounded text-center">
                       {renderHeaderLabel(column.label, sortFieldName, column.hint)}
@@ -199,7 +226,18 @@ export function ChannelsDesktopTable({
                       : 'opacity-60 bg-slate-950/40 hover:bg-slate-900/50'
                   }`}
                 >
-                  <td className={`sticky left-0 z-10 py-3.5 px-2 border-r border-border ${isMineRow ? 'bg-[#102238]' : 'bg-surface'}`}>
+                  {selectionMode && (
+                    <td className={`sticky left-0 z-10 py-3.5 px-2.5 text-center border-r border-border/60 ${isMineRow ? 'bg-[#102238]' : 'bg-surface'}`}>
+                      <input
+                        type="checkbox"
+                        checked={selectedIds?.has(channel.id) ?? false}
+                        onChange={() => onToggleSelect?.(channel.id)}
+                        aria-label={`Выбрать канал ${channel.title}`}
+                        className="h-3.5 w-3.5 rounded border-slate-600 bg-slate-950 text-accent focus:ring-accent cursor-pointer"
+                      />
+                    </td>
+                  )}
+                  <td className={`sticky ${selectionMode ? 'left-9' : 'left-0'} z-10 py-3.5 px-2 border-r border-border ${isMineRow ? 'bg-[#102238]' : 'bg-surface'}`}>
                     <ChannelInfoCell 
                       channel={channel} 
                       isFavorite={localFavorites[channel.id] ?? channel.isFavorite} 

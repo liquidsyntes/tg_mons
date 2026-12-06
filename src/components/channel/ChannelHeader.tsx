@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { ArrowLeft, Crown, ExternalLink, AlertTriangle } from 'lucide-react';
+import { ArrowLeft, Crown, ExternalLink, AlertTriangle, FolderInput } from 'lucide-react';
 import { type AdPriceResult, type ChannelMetrics, type ChannelDetailStats } from '@/lib/types';
 import { SummaryMetric, GrowthMetric } from '@/components/SummaryMetric';
 import { StatusBadge } from '@/components/StatusBadge';
@@ -13,6 +13,8 @@ import { ExportWrappedButton } from '@/components/channel/ExportWrappedButton';
 import { ChannelTagsEditor } from '@/components/channel/ChannelTagsEditor';
 import { HelpPopover } from '@/components/help/HelpPopover';
 import { formatNumber } from '@/lib/utils';
+import { useNiche } from '@/components/niches/NicheContext';
+import { TransferChannelsModal } from '@/components/niches/TransferChannelsModal';
 
 export const CHANNEL_DETAIL_SECTIONS = [
   { id: 'section-overview', label: 'Обзор' },
@@ -28,16 +30,19 @@ interface ChannelHeaderProps {
   period: '24h' | '7d' | '30d';
   onPeriodChange: (period: '24h' | '7d' | '30d') => void;
   onMineChanged: () => Promise<void>;
+  onMovedAway?: () => void;
   priceRevision?: number;
   stats?: ChannelDetailStats | null;
 }
 
 import { useEffect, useState } from 'react';
 
-export function ChannelHeader({ channel, period, onPeriodChange, onMineChanged, priceRevision = 0, stats }: ChannelHeaderProps) {
+export function ChannelHeader({ channel, period, onPeriodChange, onMineChanged, onMovedAway, priceRevision = 0, stats }: ChannelHeaderProps) {
+  const { activeNiche } = useNiche();
   const [adPrice, setAdPrice] = useState<AdPriceResult | null>(null);
   const [savingMine, setSavingMine] = useState(false);
   const [mineError, setMineError] = useState<string | null>(null);
+  const [isTransferOpen, setIsTransferOpen] = useState(false);
 
   const markAsMine = async () => {
     setSavingMine(true);
@@ -161,6 +166,17 @@ export function ChannelHeader({ channel, period, onPeriodChange, onMineChanged, 
               {!channel.isMine && (
                 <button type="button" data-pdf-hide disabled={savingMine} onClick={() => void markAsMine()} className="inline-flex items-center gap-1 rounded-lg border border-accent/30 px-2.5 py-0.5 text-xs font-semibold text-accent hover:bg-accent/10 disabled:opacity-50">
                   <Crown className="h-3.5 w-3.5" /> {savingMine ? 'Сохранение...' : 'Назначить моим каналом'}
+                </button>
+              )}
+              {activeNiche && (
+                <button
+                  type="button"
+                  data-pdf-hide
+                  onClick={() => setIsTransferOpen(true)}
+                  className="inline-flex items-center gap-1 rounded-lg border border-border bg-slate-900/80 hover:border-accent px-2.5 py-0.5 text-xs font-semibold text-slate-200 hover:text-white transition-colors"
+                >
+                  <FolderInput className="h-3.5 w-3.5 text-accent" />
+                  <span>В другую нишу</span>
                 </button>
               )}
               {mineError && <span role="alert" className="text-xs text-rose-400">{mineError}</span>}
@@ -296,6 +312,15 @@ export function ChannelHeader({ channel, period, onPeriodChange, onMineChanged, 
           </div>
         </div>
       </div>
+
+      {activeNiche && (
+        <TransferChannelsModal
+          isOpen={isTransferOpen}
+          channels={[{ id: channel.id, title: channel.title, username: channel.username, isMine: channel.isMine }]}
+          onClose={() => setIsTransferOpen(false)}
+          onStayInSourceAfterMove={onMovedAway}
+        />
+      )}
     </>
   );
 }

@@ -137,6 +137,7 @@ export default function OverviewPage() {
             {/* Comparative Channels Table */}
             <ChannelsTable
               channels={stats.channels}
+              onChannelsChanged={handleChannelAddedOrImported}
             />
           </div>
         ) : null}

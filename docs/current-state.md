@@ -1,48 +1,38 @@
 # Текущее состояние проекта
 
-Дата снимка: 2026-12-05
+Дата снимка: 2026-12-06
 
 Ветка: `feat/multi-niche-workspaces` (ответвлена от `main` на коммите `c952443`)
 
-## Исправление сравнения каналов
-
-- [#111](https://github.com/liquidsyntes/tg_mons/issues/111), база `ce8d145`. В графике подписчиков линии привязаны к общей оси Y при сравнении трёх и более участников и в режиме относительного роста.
-- UI-тест воспроизвёл исключение Recharts до исправления. После исправления прошли 6 тестов страницы сравнения и ESLint изменённых файлов. Локальный web вернул `status: ok`.
-
-## Реализовано (Итерации 1-2: Мульти-нишевые рабочие пространства и полная нишевая изоляция)
+## Реализовано (Итерации 1-3: Мульти-нишевые рабочие пространства, изоляция и распределение каналов)
 
 1. **Итерация 1: Модель `UserNiche`, API `/api/niches` и Хаб `/niches` (`6e2f985`, `8b60243`, `b333353`):**
    - В `prisma/schema.prisma` добавлена модель `UserNiche` и поле `User.activeNicheId` (33 модели Prisma, 39 миграций), внешний ключ `nicheId` добавлен к `UserChannel`, `UserSavedPost`, `PostDraft`, `AiReport`, `AlertRule`, `AdPlacement`.
    - Миграция `20261204080000_multi_niche_workspaces` перенесла существующие данные пользователей в «Основную нишу» и добавила частичный уникальный индекс `user_channels_one_mine_per_niche_idx` (единый пул сбора MTProto сохранён без дублирования).
    - Реализован Хаб `/niches`, переключатель ниш в `Header.tsx`, клиентский контекст `NicheContext` (`sessionStorage['tgmon:niche-id']` + `x-niche-id`) и нишевая изоляция `/api/stats/{overview,dashboard,best-time,channel/[id]}` с ключами кэша `*:${userId}:${nicheId}`.
 
-2. **Итерация 2, этап 1: Посты, закладки, рекламодатели и Студия поста (`3917fbd`):**
-   - `posts-search.ts`, `metrics/advertisers.ts`, `metrics/post-anatomy.ts`, `metrics/publication-summary.ts`, `my-channel-voice.ts`, `post-drafts.ts`, `publication-results.ts`, `telegram-preview.ts` и API `/api/posts/{search,advertisers,analyze,saved,publication-candidates,drafts,drafts/[id],drafts/preview,drafts/[id]/preview}` переведены на строгую изоляцию по `nicheId` (0..1 целевой `isMine` на нишу).
+2. **Итерация 2: Полная нишевая изоляция постов, Студии поста, AI, аналитики и синхронизация UI (`3917fbd`, `5691681`, `65b7b5c`) + исправление сравнения 3+ каналов (`03e2390`, [#111](https://github.com/liquidsyntes/tg_mons/issues/111)):**
+   - Посты, закладки, рекламодатели и Студия поста (`/api/posts/*`, `PostDraft`), а также `ai-operations/route.ts` (`canonicalHash` с `nicheId`), `ai-request.ts`, все пользовательские AI-маршруты, аналитика, `/api/events`, `/api/alerts` и оценщик `alerts/evaluate.ts` переведены на строгую изоляцию по `nicheId`.
+   - Страницы `/posts`, `/compare`, `/events`, `/reports` (с переключателем `/reports?scope=all`) и `/settings` подписаны на `useNiche().activeNicheId` и событие `tgmon:niche-changed`.
 
-3. **Итерация 2, этап 2: AI-операции, отчёты, тренды, аналитика, события и правила алертов (`5691681`):**
-   - `ai-operations/route.ts` (`checkOperationAccess`, выборка `access` и `canonicalHash` с `nicheId`), `ai-request.ts` (`tgmon:niche-id` в клиентском `Idempotency-Key`), `ai-reports.ts` (`saveAiReport(..., nicheId)`) и все пользовательские AI-маршруты (`/api/ai/{trends,content-gap,compare,metrics-explainer,summary,super-report,audience,persona,action-plan,compare-reports,post-analysis,post-studio/*}`, `/api/reports/post-analysis`, `/api/stats/trends`) изолированы по текущей нише.
-   - Аналитика и канальные маршруты (`/api/analytics/newsjacking`, `/api/stats/compare`, `/api/stats/citation-network`, `/api/stats/channel/[id]/activity`, `/api/channels/[id]/{network,ad-attribution,ad-placements,export}`, `adAttribution.ts`), `/api/events`, `/api/events/scan`, `/api/alerts` и оценщик `src/lib/alerts/evaluate.ts` переведены на фильтр по `nicheId`.
-
-4. **Итерация 2, этап 3: Реактивная синхронизация UI при смене ниши (`feat(ui)`):**
-   - `/posts`, `TopAdvertisersPanel`, `NewsjackingWidget`, `/compare`, `/events`, `AlertRulesSettings` подписаны на `useNiche().activeNicheId` и событие `tgmon:niche-changed` со сбросом устаревших фильтров/выбора и перезагрузкой данных.
-   - Серверная страница `/reports` по умолчанию показывает отчёты активной ниши с переключателем `/reports?scope=all` («Все ниши аккаунта»), `ReportsListClient` отображает бейдж ниши и обновляется при `tgmon:niche-changed`, а `/reports/[id]` передаёт `report.nicheId` в `findUserMyChannel`.
+3. **Итерация 3: Перенос и копирование каналов между нишами (`82c854d` + UI-коммит):**
+   - Реализованы `src/lib/niche-channel-transfer.ts` и маршрут `POST /api/niches/transfer-channels` (72/72 API-маршрутов с соседними `route.test.ts`): транзакционный перенос (`move`) и копирование (`copy`) 1..200 каналов между нишами пользователя с сохранением тегов, избранного и ставок, слиянием дублей, соблюдением ограничения не более одного `isMine = true` на нишу и переносом канальных `AlertRule` / `AiReport` при `move`.
+   - Реализованы модальное окно `src/components/niches/TransferChannelsModal.tsx` (включая создание новой целевой ниши прямо из диалога), режим группового отбора «Распределить по нишам» в `ChannelsTable.tsx` (`ChannelsDesktopTable.tsx`, `ChannelsMobileList.tsx`) с отбором отфильтрованных папок/тегов, кнопка одиночного переноса «В другую нишу» в `ChannelHeader.tsx` и реактивное обновление `ChannelDetailClient.tsx` при `tgmon:niche-changed`.
 
 ## Выполненные проверки
 
 - `npx tsc --noEmit` и `npm run lint` в `tgmon-web`: пройдены без ошибок (exit 0).
-- `npx vitest run --maxWorkers=2` в `tgmon-web`: `212 passed | 3 skipped (215)`, `1323 passed | 10 skipped (1333)` (пропущены 3 env-gated интеграционных файла).
-- Интеграционные тесты PostgreSQL на `tgmon_ai87_test` (`--fileParallelism=false --maxWorkers=1`): `3 passed (3)`, `10 passed (10)` (`user-niches.integration.test.ts`, `store.integration.test.ts`, `publication-performance.integration.test.ts`).
+- `npx vitest run --maxWorkers=2` в `tgmon-web`: `215 passed | 3 skipped (218)`, `1334 passed | 11 skipped (1345)` (пропущены 3 env-gated интеграционных файла).
+- Интеграционные тесты PostgreSQL на `tgmon_ai87_test` (`--fileParallelism=false --maxWorkers=1`): `3 passed (3)`, `11 passed (11)` (`user-niches.integration.test.ts`, `store.integration.test.ts`, `publication-performance.integration.test.ts`).
 - Production-сборка `NODE_ENV=production npm run build`: успешна (`23/23` страниц сгенерированы, exit 0).
 - Проверка отсутствия `U+2014` в текстовых файлах (`src/`, `docs/`, `prisma/`, `scripts/`, `README.md`): `0` вхождений.
 - Локальный `tgmon-web`: `GET http://localhost:4000/api/health?scope=web` -> HTTP 200 (`{"status":"ok","scope":"web"}`).
 
 ## Незавершённые работы и риски
 
-- Итерация 3: перенос и копирование каналов между нишами (`POST /api/channels/[id]/transfer` или расширение UI-переноса).
-- Итерация 4: команда бота `/niche` и секционный ежедневный дайджест по нишам.
+- Итерация 4: команда Telegram-бота `/niche` (`/niches`), нишевый контекст команд `/add`, `/status`, `/events`, `/drafts` и секционный ежедневный дайджест `digest.ts` по нишам пользователя.
 - Режим `ADMIN` без `userId` работает вне пользовательских ниш как глобальный мастер-просмотр.
-- Фоновый `tgmon-worker` не запущен локально в рамках проверки web-контура.
 
 ## Следующий конкретный шаг
 
-Проверить изоляцию `/posts`, Студии постов, `/compare`, `/events`, `/reports` (включая «Все ниши аккаунта») и `/settings` при переключении ниш, затем приступить к Итерации 3 (перенос/копирование каналов между нишами).
+Проверить в браузере распределение каналов («Распределить по нишам» в таблице на `/` и кнопку «В другую нишу» на `/channel/[id]`), после чего приступить к Итерации 4 (Telegram-бот `/niche` и секционный дайджест).

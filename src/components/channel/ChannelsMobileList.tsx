@@ -17,6 +17,9 @@ interface ChannelsMobileListProps {
   onToggleFavorite: (e: React.MouseEvent, channelId: number, currentFav: boolean) => void;
   availableTags?: string[];
   onTagsChange?: (channelId: number, nextTags: string[]) => void;
+  selectionMode?: boolean;
+  selectedIds?: ReadonlySet<number>;
+  onToggleSelect?: (channelId: number) => void;
 }
 
 export function ChannelsMobileList({
@@ -25,6 +28,9 @@ export function ChannelsMobileList({
   onToggleFavorite,
   availableTags = [],
   onTagsChange,
+  selectionMode = false,
+  selectedIds,
+  onToggleSelect,
 }: ChannelsMobileListProps) {
   return (
     <div className="block md:hidden space-y-3">
@@ -42,6 +48,15 @@ export function ChannelsMobileList({
             <div className="flex items-start justify-between gap-3 mb-3">
               <div>
                 <div className="flex items-center gap-1.5">
+                  {selectionMode && (
+                    <input
+                      type="checkbox"
+                      checked={selectedIds?.has(channel.id) ?? false}
+                      onChange={() => onToggleSelect?.(channel.id)}
+                      aria-label={`Выбрать канал ${channel.title}`}
+                      className="h-4 w-4 rounded border-slate-600 bg-slate-950 text-accent focus:ring-accent cursor-pointer shrink-0 mr-1"
+                    />
+                  )}
                   {isMineRow && <Crown className="w-3.5 h-3.5 text-accent" />}
                   {!isMineRow && (
                     <button

@@ -2,6 +2,7 @@
 
 import { useEffect, useState, useCallback } from 'react';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import { ChannelDetailStats } from '@/lib/types';
 import { DetailSkeleton } from '@/components/SkeletonLoader';
 import { ChannelHeader } from '@/components/channel/ChannelHeader';
@@ -24,12 +25,15 @@ import { NicheBenchmarkWidget } from '@/components/channel/NicheBenchmarkWidget'
 import { ChannelAdReachWidget } from '@/components/channel/ChannelAdReachWidget';
 import { AdAttributionWidget } from '@/components/channel/AdAttributionWidget';
 import { Header } from '@/components/Header';
+import { useNiche } from '@/components/niches/NicheContext';
 
 interface ChannelDetailClientProps {
   channelId: string;
 }
 
 export function ChannelDetailClient({ channelId }: ChannelDetailClientProps) {
+  const router = useRouter();
+  const { activeNicheId } = useNiche();
   const [period, setPeriod] = useState<'24h' | '7d' | '30d'>('7d');
   const [data, setData] = useState<ChannelDetailStats | null>(null);
   const [loading, setLoading] = useState(true);
@@ -68,7 +72,18 @@ export function ChannelDetailClient({ channelId }: ChannelDetailClientProps) {
     }
   }, [channelId, period]);
 
-  useEffect(() => { fetchChannelData(); }, [fetchChannelData]);
+  useEffect(() => {
+    void fetchChannelData();
+  }, [fetchChannelData, activeNicheId]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const handleNicheChanged = () => {
+      void fetchChannelData();
+    };
+    window.addEventListener('tgmon:niche-changed', handleNicheChanged);
+    return () => window.removeEventListener('tgmon:niche-changed', handleNicheChanged);
+  }, [fetchChannelData]);
 
   const channel = data?.channel;
   const myChannel = data?.myChannel ?? null;
@@ -91,7 +106,15 @@ export function ChannelDetailClient({ channelId }: ChannelDetailClientProps) {
         ) : (
           <>
             <div id="report-content" className="flex flex-col gap-[6px]">
-              <ChannelHeader channel={channel} period={period} onPeriodChange={setPeriod} onMineChanged={fetchChannelData} priceRevision={priceRevision} stats={data} />
+              <ChannelHeader
+                channel={channel}
+                period={period}
+                onPeriodChange={setPeriod}
+                onMineChanged={fetchChannelData}
+                onMovedAway={() => router.push('/')}
+                priceRevision={priceRevision}
+                stats={data}
+              />
               {data!.nicheBenchmark && <NicheBenchmarkWidget benchmark={data!.nicheBenchmark} />}
               <div id="section-ads" className="scroll-mt-36 flex flex-col gap-[6px]">
                 <ChannelAdReachWidget channelId={channel.id} />
