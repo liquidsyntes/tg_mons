@@ -3,7 +3,7 @@ import { logger } from '@/lib/logger';
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { calculateChannelMetrics } from '@/lib/metrics';
-import { extractRequestSession, verifyBearerToken } from '@/lib/auth';
+import { verifyBearerToken } from '@/lib/auth';
 import { normalizeChannelTags } from '@/lib/tags';
 import { metricsCache, bestTimeCache } from '@/lib/cache';
 import { resolveRequestNiche } from '@/lib/user-niches';
@@ -16,16 +16,18 @@ export const dynamic = 'force-dynamic';
 
 export async function GET(req: NextRequest, context: RouteContext) {
   try {
+    const authCheck = await verifyBearerToken(req);
+    if (!authCheck.authorized) return authCheck.response;
+
     const { id } = await context.params;
     const channelId = parseInt(id, 10);
     if (isNaN(channelId)) {
       return NextResponse.json({ error: 'Некорректный ID канала' }, { status: 400 });
     }
 
-    const session = await extractRequestSession(req);
-    const nicheCtx = session.userId ? await resolveRequestNiche(req, session.userId) : null;
-    const metrics = session.userId
-      ? await calculateChannelMetrics(channelId, new Date(), session.userId, nicheCtx?.nicheId ?? undefined)
+    const nicheCtx = authCheck.userId !== null ? await resolveRequestNiche(req, authCheck.userId) : null;
+    const metrics = authCheck.userId !== null
+      ? await calculateChannelMetrics(channelId, new Date(), authCheck.userId, nicheCtx?.nicheId ?? undefined)
       : await calculateChannelMetrics(channelId);
     if (!metrics) {
       return NextResponse.json({ error: 'Канал не найден' }, { status: 404 });

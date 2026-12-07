@@ -1,14 +1,14 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { NextRequest } from 'next/server';
+import { NextRequest, NextResponse } from 'next/server';
 
 const mocks = vi.hoisted(() => ({
-  getActiveSession: vi.fn(),
+  verifyBearerToken: vi.fn(),
   resolveRequestNiche: vi.fn(),
   aiReportFindFirst: vi.fn(),
   loggerError: vi.fn(),
 }));
 
-vi.mock('@/lib/users', () => ({ getActiveSession: mocks.getActiveSession }));
+vi.mock('@/lib/auth', () => ({ verifyBearerToken: mocks.verifyBearerToken }));
 vi.mock('@/lib/user-niches', () => ({ resolveRequestNiche: mocks.resolveRequestNiche }));
 vi.mock('@/lib/prisma', () => ({
   prisma: {
@@ -26,13 +26,24 @@ const req = () => new NextRequest('http://localhost:4000/api/stats/trends');
 describe('GET /api/stats/trends', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    mocks.getActiveSession.mockResolvedValue({ userId: 4, role: 'USER' });
+    mocks.verifyBearerToken.mockResolvedValue({ authorized: true, userId: 4, role: 'USER' });
     mocks.resolveRequestNiche.mockImplementation(async (_req: unknown, userId: number | null) => ({
       userId,
       nicheId: userId !== null ? 1 : null,
       niche: userId !== null ? { id: 1, userId, name: 'Основная ниша' } : null,
     }));
     mocks.aiReportFindFirst.mockResolvedValue(null);
+  });
+
+  it('returns 401 when unauthorized', async () => {
+    mocks.verifyBearerToken.mockResolvedValueOnce({
+      authorized: false,
+      response: NextResponse.json({ error: 'Требуется вход' }, { status: 401 }),
+    });
+
+    const res = await GET(req());
+    expect(res.status).toBe(401);
+    expect(mocks.aiReportFindFirst).not.toHaveBeenCalled();
   });
 
   it('returns null when no saved trend report exists in active niche', async () => {
@@ -64,7 +75,7 @@ describe('GET /api/stats/trends', () => {
   });
 
   it('returns parsed trend report when valid and omits userId filter for global session', async () => {
-    mocks.getActiveSession.mockResolvedValue({ userId: null, role: 'ADMIN' });
+    mocks.verifyBearerToken.mockResolvedValue({ authorized: true, userId: null, role: 'ADMIN' });
     const createdAt = new Date('2026-11-20T08:00:00.000Z');
     mocks.aiReportFindFirst.mockResolvedValue({
       id: 3,

@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { NextRequest } from 'next/server';
 import {
   createSessionCookieValue,
+  extractRequestSession,
   hashPassword,
   isValidAccessKey,
   parseSessionCookieValue,
@@ -91,6 +92,54 @@ describe('request authorization', () => {
 
     const authResult = await verifyBearerToken(request('GET', { Cookie: `${SESSION_COOKIE_NAME}=${cookie}` }));
     expect(authResult).toEqual({ authorized: true, userId: 42, role: 'USER' });
+  });
+
+  it('returns null from extractRequestSession when credentials are missing, invalid, or expired', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-10-16T12:00:00.000Z'));
+    const expiredCookie = await createSessionCookieValue({ userId: 42, role: 'USER' });
+    vi.advanceTimersByTime(SESSION_MAX_AGE_SECONDS * 1000 + 1);
+
+    expect(await extractRequestSession()).toBeNull();
+    expect(await extractRequestSession(request('GET'))).toBeNull();
+    expect(await extractRequestSession(new Request(baseUrl, { headers: { Cookie: `${SESSION_COOKIE_NAME}=invalid` } }))).toBeNull();
+    expect(await extractRequestSession(request('GET', { Cookie: `${SESSION_COOKIE_NAME}=${expiredCookie}` }))).toBeNull();
+  });
+
+  it('resolves duplicate session cookies identically to middleware without escalating to ADMIN', async () => {
+    const userCookie = await createSessionCookieValue({ userId: 42, role: 'USER' });
+    const invalidFirst = `${SESSION_COOKIE_NAME}=invalid; ${SESSION_COOKIE_NAME}=${userCookie}`;
+    const invalidLast = `${SESSION_COOKIE_NAME}=${userCookie}; ${SESSION_COOKIE_NAME}=invalid`;
+
+    expect(await verifyBearerToken(request('GET', { Cookie: invalidFirst }))).toEqual({
+      authorized: true,
+      userId: 42,
+      role: 'USER',
+    });
+    expect(await extractRequestSession(request('GET', { Cookie: invalidFirst }))).toEqual({
+      userId: 42,
+      role: 'USER',
+    });
+    expect(await extractRequestSession(new Request(baseUrl, { headers: { Cookie: invalidFirst } }))).toEqual({
+      userId: 42,
+      role: 'USER',
+    });
+
+    expect(await status(await verifyBearerToken(request('GET', { Cookie: invalidLast })))).toBe(401);
+    expect(await extractRequestSession(request('GET', { Cookie: invalidLast }))).toBeNull();
+    expect(await extractRequestSession(new Request(baseUrl, { headers: { Cookie: invalidLast } }))).toBeNull();
+  });
+
+  it('resolves a signed v1 master cookie or service Bearer token in extractRequestSession', async () => {
+    const adminCookie = await createSessionCookieValue();
+    expect(await extractRequestSession(request('GET', { Cookie: `${SESSION_COOKIE_NAME}=${adminCookie}` }))).toEqual({
+      userId: null,
+      role: 'ADMIN',
+    });
+    expect(await extractRequestSession(new Request(baseUrl, { headers: { Authorization: `Bearer ${accessKey}` } }))).toEqual({
+      userId: null,
+      role: 'ADMIN',
+    });
   });
 
   it('hashes and verifies passwords with PBKDF2', async () => {

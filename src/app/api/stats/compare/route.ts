@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { extractRequestSession } from '@/lib/auth';
+import { verifyBearerToken } from '@/lib/auth';
 import {
   buildMultiChannelComparison,
   buildTagBenchmarkProfile,
@@ -103,6 +103,9 @@ async function fetchChannelStats(
 
 export async function GET(req: NextRequest) {
   try {
+    const auth = await verifyBearerToken(req);
+    if (!auth.authorized) return auth.response;
+
     const { searchParams } = new URL(req.url);
     const parsed = parseCompareQuery(searchParams);
     if (!parsed.data) {
@@ -110,10 +113,9 @@ export async function GET(req: NextRequest) {
     }
 
     const { ids, benchmarkTag, period } = parsed.data;
-    const session = await extractRequestSession(req);
     let nicheId: number | null = null;
-    if (session.userId !== null) {
-      const nicheCtx = await resolveRequestNiche(req, session.userId);
+    if (auth.userId !== null) {
+      const nicheCtx = await resolveRequestNiche(req, auth.userId);
       if (nicheCtx.nicheId === null) {
         return NextResponse.json(
           { error: 'Нет доступа к одному из выбранных каналов' },
@@ -123,7 +125,7 @@ export async function GET(req: NextRequest) {
       nicheId = nicheCtx.nicheId;
     }
 
-    const fetchedStats = await Promise.all(ids.map((id) => fetchChannelStats(id, period, session.userId, nicheId)));
+    const fetchedStats = await Promise.all(ids.map((id) => fetchChannelStats(id, period, auth.userId, nicheId)));
     const statsById = new Map<number, ChannelDetailStats>();
     const missingIds: number[] = [];
 
@@ -137,7 +139,7 @@ export async function GET(req: NextRequest) {
     });
 
     if (missingIds.length > 0) {
-      if (session.userId !== null && typeof prisma.channel?.findMany === 'function') {
+      if (auth.userId !== null && typeof prisma.channel?.findMany === 'function') {
         const existingChannels = await prisma.channel.findMany({
           where: { id: { in: missingIds } },
           select: { id: true },
@@ -156,7 +158,7 @@ export async function GET(req: NextRequest) {
 
     let benchmarkProfile = null;
     if (benchmarkTag) {
-      const activeUserChannels = await listUserChannels(session.userId, { onlyActive: true, nicheId });
+      const activeUserChannels = await listUserChannels(auth.userId, { onlyActive: true, nicheId });
       const taggedChannels = activeUserChannels.filter((ch) => (ch.tags ?? []).includes(benchmarkTag));
 
       if (taggedChannels.length === 0) {
@@ -168,7 +170,7 @@ export async function GET(req: NextRequest) {
 
       const cohortStats = (
         await Promise.all(
-          taggedChannels.map(async (ch) => statsById.get(ch.id) ?? fetchChannelStats(ch.id, period, session.userId, nicheId))
+          taggedChannels.map(async (ch) => statsById.get(ch.id) ?? fetchChannelStats(ch.id, period, auth.userId, nicheId))
         )
       ).filter((item): item is ChannelDetailStats => item !== null);
 

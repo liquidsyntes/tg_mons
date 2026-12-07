@@ -3,15 +3,16 @@ import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { isClearlyEventDigest } from '@/lib/events/digest';
 import { isSameEvent } from '@/lib/events/matching';
-import { getActiveSession } from '@/lib/users';
+import { verifyBearerToken } from '@/lib/auth';
 import { resolveRequestNiche } from '@/lib/user-niches';
 
 export const dynamic = 'force-dynamic';
 
 export async function GET(req: NextRequest) {
   try {
-    const session = await getActiveSession();
-    const userId = session.userId;
+    const auth = await verifyBearerToken(req);
+    if (!auth.authorized) return auth.response;
+    const userId = auth.userId;
 
     let userChannelIds: Set<number> | null = null;
     if (userId !== null && typeof prisma.userChannel?.findMany === 'function') {

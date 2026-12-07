@@ -1,7 +1,7 @@
 import { logger } from '@/lib/logger';
-import { NextResponse } from 'next/server';
+import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
-import { extractRequestSession } from '@/lib/auth';
+import { verifyBearerToken } from '@/lib/auth';
 import { AI_REPORT_TITLES, resolveReportChannelSubtitle } from '@/lib/ai-reports';
 import { renderAiReportErrorHtml, renderAiReportHtml } from '@/lib/ai-report-html';
 
@@ -12,13 +12,15 @@ function errorResponse(kind: 'format' | 'render'): NextResponse {
   return new NextResponse(renderAiReportErrorHtml(kind), { status: 500, headers });
 }
 
-export async function GET(req: Request, { params }: { params: Promise<{ id: string }> }) {
+export async function GET(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   try {
+    const auth = await verifyBearerToken(req);
+    if (!auth.authorized) return auth.response;
+
     const { id } = await params;
     const reportId = Number(id);
     if (isNaN(reportId)) return new NextResponse('Invalid ID', { status: 400 });
 
-    const session = await extractRequestSession(req);
     const report = await prisma.aiReport.findUnique({
       where: { id: reportId },
       include: { channel: true },
@@ -26,8 +28,8 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
 
     if (
       !report ||
-      (report.type === 'persona' && session.role !== 'ADMIN') ||
-      (session.userId && report.userId !== null && report.userId !== session.userId)
+      (report.type === 'persona' && auth.role !== 'ADMIN') ||
+      (auth.userId !== null && report.userId !== auth.userId)
     ) {
       return new NextResponse('Report not found', { status: 404 });
     }

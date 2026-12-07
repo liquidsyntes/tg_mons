@@ -2,16 +2,17 @@ import { logger } from '@/lib/logger';
 import { NextRequest, NextResponse } from 'next/server';
 import { getOverviewStats } from '@/lib/metrics';
 import { metricsCache } from '@/lib/cache';
-import { getActiveSession } from '@/lib/users';
+import { verifyBearerToken } from '@/lib/auth';
 import { resolveRequestNiche } from '@/lib/user-niches';
 
 export const dynamic = 'force-dynamic';
 
 export async function GET(req: NextRequest) {
   try {
-    const session = await getActiveSession();
-    if (session.userId !== null) {
-      const nicheCtx = await resolveRequestNiche(req, session.userId);
+    const auth = await verifyBearerToken(req);
+    if (!auth.authorized) return auth.response;
+    if (auth.userId !== null) {
+      const nicheCtx = await resolveRequestNiche(req, auth.userId);
       if (nicheCtx.nicheId === null) {
         return NextResponse.json({
           myChannel: null,
@@ -21,13 +22,13 @@ export async function GET(req: NextRequest) {
           lastGlobalUpdate: null,
         });
       }
-      const cacheKey = `overview:${session.userId}:${nicheCtx.nicheId}`;
+      const cacheKey = `overview:${auth.userId}:${nicheCtx.nicheId}`;
       const cached = metricsCache.get(cacheKey);
       if (cached) {
         return NextResponse.json(cached);
       }
 
-      const stats = await getOverviewStats(session.userId, nicheCtx.nicheId);
+      const stats = await getOverviewStats(auth.userId, nicheCtx.nicheId);
       metricsCache.set(cacheKey, stats);
       return NextResponse.json(stats);
     }

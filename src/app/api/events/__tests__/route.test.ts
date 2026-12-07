@@ -1,10 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { NextRequest } from 'next/server';
+import { NextRequest, NextResponse } from 'next/server';
 
 const mocks = vi.hoisted(() => ({
   findEvents: vi.fn(),
   userChannelsFindMany: vi.fn(),
-  getActiveSession: vi.fn(),
+  verifyBearerToken: vi.fn(),
   resolveRequestNiche: vi.fn(),
 }));
 
@@ -14,7 +14,7 @@ vi.mock('@/lib/prisma', () => ({
     userChannel: { findMany: mocks.userChannelsFindMany },
   },
 }));
-vi.mock('@/lib/users', () => ({ getActiveSession: mocks.getActiveSession }));
+vi.mock('@/lib/auth', () => ({ verifyBearerToken: mocks.verifyBearerToken }));
 vi.mock('@/lib/user-niches', () => ({ resolveRequestNiche: mocks.resolveRequestNiche }));
 vi.mock('@/lib/logger', () => ({ logger: { error: vi.fn() } }));
 
@@ -42,13 +42,24 @@ const announcementMention = {
 describe('GET /api/events', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    mocks.getActiveSession.mockResolvedValue({ userId: null, role: 'ADMIN' });
+    mocks.verifyBearerToken.mockResolvedValue({ authorized: true, userId: null, role: 'ADMIN' });
     mocks.resolveRequestNiche.mockImplementation(async (_req: unknown, userId: number | null) => ({
       userId,
       nicheId: userId !== null ? 1 : null,
       niche: userId !== null ? { id: 1, userId, name: 'Основная ниша' } : null,
     }));
     mocks.userChannelsFindMany.mockResolvedValue([]);
+  });
+
+  it('returns 401 when unauthorized', async () => {
+    mocks.verifyBearerToken.mockResolvedValueOnce({
+      authorized: false,
+      response: NextResponse.json({ error: 'Требуется вход' }, { status: 401 }),
+    });
+
+    const response = await GET(req());
+    expect(response.status).toBe(401);
+    expect(mocks.findEvents).not.toHaveBeenCalled();
   });
 
   it('hides digest-only cards and digest badges without deleting other announcements', async () => {
@@ -98,7 +109,7 @@ describe('GET /api/events', () => {
   });
 
   it('filters user events by channels belonging to the active niche', async () => {
-    mocks.getActiveSession.mockResolvedValue({ userId: 7, role: 'USER' });
+    mocks.verifyBearerToken.mockResolvedValue({ authorized: true, userId: 7, role: 'USER' });
     mocks.resolveRequestNiche.mockResolvedValueOnce({ userId: 7, nicheId: 2, niche: { id: 2 } });
     mocks.userChannelsFindMany.mockResolvedValueOnce([{ channelId: 100 }]);
     mocks.findEvents.mockResolvedValueOnce([

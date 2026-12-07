@@ -1,8 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { NextRequest } from 'next/server';
+import { NextRequest, NextResponse } from 'next/server';
 
 const mocks = vi.hoisted(() => ({
-  getActiveSession: vi.fn(),
+  verifyBearerToken: vi.fn(),
   resolveRequestNiche: vi.fn(),
   getDashboardStats: vi.fn(),
   cacheGet: vi.fn(),
@@ -10,7 +10,7 @@ const mocks = vi.hoisted(() => ({
   loggerError: vi.fn(),
 }));
 
-vi.mock('@/lib/users', () => ({ getActiveSession: mocks.getActiveSession }));
+vi.mock('@/lib/auth', () => ({ verifyBearerToken: mocks.verifyBearerToken }));
 vi.mock('@/lib/user-niches', () => ({ resolveRequestNiche: mocks.resolveRequestNiche }));
 vi.mock('@/lib/dashboard', () => ({ getDashboardStats: mocks.getDashboardStats }));
 vi.mock('@/lib/cache', () => ({
@@ -27,10 +27,21 @@ const req = () => new NextRequest('http://localhost:4000/api/stats/dashboard');
 describe('GET /api/stats/dashboard', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    mocks.getActiveSession.mockResolvedValue({ userId: 3, role: 'USER' });
+    mocks.verifyBearerToken.mockResolvedValue({ authorized: true, userId: 3, role: 'USER' });
     mocks.resolveRequestNiche.mockResolvedValue({ userId: 3, nicheId: 9, niche: { id: 9 } });
     mocks.cacheGet.mockReturnValue(undefined);
     mocks.getDashboardStats.mockResolvedValue({ totalChannels: 4 });
+  });
+
+  it('returns 401 when unauthorized', async () => {
+    mocks.verifyBearerToken.mockResolvedValueOnce({
+      authorized: false,
+      response: NextResponse.json({ error: 'Требуется вход' }, { status: 401 }),
+    });
+
+    const res = await GET(req());
+    expect(res.status).toBe(401);
+    expect(mocks.getDashboardStats).not.toHaveBeenCalled();
   });
 
   it('returns cached dashboard stats on cache hit', async () => {
@@ -50,7 +61,7 @@ describe('GET /api/stats/dashboard', () => {
     expect(mocks.cacheSet).toHaveBeenCalledWith('dashboard:3:9', { totalChannels: 4 });
 
     vi.clearAllMocks();
-    mocks.getActiveSession.mockResolvedValue({ userId: null, role: 'ADMIN' });
+    mocks.verifyBearerToken.mockResolvedValue({ authorized: true, userId: null, role: 'ADMIN' });
     mocks.cacheGet.mockReturnValue(undefined);
     mocks.getDashboardStats.mockResolvedValue({ totalChannels: 18 });
 

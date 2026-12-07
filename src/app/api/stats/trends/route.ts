@@ -1,19 +1,20 @@
 import { logger } from '@/lib/logger';
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
-import { getActiveSession } from '@/lib/users';
+import { verifyBearerToken } from '@/lib/auth';
 import { resolveRequestNiche } from '@/lib/user-niches';
 
 export async function GET(req: NextRequest) {
   try {
-    const session = await getActiveSession();
+    const auth = await verifyBearerToken(req);
+    if (!auth.authorized) return auth.response;
     let nicheFilter: { userId?: number; nicheId?: number } = {};
-    if (session.userId !== null) {
-      const nicheCtx = await resolveRequestNiche(req, session.userId);
+    if (auth.userId !== null) {
+      const nicheCtx = await resolveRequestNiche(req, auth.userId);
       if (nicheCtx.nicheId === null) {
         return NextResponse.json(null);
       }
-      nicheFilter = { userId: session.userId, nicheId: nicheCtx.nicheId };
+      nicheFilter = { userId: auth.userId, nicheId: nicheCtx.nicheId };
     }
 
     const latestTrendReport = await prisma.aiReport.findFirst({

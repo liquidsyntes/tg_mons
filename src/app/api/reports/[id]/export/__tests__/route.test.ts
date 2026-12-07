@@ -1,7 +1,8 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { NextRequest, NextResponse } from 'next/server';
 
-const mocks = vi.hoisted(() => ({ session: vi.fn(), report: vi.fn(), log: vi.fn() }));
-vi.mock('@/lib/auth', () => ({ extractRequestSession: mocks.session }));
+const mocks = vi.hoisted(() => ({ verify: vi.fn(), report: vi.fn(), log: vi.fn() }));
+vi.mock('@/lib/auth', () => ({ verifyBearerToken: mocks.verify }));
 vi.mock('@/lib/prisma', () => ({ prisma: { aiReport: { findUnique: mocks.report } } }));
 vi.mock('@/lib/logger', () => ({ logger: { error: mocks.log } }));
 vi.mock('@/lib/ai-reports', () => ({
@@ -13,11 +14,12 @@ vi.mock('@/lib/ai-reports', () => ({
 import { GET } from '../route';
 
 const context = (id = '1') => ({ params: Promise.resolve({ id }) });
-const request = () => new Request('http://localhost:4000/api/reports/1/export');
+const request = (headers?: Record<string, string>) =>
+  new NextRequest('http://localhost:4000/api/reports/1/export', { headers });
 
 beforeEach(() => {
   vi.clearAllMocks();
-  mocks.session.mockResolvedValue({ userId: 7, role: 'USER' });
+  mocks.verify.mockResolvedValue({ authorized: true, userId: 7, role: 'USER' });
   mocks.report.mockResolvedValue({
     id: 1, type: 'summary', userId: 7,
     channel: { title: '<img src=x onerror=alert(1)>' },
@@ -26,7 +28,22 @@ beforeEach(() => {
   });
 });
 
+afterEach(() => {
+  vi.unstubAllEnvs();
+});
+
 describe('GET /api/reports/:id/export', () => {
+  it('returns 401 when request authorization fails', async () => {
+    mocks.verify.mockResolvedValueOnce({
+      authorized: false,
+      response: NextResponse.json({ error: 'Требуется вход' }, { status: 401 }),
+    });
+
+    const response = await GET(request(), context());
+    expect(response.status).toBe(401);
+    expect(mocks.report).not.toHaveBeenCalled();
+  });
+
   it('returns a downloadable document with escaped report data', async () => {
     const response = await GET(request(), context());
     const html = await response.text();
@@ -39,12 +56,53 @@ describe('GET /api/reports/:id/export', () => {
     expect(html).not.toContain('<img');
   });
 
-  it('rejects another users report and an admin-only persona before rendering', async () => {
-    mocks.report.mockResolvedValueOnce({ type: 'summary', userId: 8 });
+  it('rejects null-owner reports, another users report, and persona reports for non-admin users', async () => {
+    mocks.report.mockResolvedValueOnce({ id: 1, type: 'summary', userId: null });
     expect((await GET(request(), context())).status).toBe(404);
-    mocks.report.mockResolvedValueOnce({ type: 'persona', userId: 7 });
+    mocks.report.mockResolvedValueOnce({ id: 1, type: 'summary', userId: 8 });
+    expect((await GET(request(), context())).status).toBe(404);
+    mocks.report.mockResolvedValueOnce({ id: 1, type: 'persona', userId: 7 });
     expect((await GET(request(), context())).status).toBe(404);
     expect(mocks.log).not.toHaveBeenCalled();
+  });
+
+  it('allows master ADMIN to export null-owner and persona reports', async () => {
+    mocks.verify.mockResolvedValue({ authorized: true, userId: null, role: 'ADMIN' });
+    mocks.report.mockResolvedValueOnce({
+      id: 1, type: 'summary', userId: null, channel: null,
+      content: JSON.stringify({ stats: [{ value: '10', label: 'Просмотры' }] }),
+      createdAt: new Date('2026-10-18T12:00:00.000Z'),
+    });
+    expect((await GET(request(), context())).status).toBe(200);
+
+    mocks.report.mockResolvedValueOnce({
+      id: 2, type: 'persona', userId: null, channel: { title: 'Ch' },
+      content: JSON.stringify({ archetype: 'Эксперт' }),
+      createdAt: new Date('2026-10-18T12:00:00.000Z'),
+    });
+    expect((await GET(request(), context('2'))).status).toBe(200);
+  });
+
+  it('does not escalate duplicate session cookies to admin when exporting null-owner reports', async () => {
+    vi.stubEnv('COLLECT_API_TOKEN', 'unit-test-access-key');
+    const actualAuth = await vi.importActual<typeof import('@/lib/auth')>('@/lib/auth');
+    mocks.verify.mockImplementation((req: NextRequest) => actualAuth.verifyBearerToken(req));
+    const userCookie = await actualAuth.createSessionCookieValue({ userId: 7, role: 'USER' });
+    const headers = {
+      Cookie: `${actualAuth.SESSION_COOKIE_NAME}=invalid; ${actualAuth.SESSION_COOKIE_NAME}=${userCookie}`,
+    };
+
+    mocks.report.mockResolvedValueOnce({
+      id: 1, type: 'summary', userId: null, channel: null,
+      content: '{}', createdAt: new Date('2026-10-18T12:00:00.000Z'),
+    });
+    expect((await GET(request(headers), context())).status).toBe(404);
+
+    mocks.report.mockResolvedValueOnce({
+      id: 1, type: 'summary', userId: 7, channel: null,
+      content: '{}', createdAt: new Date('2026-10-18T12:00:00.000Z'),
+    });
+    expect((await GET(request(headers), context())).status).toBe(200);
   });
 
   it('returns the existing format error for invalid JSON', async () => {

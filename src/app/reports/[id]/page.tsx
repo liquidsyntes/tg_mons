@@ -29,6 +29,7 @@ export default async function ReportDetailPage({ params }: { params: Promise<{ i
 
   const cookieStore = await cookies();
   const session = await parseSessionCookieValue(cookieStore.get(SESSION_COOKIE_NAME)?.value);
+  if (!session) notFound();
 
   const report = await prisma.aiReport.findUnique({
     where: { id: reportId },
@@ -37,14 +38,14 @@ export default async function ReportDetailPage({ params }: { params: Promise<{ i
 
   if (
     !report ||
-    (report.type === 'persona' && session?.role !== 'ADMIN') ||
-    (session?.userId && report.userId !== null && report.userId !== session.userId)
+    (report.type === 'persona' && session.role !== 'ADMIN') ||
+    (session.userId !== null && report.userId !== session.userId)
   ) {
     notFound();
   }
 
   const myChannel = report.type === 'compare'
-    ? await findUserMyChannel(session?.userId, report.nicheId)
+    ? await findUserMyChannel(session.userId, report.nicheId)
     : null;
 
   let parsedData = null;

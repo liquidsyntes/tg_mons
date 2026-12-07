@@ -1,9 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { NextRequest } from 'next/server';
+import { NextRequest, NextResponse } from 'next/server';
 import type { ChannelDetailStats } from '@/lib/types';
 
 const mocks = vi.hoisted(() => ({
-  extractRequestSession: vi.fn(),
+  verifyBearerToken: vi.fn(),
   resolveRequestNiche: vi.fn(),
   getChannelDetailStats: vi.fn(),
   listUserChannels: vi.fn(),
@@ -14,7 +14,7 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock('@/lib/auth', () => ({
-  extractRequestSession: mocks.extractRequestSession,
+  verifyBearerToken: mocks.verifyBearerToken,
 }));
 vi.mock('@/lib/user-niches', () => ({
   resolveRequestNiche: mocks.resolveRequestNiche,
@@ -85,7 +85,7 @@ function makeStats(id: number): ChannelDetailStats {
 describe('GET /api/channels/compare', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    mocks.extractRequestSession.mockResolvedValue({ authorized: true, userId: 7, role: 'USER' });
+    mocks.verifyBearerToken.mockResolvedValue({ authorized: true, userId: 7, role: 'USER' });
     mocks.resolveRequestNiche.mockImplementation(async (_req: unknown, userId: number | null) => ({
       userId,
       nicheId: userId !== null ? 1 : null,
@@ -98,6 +98,15 @@ describe('GET /api/channels/compare', () => {
 
   it('re-exports GET handler from /api/stats/compare', () => {
     expect(GET).toBe(STATS_COMPARE_GET);
+  });
+
+  it('returns 401 when unauthorized', async () => {
+    mocks.verifyBearerToken.mockResolvedValueOnce({
+      authorized: false,
+      response: NextResponse.json({ error: 'Требуется вход' }, { status: 401 }),
+    });
+    const res = await GET(new NextRequest('http://localhost:4000/api/channels/compare?ids=1,2'));
+    expect(res.status).toBe(401);
   });
 
   it('returns 400 when fewer than two valid ids are provided', async () => {

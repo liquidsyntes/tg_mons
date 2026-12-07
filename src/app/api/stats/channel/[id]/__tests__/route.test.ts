@@ -1,8 +1,8 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { NextRequest } from 'next/server';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { NextRequest, NextResponse } from 'next/server';
 
 const mocks = vi.hoisted(() => ({
-  extractRequestSession: vi.fn(),
+  verifyBearerToken: vi.fn(),
   resolveRequestNiche: vi.fn(),
   userChannelFindUnique: vi.fn(),
   userChannelFindFirst: vi.fn(),
@@ -12,7 +12,7 @@ const mocks = vi.hoisted(() => ({
   loggerError: vi.fn(),
 }));
 
-vi.mock('@/lib/auth', () => ({ extractRequestSession: mocks.extractRequestSession }));
+vi.mock('@/lib/auth', () => ({ verifyBearerToken: mocks.verifyBearerToken }));
 vi.mock('@/lib/user-niches', () => ({ resolveRequestNiche: mocks.resolveRequestNiche }));
 vi.mock('@/lib/prisma', () => ({
   prisma: {
@@ -38,7 +38,7 @@ import { GET } from '../route';
 describe('GET /api/stats/channel/[id]', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    mocks.extractRequestSession.mockResolvedValue({ authorized: true, userId: 5, role: 'USER' });
+    mocks.verifyBearerToken.mockResolvedValue({ authorized: true, userId: 5, role: 'USER' });
     mocks.resolveRequestNiche.mockResolvedValue({
       userId: 5,
       nicheId: 2,
@@ -48,6 +48,38 @@ describe('GET /api/stats/channel/[id]', () => {
     mocks.userChannelFindFirst.mockResolvedValue(null);
     mocks.cacheGet.mockReturnValue(undefined);
     mocks.getChannelDetailStats.mockResolvedValue({ channel: { id: 9, title: 'Demo' } });
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it('returns 401 when request is unauthorized', async () => {
+    mocks.verifyBearerToken.mockResolvedValueOnce({
+      authorized: false,
+      response: NextResponse.json({ error: 'Требуется вход' }, { status: 401 }),
+    });
+
+    const req = new NextRequest('http://localhost:4000/api/stats/channel/9');
+    const res = await GET(req, { params: Promise.resolve({ id: '9' }) });
+    expect(res.status).toBe(401);
+    expect(mocks.getChannelDetailStats).not.toHaveBeenCalled();
+  });
+
+  it('does not escalate duplicate session cookie to global admin', async () => {
+    vi.stubEnv('COLLECT_API_TOKEN', 'unit-test-access-key');
+    const actualAuth = await vi.importActual<typeof import('@/lib/auth')>('@/lib/auth');
+    mocks.verifyBearerToken.mockImplementationOnce((req: NextRequest) => actualAuth.verifyBearerToken(req));
+    const userCookie = await actualAuth.createSessionCookieValue({ userId: 5, role: 'USER' });
+
+    const req = new NextRequest('http://localhost:4000/api/stats/channel/9?period=7d', {
+      headers: {
+        Cookie: `${actualAuth.SESSION_COOKIE_NAME}=invalid; ${actualAuth.SESSION_COOKIE_NAME}=${userCookie}`,
+      },
+    });
+    const res = await GET(req, { params: Promise.resolve({ id: '9' }) });
+    expect(res.status).toBe(200);
+    expect(mocks.getChannelDetailStats).toHaveBeenCalledWith(9, '7d', 5, 2, 'Кофейни');
   });
 
   it('returns 400 for non-numeric channel id', async () => {
@@ -87,7 +119,7 @@ describe('GET /api/stats/channel/[id]', () => {
     expect(mocks.cacheSet).toHaveBeenCalledWith('channel:5:2:9:24h', { channel: { id: 9, title: 'Demo' } });
 
     vi.clearAllMocks();
-    mocks.extractRequestSession.mockResolvedValue({ authorized: true, userId: null, role: 'ADMIN' });
+    mocks.verifyBearerToken.mockResolvedValue({ authorized: true, userId: null, role: 'ADMIN' });
     mocks.cacheGet.mockReturnValue(undefined);
     mocks.getChannelDetailStats.mockResolvedValue({ channel: { id: 9, title: 'Global' } });
 

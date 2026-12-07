@@ -1,5 +1,5 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { NextRequest } from 'next/server';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { NextRequest, NextResponse } from 'next/server';
 
 const mocks = vi.hoisted(() => ({
   verify: vi.fn(),
@@ -17,7 +17,6 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('@/lib/auth', () => ({
   verifyBearerToken: mocks.verify,
-  extractRequestSession: vi.fn(),
 }));
 vi.mock('@/lib/user-niches', () => ({
   resolveRequestNiche: mocks.resolveRequestNiche,
@@ -48,7 +47,7 @@ vi.mock('@/lib/logger', () => ({
   logger: { error: vi.fn() },
 }));
 
-import { PATCH } from '../route';
+import { GET, PATCH } from '../route';
 
 function makePatchRequest(body: Record<string, unknown>) {
   return new NextRequest('http://localhost:4000/api/channels/7', {
@@ -88,6 +87,10 @@ describe('PATCH /api/channels/[id] tags', () => {
       title: 'Tech',
       tags: ['Конкуренты', 'AI'],
     });
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
   });
 
   it('normalizes and saves user channel tags', async () => {
@@ -142,5 +145,58 @@ describe('PATCH /api/channels/[id] tags', () => {
       where: { nicheId_channelId: { nicheId: 11, channelId: 7 } },
       data: { isMine: true },
     });
+  });
+});
+
+describe('GET /api/channels/[id]', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.verify.mockResolvedValue({ authorized: true, userId: 3, role: 'USER' });
+    mocks.resolveRequestNiche.mockResolvedValue({ userId: 3, nicheId: 11, niche: { id: 11 } });
+    mocks.metrics.mockResolvedValue({ id: 7, title: 'Tech' });
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it('returns 401 when unauthorized', async () => {
+    mocks.verify.mockResolvedValueOnce({
+      authorized: false,
+      response: NextResponse.json({ error: 'Требуется вход' }, { status: 401 }),
+    });
+
+    const res = await GET(new NextRequest('http://localhost:4000/api/channels/7'), {
+      params: Promise.resolve({ id: '7' }),
+    });
+    expect(res.status).toBe(401);
+    expect(mocks.metrics).not.toHaveBeenCalled();
+  });
+
+  it('keeps duplicate session cookie scoped to user without escalating to global admin', async () => {
+    vi.stubEnv('COLLECT_API_TOKEN', 'unit-test-access-key');
+    const actualAuth = await vi.importActual<typeof import('@/lib/auth')>('@/lib/auth');
+    mocks.verify.mockImplementationOnce((req: NextRequest) => actualAuth.verifyBearerToken(req));
+    const userCookie = await actualAuth.createSessionCookieValue({ userId: 3, role: 'USER' });
+
+    const res = await GET(
+      new NextRequest('http://localhost:4000/api/channels/7', {
+        headers: {
+          Cookie: `${actualAuth.SESSION_COOKIE_NAME}=invalid; ${actualAuth.SESSION_COOKIE_NAME}=${userCookie}`,
+        },
+      }),
+      { params: Promise.resolve({ id: '7' }) }
+    );
+    expect(res.status).toBe(200);
+    expect(mocks.metrics).toHaveBeenCalledWith(7, expect.any(Date), 3, 11);
+  });
+
+  it('allows master ADMIN global access', async () => {
+    mocks.verify.mockResolvedValueOnce({ authorized: true, userId: null, role: 'ADMIN' });
+    const res = await GET(new NextRequest('http://localhost:4000/api/channels/7'), {
+      params: Promise.resolve({ id: '7' }),
+    });
+    expect(res.status).toBe(200);
+    expect(mocks.metrics).toHaveBeenCalledWith(7);
   });
 });

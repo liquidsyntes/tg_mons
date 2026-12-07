@@ -2,24 +2,25 @@ import { logger } from '@/lib/logger';
 import { NextRequest, NextResponse } from 'next/server';
 import { getDashboardStats } from '@/lib/dashboard';
 import { metricsCache } from '@/lib/cache';
-import { getActiveSession } from '@/lib/users';
+import { verifyBearerToken } from '@/lib/auth';
 import { resolveRequestNiche } from '@/lib/user-niches';
 
 export const dynamic = 'force-dynamic';
 
 export async function GET(req: NextRequest) {
   try {
-    const session = await getActiveSession();
-    if (session.userId !== null) {
-      const nicheCtx = await resolveRequestNiche(req, session.userId);
+    const auth = await verifyBearerToken(req);
+    if (!auth.authorized) return auth.response;
+    if (auth.userId !== null) {
+      const nicheCtx = await resolveRequestNiche(req, auth.userId);
       const effectiveNicheId = nicheCtx.nicheId ?? -1;
-      const cacheKey = `dashboard:${session.userId}:${effectiveNicheId}`;
+      const cacheKey = `dashboard:${auth.userId}:${effectiveNicheId}`;
       const cached = metricsCache.get(cacheKey);
       if (cached) {
         return NextResponse.json(cached);
       }
 
-      const stats = await getDashboardStats(session.userId, effectiveNicheId);
+      const stats = await getDashboardStats(auth.userId, effectiveNicheId);
       metricsCache.set(cacheKey, stats);
       return NextResponse.json(stats);
     }

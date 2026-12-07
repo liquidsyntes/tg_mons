@@ -117,4 +117,33 @@ describe('middleware access boundary', () => {
     expect(blocked.status).toBe(403);
     expect(blocked.headers.get('set-cookie')).toContain(`${SESSION_COOKIE_NAME}=`);
   });
+
+  it('handles duplicate session cookies consistently without escalating user privileges', async () => {
+    const cookie = await createSessionCookieValue({ userId: 7, role: 'USER' });
+    findSessionUser.mockResolvedValue({ role: 'USER', accessStatus: 'ACTIVE' });
+
+    const invalidFirst = `${SESSION_COOKIE_NAME}=invalid; ${SESSION_COOKIE_NAME}=${cookie}`;
+    const allowed = await middleware(new NextRequest('http://localhost:4000/api/channels', {
+      headers: { Cookie: invalidFirst },
+    }));
+    expect(allowed.status).toBe(200);
+    expect(findSessionUser).toHaveBeenCalledWith({
+      where: { id: 7 },
+      select: { role: true, accessStatus: true },
+    });
+
+    findSessionUser.mockClear();
+    const invalidLast = `${SESSION_COOKIE_NAME}=${cookie}; ${SESSION_COOKIE_NAME}=invalid`;
+    const apiRejected = await middleware(new NextRequest('http://localhost:4000/api/channels', {
+      headers: { Cookie: invalidLast },
+    }));
+    expect(apiRejected.status).toBe(401);
+
+    const pageRejected = await middleware(new NextRequest('http://localhost:4000/reports', {
+      headers: { Cookie: invalidLast },
+    }));
+    expect(pageRejected.status).toBe(307);
+    expect(pageRejected.headers.get('location')).toBe('http://localhost:4000/login');
+    expect(findSessionUser).not.toHaveBeenCalled();
+  });
 });

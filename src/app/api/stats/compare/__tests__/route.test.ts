@@ -1,9 +1,9 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { NextRequest } from 'next/server';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { NextRequest, NextResponse } from 'next/server';
 import type { ChannelDetailStats, ChannelMetrics } from '@/lib/types';
 
 const mocks = vi.hoisted(() => ({
-  extractRequestSession: vi.fn(),
+  verifyBearerToken: vi.fn(),
   resolveRequestNiche: vi.fn(),
   getChannelDetailStats: vi.fn(),
   listUserChannels: vi.fn(),
@@ -12,7 +12,7 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock('@/lib/auth', () => ({
-  extractRequestSession: mocks.extractRequestSession,
+  verifyBearerToken: mocks.verifyBearerToken,
 }));
 vi.mock('@/lib/user-niches', () => ({
   resolveRequestNiche: mocks.resolveRequestNiche,
@@ -102,7 +102,7 @@ function makeDetailStats(
 describe('GET /api/stats/compare & /api/channels/compare', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    mocks.extractRequestSession.mockResolvedValue({ userId: 7, role: 'USER' });
+    mocks.verifyBearerToken.mockResolvedValue({ authorized: true, userId: 7, role: 'USER' });
     mocks.resolveRequestNiche.mockImplementation(async (_req: unknown, userId: number | null) => ({
       userId,
       nicheId: userId !== null ? 1 : null,
@@ -113,8 +113,36 @@ describe('GET /api/stats/compare & /api/channels/compare', () => {
     mocks.listUserChannels.mockResolvedValue([]);
   });
 
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
   it('re-exports GET on /api/channels/compare', () => {
     expect(CHANNELS_COMPARE_GET).toBe(GET);
+  });
+
+  it('returns 401 when unauthorized and keeps duplicate session cookie scoped to USER', async () => {
+    mocks.verifyBearerToken.mockResolvedValueOnce({
+      authorized: false,
+      response: NextResponse.json({ error: 'Требуется вход' }, { status: 401 }),
+    });
+    expect((await GET(new NextRequest('http://localhost:4000/api/stats/compare?ids=1,2'))).status).toBe(401);
+
+    vi.stubEnv('COLLECT_API_TOKEN', 'unit-test-access-key');
+    const actualAuth = await vi.importActual<typeof import('@/lib/auth')>('@/lib/auth');
+    mocks.verifyBearerToken.mockImplementationOnce((req: NextRequest) => actualAuth.verifyBearerToken(req));
+    const userCookie = await actualAuth.createSessionCookieValue({ userId: 7, role: 'USER' });
+
+    mocks.getChannelDetailStats.mockResolvedValueOnce(makeDetailStats(1, 'Мой')).mockResolvedValueOnce(null);
+    mocks.channelFindMany.mockResolvedValueOnce([{ id: 99 }]);
+
+    const res = await GET(new NextRequest('http://localhost:4000/api/stats/compare?ids=1,99', {
+      headers: {
+        Cookie: `${actualAuth.SESSION_COOKIE_NAME}=invalid; ${actualAuth.SESSION_COOKIE_NAME}=${userCookie}`,
+      },
+    }));
+    expect(res.status).toBe(403);
+    expect(mocks.getChannelDetailStats).toHaveBeenCalledWith(99, '7d', 7, 1);
   });
 
   it('returns 400 on invalid params, duplicates, or >4 channels', async () => {

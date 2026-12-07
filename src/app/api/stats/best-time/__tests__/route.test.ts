@@ -1,8 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { NextRequest } from 'next/server';
+import { NextRequest, NextResponse } from 'next/server';
 
 const mocks = vi.hoisted(() => ({
-  getActiveSession: vi.fn(),
+  verifyBearerToken: vi.fn(),
   resolveRequestNiche: vi.fn(),
   getBestTimeRecommendation: vi.fn(),
   cacheGet: vi.fn(),
@@ -10,7 +10,7 @@ const mocks = vi.hoisted(() => ({
   loggerError: vi.fn(),
 }));
 
-vi.mock('@/lib/users', () => ({ getActiveSession: mocks.getActiveSession }));
+vi.mock('@/lib/auth', () => ({ verifyBearerToken: mocks.verifyBearerToken }));
 vi.mock('@/lib/user-niches', () => ({ resolveRequestNiche: mocks.resolveRequestNiche }));
 vi.mock('@/lib/metrics', () => ({ getBestTimeRecommendation: mocks.getBestTimeRecommendation }));
 vi.mock('@/lib/cache', () => ({
@@ -27,10 +27,21 @@ const req = () => new NextRequest('http://localhost:4000/api/stats/best-time');
 describe('GET /api/stats/best-time', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    mocks.getActiveSession.mockResolvedValue({ userId: 12, role: 'USER' });
+    mocks.verifyBearerToken.mockResolvedValue({ authorized: true, userId: 12, role: 'USER' });
     mocks.resolveRequestNiche.mockResolvedValue({ userId: 12, nicheId: 4, niche: { id: 4 } });
     mocks.cacheGet.mockReturnValue(undefined);
     mocks.getBestTimeRecommendation.mockResolvedValue({ bestHourUtc: 15, slots: [] });
+  });
+
+  it('returns 401 when unauthorized', async () => {
+    mocks.verifyBearerToken.mockResolvedValueOnce({
+      authorized: false,
+      response: NextResponse.json({ error: 'Требуется вход' }, { status: 401 }),
+    });
+
+    const res = await GET(req());
+    expect(res.status).toBe(401);
+    expect(mocks.getBestTimeRecommendation).not.toHaveBeenCalled();
   });
 
   it('returns cached recommendation on cache hit using user-scoped key', async () => {
@@ -51,7 +62,7 @@ describe('GET /api/stats/best-time', () => {
     expect(mocks.cacheSet).toHaveBeenCalledWith('best-time:12:4', { bestHourUtc: 15, slots: [] });
 
     vi.clearAllMocks();
-    mocks.getActiveSession.mockResolvedValue({ userId: null, role: 'ADMIN' });
+    mocks.verifyBearerToken.mockResolvedValue({ authorized: true, userId: null, role: 'ADMIN' });
     mocks.cacheGet.mockReturnValue(undefined);
     mocks.getBestTimeRecommendation.mockResolvedValue({ bestHourUtc: 18, slots: [] });
 

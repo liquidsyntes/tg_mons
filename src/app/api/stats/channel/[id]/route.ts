@@ -2,7 +2,7 @@ import { logger } from '@/lib/logger';
 import { NextRequest, NextResponse } from 'next/server';
 import { getChannelDetailStats, parseStatsPeriod } from '@/lib/metrics';
 import { metricsCache } from '@/lib/cache';
-import { extractRequestSession } from '@/lib/auth';
+import { verifyBearerToken } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
 import { resolveRequestNiche } from '@/lib/user-niches';
 
@@ -14,6 +14,9 @@ export const dynamic = 'force-dynamic';
 
 export async function GET(req: NextRequest, context: RouteContext) {
   try {
+    const auth = await verifyBearerToken(req);
+    if (!auth.authorized) return auth.response;
+
     const { id } = await context.params;
     const channelId = parseInt(id, 10);
     if (isNaN(channelId)) {
@@ -22,10 +25,9 @@ export async function GET(req: NextRequest, context: RouteContext) {
 
     const { searchParams } = new URL(req.url);
     const period = parseStatsPeriod(searchParams.get('period'));
-    const session = await extractRequestSession(req);
 
-    if (session.userId) {
-      const nicheCtx = await resolveRequestNiche(req, session.userId);
+    if (auth.userId !== null) {
+      const nicheCtx = await resolveRequestNiche(req, auth.userId);
       let effectiveNicheId = nicheCtx.nicheId;
       let effectiveNicheName = nicheCtx.niche?.name ?? null;
 
@@ -37,9 +39,9 @@ export async function GET(req: NextRequest, context: RouteContext) {
                 select: { userId: true },
               })
             : null;
-        if ((!inActiveNiche || inActiveNiche.userId !== session.userId) && typeof prisma.userChannel.findFirst === 'function') {
+        if ((!inActiveNiche || inActiveNiche.userId !== auth.userId) && typeof prisma.userChannel.findFirst === 'function') {
           const anySub = await prisma.userChannel.findFirst({
-            where: { userId: session.userId, channelId },
+            where: { userId: auth.userId, channelId },
             include: { userNiche: { select: { id: true, name: true, isArchived: true } } },
             orderBy: [{ isActive: 'desc' }, { isMine: 'desc' }, { id: 'asc' }],
           });
@@ -52,8 +54,8 @@ export async function GET(req: NextRequest, context: RouteContext) {
 
       const cacheKey =
         effectiveNicheId !== null
-          ? `channel:${session.userId}:${effectiveNicheId}:${channelId}:${period}`
-          : `channel:${session.userId}:${channelId}:${period}`;
+          ? `channel:${auth.userId}:${effectiveNicheId}:${channelId}:${period}`
+          : `channel:${auth.userId}:${channelId}:${period}`;
       const cached = metricsCache.get(cacheKey);
       if (cached) {
         return NextResponse.json(cached);
@@ -62,7 +64,7 @@ export async function GET(req: NextRequest, context: RouteContext) {
       const detailStats = await getChannelDetailStats(
         channelId,
         period,
-        session.userId,
+        auth.userId,
         effectiveNicheId,
         effectiveNicheName,
       );

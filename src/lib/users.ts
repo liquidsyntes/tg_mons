@@ -5,14 +5,13 @@ import { ensureDefaultNicheForUser } from './user-niches';
 
 const INVITE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 
-export async function getActiveSession(): Promise<SessionIdentity> {
+export async function getActiveSession(): Promise<SessionIdentity | null> {
   try {
     const cookieStore = await cookies();
     const rawCookie = cookieStore.get(SESSION_COOKIE_NAME)?.value;
-    const parsed = await parseSessionCookieValue(rawCookie);
-    return parsed ?? { userId: null, role: 'ADMIN' };
+    return await parseSessionCookieValue(rawCookie);
   } catch {
-    return { userId: null, role: 'ADMIN' };
+    return null;
   }
 }
 

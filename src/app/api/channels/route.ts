@@ -3,7 +3,6 @@ import { NextRequest, NextResponse } from 'next/server';
 import { calculateChannelMetrics, getOverviewStats } from '@/lib/metrics';
 import { requestWorkerAddChannel, WorkerRequestError } from '@/lib/worker-client';
 import { verifyBearerToken } from '@/lib/auth';
-import { getActiveSession } from '@/lib/users';
 import { normalizeChannelTags } from '@/lib/tags';
 import { metricsCache, bestTimeCache } from '@/lib/cache';
 import { prisma } from '@/lib/prisma';
@@ -17,12 +16,13 @@ export const dynamic = 'force-dynamic';
 
 export async function GET(req: NextRequest) {
   try {
-    const session = await getActiveSession();
-    const nicheCtx = session.userId !== null ? await resolveRequestNiche(req, session.userId) : null;
-    if (session.userId !== null && nicheCtx?.nicheId === null) {
+    const authCheck = await verifyBearerToken(req);
+    if (!authCheck.authorized) return authCheck.response;
+    const nicheCtx = authCheck.userId !== null ? await resolveRequestNiche(req, authCheck.userId) : null;
+    if (authCheck.userId !== null && nicheCtx?.nicheId === null) {
       return NextResponse.json([]);
     }
-    const overview = await getOverviewStats(session.userId, nicheCtx?.nicheId ?? undefined);
+    const overview = await getOverviewStats(authCheck.userId, nicheCtx?.nicheId ?? undefined);
     return NextResponse.json(overview.channels);
   } catch (error: unknown) {
     logger.error('GET /api/channels error:', undefined, error);

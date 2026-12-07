@@ -212,11 +212,12 @@ export async function verifyBearerToken(request: NextRequest): Promise<AuthResul
   return { authorized: true, userId: session.userId, role: session.role };
 }
 
-export async function extractRequestSession(request?: Request | NextRequest): Promise<SessionIdentity> {
-  if (!request) return { userId: null, role: 'ADMIN' };
-  const cookieHeader = request.headers.get('cookie') || '';
-  const match = new RegExp(`(?:^|;\\s*)${SESSION_COOKIE_NAME}=([^;]+)`).exec(cookieHeader);
-  const rawCookie = match ? decodeURIComponent(match[1].trim()) : undefined;
-  const parsed = await parseSessionCookieValue(rawCookie);
-  return parsed ?? { userId: null, role: 'ADMIN' };
+export async function extractRequestSession(request?: Request | NextRequest): Promise<SessionIdentity | null> {
+  if (!request) return null;
+  const nextRequest =
+    request instanceof NextRequest
+      ? request
+      : new NextRequest(request.url, { method: request.method, headers: request.headers });
+  const auth = await verifyBearerToken(nextRequest);
+  return auth.authorized ? { userId: auth.userId, role: auth.role } : null;
 }
