@@ -1,7 +1,18 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { Api, TelegramClient } from 'telegram';
+import { StringSession } from 'telegram/sessions';
+import { TotalList } from 'telegram/Helpers';
+import bigInt from 'big-integer';
 import { TelegramTimeoutError, runCollectCycle } from '../collector';
-import { getTelegramClient } from '../client';
+import { disconnectTelegramClient, getTelegramClient } from '../client';
 import { prisma } from '@/lib/prisma';
+
+const dbMocks = vi.hoisted(() => ({
+  channelFindMany: vi.fn(),
+  channelFindUnique: vi.fn().mockResolvedValue({ id: 1, title: 'Channel', isActive: true, username: 'test' }),
+  channelUpdate: vi.fn().mockResolvedValue({}),
+  syncJobUpdateMany: vi.fn().mockResolvedValue({ count: 1 }),
+}));
 
 vi.mock('@/lib/prisma', () => ({
   prisma: {
@@ -14,9 +25,9 @@ vi.mock('@/lib/prisma', () => ({
       return callback({ $queryRaw: vi.fn().mockResolvedValue([{ acquired: true }]), syncJob });
     }),
     channel: {
-      findMany: vi.fn(),
-      findUnique: vi.fn().mockResolvedValue({ id: 1, title: 'Channel', isActive: true, username: 'test' }),
-      update: vi.fn().mockResolvedValue({}),
+      findMany: dbMocks.channelFindMany,
+      findUnique: dbMocks.channelFindUnique,
+      update: dbMocks.channelUpdate,
     },
     snapshot: {
       findFirst: vi.fn(),
@@ -45,13 +56,14 @@ vi.mock('@/lib/prisma', () => ({
     syncJob: {
       create: vi.fn().mockResolvedValue({ id: 1 }),
       update: vi.fn().mockResolvedValue({}),
-      updateMany: vi.fn().mockResolvedValue({ count: 1 }),
+      updateMany: dbMocks.syncJobUpdateMany,
     }
   },
 }));
 
 vi.mock('../client', () => ({
   getTelegramClient: vi.fn(),
+  disconnectTelegramClient: vi.fn().mockResolvedValue(undefined),
 }));
 
 describe('runCollectCycle Reconnection', () => {
@@ -125,4 +137,179 @@ describe('runCollectCycle Reconnection', () => {
       data: expect.objectContaining({ status: 'PARTIAL', channelsSucceeded: 1 }),
     }));
   });
+});
+
+interface StatefulChannel {
+  id: number;
+  title: string;
+  username: string | null;
+  tgId: bigint | null;
+  type: string;
+  niche: string;
+  isMine: boolean;
+  isFavorite: boolean;
+  isActive: boolean;
+  consecutiveErrors: number;
+  lastMessageId: bigint | null;
+  lastError: string | null;
+  lastCollectedAt: Date | null;
+  createdAt: Date;
+}
+
+function makeChannel(id: number): StatefulChannel {
+  return {
+    id,
+    title: `Channel ${id}`,
+    username: `test${id}`,
+    tgId: null,
+    type: 'channel',
+    niche: 'general',
+    isMine: false,
+    isFavorite: false,
+    isActive: true,
+    consecutiveErrors: 0,
+    lastMessageId: null,
+    lastError: null,
+    lastCollectedAt: null,
+    createdAt: new Date('2026-12-01T00:00:00.000Z'),
+  };
+}
+
+function makeChatFull(participantsCount: number): Api.messages.ChatFull {
+  return new Api.messages.ChatFull({
+    fullChat: new Api.ChannelFull({
+      id: bigInt(1),
+      about: '',
+      participantsCount,
+      readInboxMaxId: 0,
+      readOutboxMaxId: 0,
+      unreadCount: 0,
+      chatPhoto: new Api.PhotoEmpty({ id: bigInt(0) }),
+      notifySettings: new Api.PeerNotifySettings({}),
+      botInfo: [],
+      pts: 0,
+    }),
+    chats: [],
+    users: [],
+  });
+}
+
+function createStubClient(overrides: {
+  getEntity: (entity: unknown) => Promise<Api.PeerChannel>;
+  invoke: () => Promise<Api.messages.ChatFull>;
+  getMessages: (entity: unknown, options: unknown) => Promise<TotalList<Api.Message>>;
+}): TelegramClient {
+  const client = new TelegramClient(new StringSession(''), 1, 'test', {});
+  vi.spyOn(client, 'disconnect').mockResolvedValue(undefined);
+  Object.assign(client, overrides);
+  return client;
+}
+
+describe('runCollectCycle initial backfill and session auth error handling', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.useFakeTimers();
+    vi.spyOn(Math, 'random').mockReturnValue(0);
+    vi.stubEnv('TELEGRAM_BOT_TOKEN', '');
+    vi.stubEnv('WEB_INTERNAL_URL', '');
+    vi.stubEnv('COLLECT_API_TOKEN', '');
+    dbMocks.syncJobUpdateMany.mockResolvedValue({ count: 1 });
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllEnvs();
+    vi.restoreAllMocks();
+  });
+
+  async function runCycleWithFakeTimers() {
+    const promise = runCollectCycle();
+    await vi.runAllTimersAsync();
+    return promise;
+  }
+
+  it('preserves lastCollectedAt = null on fetchChannelMessages failure so the next run keeps 30-day backfill (limit: 1000)', async () => {
+    const channel = makeChannel(1);
+    const entity = new Api.PeerChannel({ channelId: bigInt(1) });
+    const getMessagesMock = vi.fn()
+      .mockRejectedValueOnce(new Error('RPCError: CHANNEL_PRIVATE'))
+      .mockResolvedValueOnce(new TotalList<Api.Message>());
+    const client = createStubClient({
+      getEntity: vi.fn().mockResolvedValue(entity),
+      invoke: vi.fn().mockResolvedValue(makeChatFull(100)),
+      getMessages: getMessagesMock,
+    });
+
+    vi.mocked(getTelegramClient).mockResolvedValue(client);
+    dbMocks.channelFindMany.mockImplementation(async () => [channel]);
+    dbMocks.channelFindUnique.mockImplementation(async () => channel);
+    dbMocks.channelUpdate.mockImplementation(async (args: {
+      data: {
+        lastMessageId?: bigint | null;
+        lastCollectedAt?: Date | null;
+        lastError?: string | null;
+        consecutiveErrors?: number;
+      };
+    }) => {
+      if (args.data.lastMessageId !== undefined) channel.lastMessageId = args.data.lastMessageId;
+      if (args.data.lastCollectedAt !== undefined) channel.lastCollectedAt = args.data.lastCollectedAt;
+      if (args.data.lastError !== undefined) channel.lastError = args.data.lastError;
+      if (args.data.consecutiveErrors !== undefined) channel.consecutiveErrors = args.data.consecutiveErrors;
+      return channel;
+    });
+
+    const firstResult = await runCycleWithFakeTimers();
+
+    expect(firstResult.errorCount).toBe(1);
+    expect(firstResult.successCount).toBe(0);
+    expect(getMessagesMock).toHaveBeenNthCalledWith(1, entity, { limit: 1000 });
+    expect(channel.lastCollectedAt).toBeNull();
+    expect(channel.consecutiveErrors).toBe(1);
+    expect(channel.lastError).toBe('RPCError: CHANNEL_PRIVATE');
+
+    const secondResult = await runCycleWithFakeTimers();
+
+    expect(secondResult.errorCount).toBe(0);
+    expect(secondResult.successCount).toBe(1);
+    expect(getMessagesMock).toHaveBeenNthCalledWith(2, entity, { limit: 1000 });
+    expect(channel.lastCollectedAt).toBeInstanceOf(Date);
+    expect(channel.consecutiveErrors).toBe(0);
+    expect(channel.lastError).toBeNull();
+  });
+
+  it.each(['AUTH_KEY_DUPLICATED', 'SESSION_REVOKED'])(
+    'aborts runCollectCycle with fatalError on %s from fetchChannelMessages without penalizing channels',
+    async (errorCode) => {
+      const channel1 = makeChannel(1);
+      const channel2 = makeChannel(2);
+      const entity = new Api.PeerChannel({ channelId: bigInt(1) });
+      const authError = Object.assign(new Error('RPC error'), { errorMessage: errorCode });
+      const getEntityMock = vi.fn().mockResolvedValue(entity);
+      const client = createStubClient({
+        getEntity: getEntityMock,
+        invoke: vi.fn().mockResolvedValue(makeChatFull(100)),
+        getMessages: vi.fn().mockRejectedValueOnce(authError),
+      });
+
+      vi.mocked(getTelegramClient).mockResolvedValue(client);
+      dbMocks.channelFindMany.mockResolvedValue([channel1, channel2]);
+
+      const result = await runCycleWithFakeTimers();
+
+      expect(result).toEqual(expect.objectContaining({
+        totalChannels: 2,
+        successCount: 0,
+        errorCount: 0,
+      }));
+      expect(getEntityMock).toHaveBeenCalledTimes(1);
+      expect(disconnectTelegramClient).toHaveBeenCalledTimes(1);
+      expect(dbMocks.channelUpdate).not.toHaveBeenCalled();
+      expect(dbMocks.syncJobUpdateMany).toHaveBeenCalledWith(expect.objectContaining({
+        data: expect.objectContaining({
+          status: 'FAILED',
+          errorSummary: expect.stringContaining('Telegram session authorization failed: RPC error'),
+        }),
+      }));
+    },
+  );
 });

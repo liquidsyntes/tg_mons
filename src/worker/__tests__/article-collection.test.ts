@@ -4,7 +4,14 @@ import { StringSession } from 'telegram/sessions';
 import bigInt from 'big-integer';
 import { collectChannelData } from '../collector';
 import { fetchChannelMessages, fetchFullChannel, resolveChannelEntity } from '../fetcher';
-import { getExistingGroupPost, getPreviousSnapshot, saveMentions, upsertPostWithReactions } from '../persister';
+import {
+  getExistingGroupPost,
+  getPreviousSnapshot,
+  saveMentions,
+  saveSnapshot,
+  updateChannelState,
+  upsertPostWithReactions,
+} from '../persister';
 import { savePostImage } from '../post-image';
 
 vi.mock('../persister');
@@ -340,6 +347,55 @@ describe('article collection', () => {
       reactions: 9,
       forwards: 3,
     }));
+  });
+
+  it('propagates fetchChannelMessages failure and skips updateChannelState even when FullChannel succeeds', async () => {
+    const client = new TelegramClient(new StringSession(''), 1, 'test', {});
+    vi.mocked(fetchFullChannel).mockResolvedValueOnce(
+      new Api.messages.ChatFull({
+        fullChat: new Api.ChannelFull({
+          id: bigInt(1),
+          about: '',
+          participantsCount: 250,
+          readInboxMaxId: 0,
+          readOutboxMaxId: 0,
+          unreadCount: 0,
+          chatPhoto: new Api.PhotoEmpty({ id: bigInt(0) }),
+          notifySettings: new Api.PeerNotifySettings({}),
+          botInfo: [],
+          pts: 0,
+        }),
+        chats: [],
+        users: [],
+      }),
+    );
+    vi.mocked(fetchChannelMessages).mockRejectedValueOnce(new Error('FLOOD_WAIT_30'));
+
+    await expect(collectChannelData(client, channel, true)).rejects.toThrow('FLOOD_WAIT_30');
+
+    expect(saveSnapshot).toHaveBeenCalledWith(1, 250);
+    expect(updateChannelState).not.toHaveBeenCalled();
+  });
+
+  it('propagates post persistence failure and skips updateChannelState', async () => {
+    const client = new TelegramClient(new StringSession(''), 1, 'test', {});
+    vi.mocked(fetchChannelMessages).mockResolvedValueOnce([message(15, 'Пост')]);
+    vi.mocked(upsertPostWithReactions).mockRejectedValueOnce(new Error('DB write failed'));
+
+    await expect(collectChannelData(client, channel, true)).rejects.toThrow('DB write failed');
+
+    expect(updateChannelState).not.toHaveBeenCalled();
+  });
+
+  it('propagates Telegram session auth error from fetchFullChannel before fetchChannelMessages', async () => {
+    const client = new TelegramClient(new StringSession(''), 1, 'test', {});
+    const sessionError = Object.assign(new Error('RPCError'), { errorMessage: 'SESSION_REVOKED' });
+    vi.mocked(fetchFullChannel).mockRejectedValueOnce(sessionError);
+
+    await expect(collectChannelData(client, channel, true)).rejects.toBe(sessionError);
+
+    expect(fetchChannelMessages).not.toHaveBeenCalled();
+    expect(updateChannelState).not.toHaveBeenCalled();
   });
 });
 
