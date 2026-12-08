@@ -263,24 +263,69 @@ export async function cleanupOldPostEngagementHours(now = new Date()): Promise<n
     return deleted;
 }
 
+export interface PersistableMention {
+    type: string;
+    targetUsername?: string | null;
+    targetTgId?: bigint | null;
+    targetMessageId?: bigint | null;
+}
+
+function mentionIdentityKey(mention: PersistableMention): string {
+    if (mention.type === 'forward') {
+        return `forward:${mention.targetTgId?.toString() ?? ''}`;
+    }
+    return `${mention.type}:${(mention.targetUsername ?? '').toLowerCase()}:${mention.targetTgId?.toString() ?? ''}`;
+}
+
 export async function saveMentions(
     postId: number,
     channelId: number,
-    mentions: { type: string; targetUsername?: string | null; targetTgId?: bigint | null; targetMessageId?: bigint | null }[]
+    mentions: PersistableMention[],
+    options?: { preserveExisting?: boolean }
 ) {
-    if (mentions.length > 0) {
-        await prisma.mention.deleteMany({ where: { sourcePostId: postId } });
-        await prisma.mention.createMany({
-            data: mentions.map(m => ({
-                sourcePostId: postId,
-                sourceChannelId: channelId,
-                targetUsername: m.targetUsername,
-                targetTgId: m.targetTgId,
-                targetMessageId: m.targetMessageId,
-                type: m.type,
-            }))
-        });
-    }
+    await prisma.$transaction(async (tx) => {
+        if (options?.preserveExisting) {
+            if (mentions.length === 0) return;
+            const existing = await tx.mention.findMany({
+                where: { sourcePostId: postId },
+                select: {
+                    type: true,
+                    targetUsername: true,
+                    targetTgId: true,
+                    targetMessageId: true,
+                },
+            });
+            const existingKeys = new Set(existing.map(mentionIdentityKey));
+            const missing = mentions.filter((m) => !existingKeys.has(mentionIdentityKey(m)));
+            if (missing.length > 0) {
+                await tx.mention.createMany({
+                    data: missing.map((m) => ({
+                        sourcePostId: postId,
+                        sourceChannelId: channelId,
+                        targetUsername: m.targetUsername,
+                        targetTgId: m.targetTgId,
+                        targetMessageId: m.targetMessageId,
+                        type: m.type,
+                    })),
+                });
+            }
+            return;
+        }
+
+        await tx.mention.deleteMany({ where: { sourcePostId: postId } });
+        if (mentions.length > 0) {
+            await tx.mention.createMany({
+                data: mentions.map((m) => ({
+                    sourcePostId: postId,
+                    sourceChannelId: channelId,
+                    targetUsername: m.targetUsername,
+                    targetTgId: m.targetTgId,
+                    targetMessageId: m.targetMessageId,
+                    type: m.type,
+                })),
+            });
+        }
+    });
 }
 
 export interface FraudSignalState {

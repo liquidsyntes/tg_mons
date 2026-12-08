@@ -15,6 +15,7 @@ const db = vi.hoisted(() => ({
   fraudUpdate: vi.fn(),
   fraudCreate: vi.fn(),
   fraudDeleteMany: vi.fn(),
+  mentionFindMany: vi.fn(),
   mentionDeleteMany: vi.fn(),
   mentionCreateMany: vi.fn(),
   transaction: vi.fn(),
@@ -41,7 +42,7 @@ vi.mock('@/lib/prisma', () => {
       findMany: db.postSnapshotFindMany,
       deleteMany: db.postSnapshotDeleteMany,
     },
-    mention: { deleteMany: db.mentionDeleteMany, createMany: db.mentionCreateMany },
+    mention: { findMany: db.mentionFindMany, deleteMany: db.mentionDeleteMany, createMany: db.mentionCreateMany },
     channelMetricDaily: { upsert: vi.fn(), findMany: vi.fn().mockResolvedValue([]) },
     fraudSignal,
     $transaction: db.transaction,
@@ -131,9 +132,17 @@ describe('collector persistence policy', () => {
     db.postSnapshotFindMany.mockResolvedValue([]);
     db.postSnapshotDeleteMany.mockResolvedValue({ count: 0 });
     db.fraudFindFirst.mockResolvedValue(null);
+    db.mentionFindMany.mockResolvedValue([]);
+    db.mentionDeleteMany.mockResolvedValue({ count: 0 });
+    db.mentionCreateMany.mockResolvedValue({ count: 0 });
     db.transaction.mockImplementation(async (callback: (tx: object) => Promise<unknown>) => callback({
       post: { findUnique: db.postFindUnique, upsert: db.postUpsert },
       postEngagementHour: { upsert: db.engagementUpsert },
+      mention: {
+        findMany: db.mentionFindMany,
+        deleteMany: db.mentionDeleteMany,
+        createMany: db.mentionCreateMany,
+      },
       fraudSignal: {
         findFirst: db.fraudFindFirst,
         update: db.fraudUpdate,
@@ -225,12 +234,104 @@ describe('collector persistence policy', () => {
     });
   });
 
-  it('persists the target message ID with a mention', async () => {
+  it('persists the target message ID with a mention inside a transaction', async () => {
+    const order: string[] = [];
+    db.mentionDeleteMany.mockImplementationOnce(async () => {
+      order.push('deleteMany');
+      return { count: 1 };
+    });
+    db.mentionCreateMany.mockImplementationOnce(async () => {
+      order.push('createMany');
+      return { count: 1 };
+    });
+
     await saveMentions(10, 1, [{ type: 'forward', targetTgId: 7n, targetMessageId: 42n }]);
+
+    expect(db.transaction).toHaveBeenCalledOnce();
+    expect(order).toEqual(['deleteMany', 'createMany']);
+    expect(db.mentionDeleteMany).toHaveBeenCalledWith({ where: { sourcePostId: 10 } });
     expect(db.mentionCreateMany).toHaveBeenCalledWith({ data: [{
       sourcePostId: 10, sourceChannelId: 1, targetUsername: undefined,
       targetTgId: 7n, targetMessageId: 42n, type: 'forward',
     }] });
+  });
+
+  it('clears stale mentions when saveMentions receives an empty list', async () => {
+    await saveMentions(10, 1, []);
+
+    expect(db.transaction).toHaveBeenCalledOnce();
+    expect(db.mentionDeleteMany).toHaveBeenCalledWith({ where: { sourcePostId: 10 } });
+    expect(db.mentionCreateMany).not.toHaveBeenCalled();
+  });
+
+  it('rolls back mention deletion when createMany fails inside the transaction', async () => {
+    interface StoredMentionRow {
+      sourcePostId: number;
+      sourceChannelId: number;
+      targetUsername?: string | null;
+      targetTgId?: bigint | null;
+      targetMessageId?: bigint | null;
+      type: string;
+    }
+    let committedRows: StoredMentionRow[] = [
+      { sourcePostId: 10, sourceChannelId: 1, targetUsername: 'old_partner', type: 'mention' },
+    ];
+
+    db.transaction.mockImplementationOnce(async (callback: (tx: object) => Promise<unknown>) => {
+      let stagedRows = [...committedRows];
+      const result = await callback({
+        mention: {
+          deleteMany: vi.fn(async ({ where }: { where: { sourcePostId: number } }) => {
+            stagedRows = stagedRows.filter((row) => row.sourcePostId !== where.sourcePostId);
+            return { count: 1 };
+          }),
+          createMany: vi.fn(async () => {
+            throw new Error('DB insert failed');
+          }),
+        },
+      });
+      committedRows = stagedRows;
+      return result;
+    });
+
+    await expect(
+      saveMentions(10, 1, [{ type: 'mention', targetUsername: 'new_partner' }]),
+    ).rejects.toThrow('DB insert failed');
+
+    expect(committedRows).toEqual([
+      { sourcePostId: 10, sourceChannelId: 1, targetUsername: 'old_partner', type: 'mention' },
+    ]);
+  });
+
+  it('appends only missing mentions without deleting existing rows when preserveExisting is enabled', async () => {
+    db.mentionFindMany.mockResolvedValueOnce([
+      { type: 'mention', targetUsername: 'root_partner', targetTgId: null, targetMessageId: null },
+    ]);
+
+    await saveMentions(
+      10,
+      1,
+      [
+        { type: 'mention', targetUsername: 'root_partner' },
+        { type: 'mention', targetUsername: 'child_partner', targetMessageId: 55n },
+      ],
+      { preserveExisting: true },
+    );
+
+    expect(db.transaction).toHaveBeenCalledOnce();
+    expect(db.mentionDeleteMany).not.toHaveBeenCalled();
+    expect(db.mentionCreateMany).toHaveBeenCalledWith({
+      data: [
+        {
+          sourcePostId: 10,
+          sourceChannelId: 1,
+          targetUsername: 'child_partner',
+          targetTgId: undefined,
+          targetMessageId: 55n,
+          type: 'mention',
+        },
+      ],
+    });
   });
 
   it('updates one fraud signal for today and removes same-day duplicates', async () => {

@@ -32,7 +32,7 @@ import { detectAd } from '../lib/adDetector';
 import { detectContentType } from '../lib/contentType';
 import { readMessageContent } from './message-content';
 import { parseMessageReactions } from './message-reactions';
-import { extractPostMentions } from './post-mentions';
+import { extractPostMentions, type PostMention } from './post-mentions';
 import { savePostImage } from './post-image';
 import {
   sendTelegramRuleAlert,
@@ -126,6 +126,19 @@ interface AlbumGroupState {
   isAd: boolean;
 }
 
+interface AlbumMentionsBatchState {
+  hasRootInBatch: boolean;
+  hasUnavailableContent: boolean;
+  mentionsByKey: Map<string, PostMention>;
+}
+
+function albumMentionKey(mention: PostMention): string {
+  if (mention.type === 'forward') {
+    return `forward:${mention.targetTgId?.toString() ?? ''}`;
+  }
+  return `${mention.type}:${(mention.targetUsername ?? '').toLowerCase()}:${mention.targetTgId?.toString() ?? ''}`;
+}
+
 export async function collectChannelData(
   client: TelegramClient,
   channel: { id: number; title: string; username: string | null; tgId: bigint | null; lastMessageId: bigint | null },
@@ -169,16 +182,24 @@ export async function collectChannelData(
   const options: FetchMessagesOptions = { limit: isBackfill ? 1000 : 200 };
   const messages = await fetchChannelMessages(client, entity, options, identifier);
   const sortedMessages = Array.from(messages)
-    .filter((msg) => Boolean(msg?.id) && Number.isFinite(Number(msg.id)))
+    .filter((msg) => {
+      if (!msg?.id || !Number.isFinite(Number(msg.id))) return false;
+      if (isBackfill && msg.date < thirtyDaysAgoSec) return false;
+      if (msg.action && msg.action.className !== 'MessageActionEmpty') return false;
+      return true;
+    })
     .sort((left, right) => Number(left.id) - Number(right.id));
+  const lastGroupMessageId = new Map<bigint, bigint>();
+  for (const msg of sortedMessages) {
+    if (msg.groupedId) {
+      lastGroupMessageId.set(BigInt(msg.groupedId.toString()), BigInt(msg.id));
+    }
+  }
   const groupPostsInBatch = new Map<bigint, AlbumGroupState>();
+  const albumMentionsInBatch = new Map<bigint, AlbumMentionsBatchState>();
 
   for (const msg of sortedMessages) {
-    if (!msg.id) continue;
     const msgDateSec = msg.date;
-
-    if (isBackfill && msgDateSec < thirtyDaysAgoSec) continue;
-    if (msg.action && msg.action.className !== 'MessageActionEmpty') continue;
 
     const messageId = BigInt(msg.id);
     if (messageId > maxMessageId) {
@@ -287,10 +308,43 @@ export async function collectChannelData(
       });
     }
 
-    if (content.available) {
-      const extractedMentions = extractPostMentions(msg, postText, channel.username);
-      if (!isAlbumChild || (!hasExistingGroupText && extractedMentions.length > 0)) {
+    if (!groupedId) {
+      if (content.available) {
+        const extractedMentions = extractPostMentions(msg, postText, channel.username);
         await saveMentions(post.id, channel.id, extractedMentions);
+      }
+    } else {
+      const albumState = albumMentionsInBatch.get(groupedId) ?? {
+        hasRootInBatch: false,
+        hasUnavailableContent: false,
+        mentionsByKey: new Map<string, PostMention>(),
+      };
+      if (!isAlbumChild) {
+        albumState.hasRootInBatch = true;
+      }
+      if (!content.available) {
+        albumState.hasUnavailableContent = true;
+      } else {
+        const extractedMentions = extractPostMentions(msg, text, channel.username);
+        for (const mention of extractedMentions) {
+          const key = albumMentionKey(mention);
+          const previous = albumState.mentionsByKey.get(key);
+          if (!previous) {
+            albumState.mentionsByKey.set(key, { ...mention });
+          } else if (previous.targetMessageId === undefined && mention.targetMessageId !== undefined) {
+            albumState.mentionsByKey.set(key, { ...previous, targetMessageId: mention.targetMessageId });
+          }
+        }
+      }
+      albumMentionsInBatch.set(groupedId, albumState);
+
+      if (lastGroupMessageId.get(groupedId) === messageId) {
+        const albumMentions = [...albumState.mentionsByKey.values()];
+        if (albumState.hasRootInBatch && !albumState.hasUnavailableContent) {
+          await saveMentions(post.id, channel.id, albumMentions);
+        } else if (albumMentions.length > 0) {
+          await saveMentions(post.id, channel.id, albumMentions, { preserveExisting: true });
+        }
       }
     }
 

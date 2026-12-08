@@ -297,6 +297,7 @@ describe('article collection', () => {
     expect(posts.get(101n)?.isAd).toBe(true);
     expect(posts.get(101n)?.reactions).toBe(15);
     expect(posts.get(101n)?.forwards).toBe(4);
+    expect(saveMentions).not.toHaveBeenCalled();
   });
 
   it('enriches an empty album root when caption, ad markers, reactions and forwards sit on a child item', async () => {
@@ -336,6 +337,7 @@ describe('article collection', () => {
       forwards: 3,
       views: 320,
     }));
+    expect(saveMentions).toHaveBeenCalledTimes(1);
     expect(saveMentions).toHaveBeenCalledWith(42, 1, [{ type: 'mention', targetUsername: 'partner' }]);
 
     await collectChannelData(client, channel);
@@ -347,6 +349,75 @@ describe('article collection', () => {
       reactions: 9,
       forwards: 3,
     }));
+    expect(saveMentions).toHaveBeenCalledTimes(2);
+    expect(saveMentions).toHaveBeenNthCalledWith(2, 42, 1, [{ type: 'mention', targetUsername: 'partner' }]);
+  });
+
+  it('clears mentions when a post or album caption is edited to remove links', async () => {
+    const client = new TelegramClient(new StringSession(''), 1, 'test', {});
+    createAlbumStore();
+
+    vi.mocked(fetchChannelMessages).mockResolvedValueOnce([message(50, 'Реклама @partner')]);
+    await collectChannelData(client, channel);
+    expect(saveMentions).toHaveBeenLastCalledWith(42, 1, [{ type: 'mention', targetUsername: 'partner' }]);
+
+    vi.mocked(fetchChannelMessages).mockResolvedValueOnce([message(50, 'Обновлённый текст без ссылок')]);
+    await collectChannelData(client, channel);
+    expect(saveMentions).toHaveBeenLastCalledWith(42, 1, []);
+
+    const albumRootEdited = message(101, 'Альбом без упоминаний');
+    albumRootEdited.groupedId = bigInt(901);
+    const albumChild = message(102, '');
+    albumChild.groupedId = bigInt(901);
+    vi.mocked(fetchChannelMessages).mockResolvedValueOnce([albumChild, albumRootEdited]);
+    await collectChannelData(client, channel);
+    expect(saveMentions).toHaveBeenLastCalledWith(43, 1, []);
+  });
+
+  it('accumulates and deduplicates mentions across album frames and preserves root mentions on partial child slices', async () => {
+    const client = new TelegramClient(new StringSession(''), 1, 'test', {});
+    createAlbumStore();
+
+    const forward1 = new Api.MessageFwdHeader({
+      fromId: new Api.PeerChannel({ channelId: bigInt(7) }),
+      channelPost: 501,
+      date: 1,
+    });
+    const forward2 = new Api.MessageFwdHeader({
+      fromId: new Api.PeerChannel({ channelId: bigInt(7) }),
+      channelPost: 502,
+      date: 1,
+    });
+
+    const msg201 = message(201, 'Часть 1 @partner_a');
+    msg201.groupedId = bigInt(950);
+    msg201.fwdFrom = forward1;
+
+    const msg202 = message(202, 'Часть 2 https://t.me/partner_a/77 и @partner_b');
+    msg202.groupedId = bigInt(950);
+    msg202.fwdFrom = forward2;
+
+    vi.mocked(fetchChannelMessages).mockResolvedValueOnce([msg202, msg201]);
+    await collectChannelData(client, channel);
+
+    expect(saveMentions).toHaveBeenCalledTimes(1);
+    expect(saveMentions).toHaveBeenCalledWith(42, 1, [
+      { type: 'forward', targetTgId: 7n, targetMessageId: 501n },
+      { type: 'mention', targetUsername: 'partner_a', targetMessageId: 77n },
+      { type: 'mention', targetUsername: 'partner_b' },
+    ]);
+
+    const partialChild = message(203, 'Дополнение @partner_c');
+    partialChild.groupedId = bigInt(950);
+    vi.mocked(fetchChannelMessages).mockResolvedValueOnce([partialChild]);
+    await collectChannelData(client, channel);
+
+    expect(saveMentions).toHaveBeenLastCalledWith(
+      42,
+      1,
+      [{ type: 'mention', targetUsername: 'partner_c' }],
+      { preserveExisting: true },
+    );
   });
 
   it('propagates fetchChannelMessages failure and skips updateChannelState even when FullChannel succeeds', async () => {
