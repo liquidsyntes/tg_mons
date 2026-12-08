@@ -133,4 +133,269 @@ describe('article collection', () => {
     expect(upsertPostWithReactions).toHaveBeenNthCalledWith(2, expect.objectContaining({ reactions: 3,
       reactionBreakdown: [{ emoji: '👍', count: 3 }] }));
   });
+
+  it('sorts descending getMessages album batches ascending and preserves root ad flag, reactions and forwards', async () => {
+    const client = new TelegramClient(new StringSession(''), 1, 'test', {});
+    const posts = createAlbumStore();
+
+    const msg103 = message(103, '');
+    msg103.groupedId = bigInt(777);
+    msg103.views = 485;
+    msg103.media = new Api.MessageMediaDocument({
+      document: new Api.Document({
+        id: bigInt(3),
+        accessHash: bigInt(3),
+        fileReference: Buffer.alloc(0),
+        date: 1,
+        mimeType: 'video/mp4',
+        size: bigInt(100),
+        dcId: 1,
+        attributes: [],
+      }),
+    });
+
+    const msg102 = message(102, '');
+    msg102.groupedId = bigInt(777);
+    msg102.views = 490;
+    msg102.media = new Api.MessageMediaPhoto({});
+
+    const msg101 = message(101, 'Реклама @partner');
+    msg101.groupedId = bigInt(777);
+    msg101.views = 500;
+    msg101.forwards = 4;
+    msg101.media = new Api.MessageMediaPhoto({});
+    msg101.reactions = new Api.MessageReactions({
+      results: [
+        new Api.ReactionCount({ reaction: new Api.ReactionEmoji({ emoticon: '🔥' }), count: 10 }),
+        new Api.ReactionCount({ reaction: new Api.ReactionEmoji({ emoticon: '👍' }), count: 5 }),
+      ],
+    });
+
+    vi.mocked(fetchChannelMessages).mockResolvedValue([msg103, msg102, msg101]);
+
+    await collectChannelData(client, channel);
+
+    expect(upsertPostWithReactions).toHaveBeenNthCalledWith(1, expect.objectContaining({
+      messageId: 101n,
+      text: 'Реклама @partner',
+      isAd: true,
+      reactions: 15,
+      reactionBreakdown: [{ emoji: '🔥', count: 10 }, { emoji: '👍', count: 5 }],
+      forwards: 4,
+      views: 500,
+      contentType: 'photo',
+    }));
+    expect(upsertPostWithReactions).toHaveBeenNthCalledWith(2, expect.objectContaining({
+      messageId: 101n,
+      text: null,
+      isAd: undefined,
+      reactions: null,
+      reactionBreakdown: null,
+      forwards: null,
+      views: null,
+      contentType: undefined,
+    }));
+    expect(upsertPostWithReactions).toHaveBeenNthCalledWith(3, expect.objectContaining({
+      messageId: 101n,
+      text: null,
+      isAd: undefined,
+      reactions: null,
+      reactionBreakdown: null,
+      forwards: null,
+      views: null,
+      contentType: undefined,
+    }));
+
+    expect(posts.size).toBe(1);
+    expect(posts.get(101n)).toEqual(expect.objectContaining({
+      messageId: 101n,
+      groupedId: 777n,
+      text: 'Реклама @partner',
+      isAd: true,
+      reactions: 15,
+      reactionBreakdown: [{ emoji: '🔥', count: 10 }, { emoji: '👍', count: 5 }],
+      forwards: 4,
+      views: 500,
+      contentType: 'photo',
+    }));
+    expect(saveMentions).toHaveBeenCalledTimes(1);
+    expect(saveMentions).toHaveBeenCalledWith(42, 1, [{ type: 'mention', targetUsername: 'partner' }]);
+
+    await collectChannelData(client, channel);
+
+    expect(posts.size).toBe(1);
+    expect(posts.get(101n)).toEqual(expect.objectContaining({
+      messageId: 101n,
+      isAd: true,
+      reactions: 15,
+      reactionBreakdown: [{ emoji: '🔥', count: 10 }, { emoji: '👍', count: 5 }],
+      forwards: 4,
+      contentType: 'photo',
+    }));
+  });
+
+  it('preserves isAd on an existing album when only captionless child frames are collected', async () => {
+    const client = new TelegramClient(new StringSession(''), 1, 'test', {});
+    const posts = createAlbumStore([{
+      id: 42,
+      channelId: 1,
+      messageId: 101n,
+      groupedId: 777n,
+      publishedAt: new Date(Math.floor(Date.now() / 1000) * 1000),
+      views: 500,
+      reactions: 15,
+      reactionBreakdown: [{ emoji: '🔥', count: 10 }, { emoji: '👍', count: 5 }],
+      comments: null,
+      forwards: 4,
+      text: 'Реклама @partner',
+      subscribersAtPublish: null,
+      isAd: true,
+      contentType: 'photo',
+      eventsScannedAt: null,
+      deletedAt: null,
+      deletedAfterHours: null,
+      lastCheckedAt: null,
+    }]);
+
+    const msg103 = message(103, '');
+    msg103.groupedId = bigInt(777);
+    msg103.views = 480;
+    msg103.media = new Api.MessageMediaPhoto({});
+
+    const msg102 = message(102, '');
+    msg102.groupedId = bigInt(777);
+    msg102.views = 490;
+    msg102.media = new Api.MessageMediaPhoto({});
+
+    vi.mocked(fetchChannelMessages).mockResolvedValue([msg103, msg102]);
+
+    await collectChannelData(client, channel);
+
+    expect(upsertPostWithReactions).toHaveBeenNthCalledWith(1, expect.objectContaining({
+      messageId: 101n,
+      text: null,
+      isAd: undefined,
+      reactions: null,
+      forwards: null,
+      contentType: undefined,
+    }));
+    expect(upsertPostWithReactions).toHaveBeenNthCalledWith(2, expect.objectContaining({
+      messageId: 101n,
+      text: null,
+      isAd: undefined,
+      reactions: null,
+      forwards: null,
+      contentType: undefined,
+    }));
+    expect(posts.get(101n)?.isAd).toBe(true);
+    expect(posts.get(101n)?.reactions).toBe(15);
+    expect(posts.get(101n)?.forwards).toBe(4);
+  });
+
+  it('enriches an empty album root when caption, ad markers, reactions and forwards sit on a child item', async () => {
+    const client = new TelegramClient(new StringSession(''), 1, 'test', {});
+    const posts = createAlbumStore();
+
+    const msg103 = message(103, '');
+    msg103.groupedId = bigInt(888);
+    msg103.views = 310;
+    msg103.media = new Api.MessageMediaPhoto({});
+
+    const msg102 = message(102, 'Реклама @partner');
+    msg102.groupedId = bigInt(888);
+    msg102.views = 320;
+    msg102.forwards = 3;
+    msg102.media = new Api.MessageMediaPhoto({});
+    msg102.reactions = new Api.MessageReactions({
+      results: [new Api.ReactionCount({ reaction: new Api.ReactionEmoji({ emoticon: '🔥' }), count: 9 })],
+    });
+
+    const msg101 = message(101, '');
+    msg101.groupedId = bigInt(888);
+    msg101.views = 300;
+    msg101.media = new Api.MessageMediaPhoto({});
+
+    vi.mocked(fetchChannelMessages).mockResolvedValue([msg103, msg102, msg101]);
+
+    await collectChannelData(client, channel);
+
+    expect(posts.size).toBe(1);
+    expect(posts.get(101n)).toEqual(expect.objectContaining({
+      messageId: 101n,
+      text: 'Реклама @partner',
+      isAd: true,
+      reactions: 9,
+      reactionBreakdown: [{ emoji: '🔥', count: 9 }],
+      forwards: 3,
+      views: 320,
+    }));
+    expect(saveMentions).toHaveBeenCalledWith(42, 1, [{ type: 'mention', targetUsername: 'partner' }]);
+
+    await collectChannelData(client, channel);
+
+    expect(posts.get(101n)).toEqual(expect.objectContaining({
+      messageId: 101n,
+      text: 'Реклама @partner',
+      isAd: true,
+      reactions: 9,
+      forwards: 3,
+    }));
+  });
 });
+
+type StoredPost = Awaited<ReturnType<typeof upsertPostWithReactions>>;
+
+function createAlbumStore(initialPosts: StoredPost[] = []) {
+  const posts = new Map<bigint, StoredPost>(initialPosts.map(post => [post.messageId, post]));
+  let nextId = initialPosts.reduce((max, post) => Math.max(max, post.id), 41) + 1;
+
+  vi.mocked(getExistingGroupPost).mockImplementation(async (channelId, groupedId) => {
+    const matches = [...posts.values()]
+      .filter(post => post.channelId === channelId && post.groupedId === groupedId)
+      .sort((left, right) => Number(left.messageId - right.messageId));
+    return matches[0] ?? null;
+  });
+
+  vi.mocked(upsertPostWithReactions).mockImplementation(async input => {
+    const existing = posts.get(input.messageId);
+    const reactionBreakdown = input.reactionBreakdown?.map(item => ({ emoji: item.emoji, count: item.count }));
+    const normalizedUpdateText = input.text && input.text.trim().length > 0 ? input.text : undefined;
+    const saved: StoredPost = existing
+      ? {
+          ...existing,
+          views: input.views ?? existing.views,
+          reactions: input.reactions ?? existing.reactions,
+          reactionBreakdown: reactionBreakdown !== undefined ? reactionBreakdown : existing.reactionBreakdown,
+          comments: input.comments ?? existing.comments,
+          forwards: input.forwards ?? existing.forwards,
+          text: normalizedUpdateText ?? existing.text,
+          groupedId: input.groupedId ?? existing.groupedId,
+          isAd: input.isAd ?? existing.isAd,
+          contentType: input.contentType ?? existing.contentType,
+        }
+      : {
+          id: nextId++,
+          channelId: input.channelId,
+          messageId: input.messageId,
+          groupedId: input.groupedId,
+          publishedAt: input.publishedAt,
+          views: input.views,
+          reactions: input.reactions,
+          reactionBreakdown: reactionBreakdown ?? null,
+          comments: input.comments,
+          forwards: input.forwards,
+          text: input.text,
+          subscribersAtPublish: input.subscribersAtPublish,
+          isAd: input.isAd ?? false,
+          contentType: input.contentType ?? 'text',
+          eventsScannedAt: null,
+          deletedAt: null,
+          deletedAfterHours: null,
+          lastCheckedAt: null,
+        };
+    posts.set(saved.messageId, saved);
+    return saved;
+  });
+
+  return posts;
+}

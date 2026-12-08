@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest';
 
 const db = vi.hoisted(() => ({
   postUpsert: vi.fn(),
+  postFindFirst: vi.fn(),
   postFindUnique: vi.fn(),
   engagementUpsert: vi.fn(),
   engagementFindMany: vi.fn(),
@@ -31,7 +32,7 @@ vi.mock('@/lib/prisma', () => {
     channel: { findUnique: vi.fn(), findMany: vi.fn(), update: vi.fn() },
     snapshot: { findFirst: vi.fn(), findMany: vi.fn(), create: vi.fn() },
     post: { findMany: vi.fn().mockResolvedValue([]), count: vi.fn(), upsert: db.postUpsert,
-      findUnique: db.postFindUnique },
+      findFirst: db.postFindFirst, findUnique: db.postFindUnique },
     postEngagementHour: { upsert: db.engagementUpsert, findMany: db.engagementFindMany,
       deleteMany: db.engagementDeleteMany },
     postSnapshot: {
@@ -61,7 +62,7 @@ vi.mock('telegram/sessions/index.js', () => ({
 }));
 
 import { withRateLimitAndRetry, sleep } from '@/worker/fetcher';
-import { cleanupOldPostEngagementHours, cleanupOldPostSnapshots, saveFraudSignal, saveMentions, upsertPostWithReactions } from '@/worker/persister';
+import { cleanupOldPostEngagementHours, cleanupOldPostSnapshots, getExistingGroupPost, saveFraudSignal, saveMentions, upsertPostWithReactions } from '@/worker/persister';
 
 describe('withRateLimitAndRetry', () => {
   it('returns result on first success', async () => {
@@ -122,6 +123,7 @@ describe('collector persistence policy', () => {
     vi.setSystemTime(now);
     vi.clearAllMocks();
     db.postUpsert.mockResolvedValue({ id: 7 });
+    db.postFindFirst.mockResolvedValue(null);
     db.postFindUnique.mockResolvedValue(null);
     db.engagementFindMany.mockResolvedValue([]);
     db.engagementDeleteMany.mockResolvedValue({ count: 0 });
@@ -278,5 +280,31 @@ describe('collector persistence policy', () => {
     expect(db.postSnapshotDeleteMany).toHaveBeenLastCalledWith({ where: {
       id: { in: [1001] }, collectedAt: { lt: new Date('2026-09-17T12:00:00.000Z') },
     } });
+  });
+
+  it('orders album root lookup ascending and ignores blank text or undefined metadata on updates', async () => {
+    await getExistingGroupPost(1, 99n);
+    expect(db.postFindFirst).toHaveBeenCalledWith({
+      where: { channelId: 1, groupedId: 99n },
+      orderBy: { messageId: 'asc' },
+    });
+
+    await upsertPostWithReactions({
+      ...post(now),
+      text: '   ',
+      reactions: null,
+      forwards: null,
+      isAd: undefined,
+      contentType: undefined,
+    });
+    expect(db.postUpsert).toHaveBeenLastCalledWith(expect.objectContaining({
+      update: expect.objectContaining({
+        text: undefined,
+        reactions: undefined,
+        forwards: undefined,
+        isAd: undefined,
+        contentType: undefined,
+      }),
+    }));
   });
 });

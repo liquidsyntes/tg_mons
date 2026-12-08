@@ -116,6 +116,16 @@ export async function addChannelByInput(input: string, isMine = false) {
   return await addChannelToDb({ tgId, username, title, type, isMine });
 }
 
+interface AlbumGroupState {
+  messageId: bigint;
+  text: string | null;
+  views: number | null;
+  reactions: number | null;
+  forwards: number | null;
+  comments: number | null;
+  isAd: boolean;
+}
+
 export async function collectChannelData(
   client: TelegramClient,
   channel: { id: number; title: string; username: string | null; tgId: bigint | null; lastMessageId: bigint | null },
@@ -159,8 +169,12 @@ export async function collectChannelData(
   try {
     const options: FetchMessagesOptions = { limit: isBackfill ? 1000 : 200 };
     const messages = await fetchChannelMessages(client, entity, options, identifier);
+    const sortedMessages = Array.from(messages)
+      .filter((msg) => Boolean(msg?.id) && Number.isFinite(Number(msg.id)))
+      .sort((left, right) => Number(left.id) - Number(right.id));
+    const groupPostsInBatch = new Map<bigint, AlbumGroupState>();
 
-    for (const msg of messages) {
+    for (const msg of sortedMessages) {
       if (!msg.id) continue;
       const msgDateSec = msg.date;
 
@@ -183,42 +197,102 @@ export async function collectChannelData(
       const forwards = typeof msg.forwards === 'number' ? msg.forwards : null;
       const comments = msg.replies && typeof msg.replies.replies === 'number' ? msg.replies.replies : null;
       const groupedId = msg.groupedId ? BigInt(msg.groupedId.toString()) : null;
-      
+
       let parsedReactions: ReturnType<typeof parseMessageReactions> = { reactions: null, reactionBreakdown: null };
       try {
         parsedReactions = parseMessageReactions(msg.reactions);
       } catch (error) {
         logger.warn('Could not read Telegram reactions', { channelId: channel.id, messageId: msg.id }, error);
       }
+
+      let existingGroupPost: AlbumGroupState | null = null;
       let targetMessageId = messageId;
       if (groupedId) {
-          const existingGroupPost = await getExistingGroupPost(channel.id, groupedId);
-          if (existingGroupPost) targetMessageId = existingGroupPost.messageId;
+        const persistedGroupPost = await getExistingGroupPost(channel.id, groupedId);
+        const batchGroupPost = groupPostsInBatch.get(groupedId) ?? null;
+        existingGroupPost = persistedGroupPost
+          ? {
+              messageId: persistedGroupPost.messageId,
+              text: batchGroupPost?.text ?? persistedGroupPost.text,
+              views:
+                batchGroupPost?.views != null && persistedGroupPost.views != null
+                  ? Math.max(batchGroupPost.views, persistedGroupPost.views)
+                  : (batchGroupPost?.views ?? persistedGroupPost.views),
+              reactions: batchGroupPost?.reactions ?? persistedGroupPost.reactions,
+              forwards: batchGroupPost?.forwards ?? persistedGroupPost.forwards,
+              comments: batchGroupPost?.comments ?? persistedGroupPost.comments,
+              isAd: Boolean(batchGroupPost?.isAd || persistedGroupPost.isAd),
+            }
+          : batchGroupPost;
+        if (existingGroupPost) targetMessageId = existingGroupPost.messageId;
       }
       const isAlbumChild = targetMessageId !== messageId;
 
-      const adDetection = detectAd(text);
-      const isAd = content.available ? adDetection.isAd || adDetection.isPartner : undefined;
-      const contentType = detectContentType(msg);
+      const hasExistingGroupText = Boolean(existingGroupPost?.text?.trim());
+      const postText = isAlbumChild && hasExistingGroupText ? null : text;
+      const postViews =
+        isAlbumChild && existingGroupPost?.views != null && (views === null || views <= existingGroupPost.views)
+          ? null
+          : views;
+      const hasExistingGroupReactions = (existingGroupPost?.reactions ?? 0) > 0;
+      const childHasPositiveReactions = (parsedReactions.reactions ?? 0) > 0;
+      const postReactions = isAlbumChild
+        ? (!hasExistingGroupReactions && childHasPositiveReactions ? parsedReactions.reactions : null)
+        : parsedReactions.reactions;
+      const postReactionBreakdown = isAlbumChild
+        ? (!hasExistingGroupReactions && childHasPositiveReactions ? parsedReactions.reactionBreakdown : null)
+        : parsedReactions.reactionBreakdown;
+      const postComments = isAlbumChild
+        ? ((existingGroupPost?.comments ?? 0) === 0 && comments !== null && comments > 0 ? comments : null)
+        : comments;
+      const postForwards = isAlbumChild
+        ? ((existingGroupPost?.forwards ?? 0) === 0 && forwards !== null && forwards > 0 ? forwards : null)
+        : forwards;
+
+      const adDetection = detectAd(postText);
+      const detectedIsAd = adDetection.isAd || adDetection.isPartner;
+      const isAd = !content.available
+        ? undefined
+        : isAlbumChild
+          ? (detectedIsAd ? true : undefined)
+          : groupedId && !postText && existingGroupPost
+            ? undefined
+            : detectedIsAd;
+      const contentType = isAlbumChild ? undefined : detectContentType(msg);
 
       const post = await upsertPostWithReactions({
         channelId: channel.id,
         messageId: targetMessageId,
         publishedAt,
-        views,
-        reactions: isAlbumChild ? null : parsedReactions.reactions,
-        reactionBreakdown: isAlbumChild ? null : parsedReactions.reactionBreakdown,
-        comments,
-        forwards: isAlbumChild ? null : forwards,
-        text,
+        views: postViews,
+        reactions: postReactions,
+        reactionBreakdown: postReactionBreakdown,
+        comments: postComments,
+        forwards: postForwards,
+        text: postText,
         groupedId,
         subscribersAtPublish: participantsCount,
         isAd,
         contentType,
       });
 
+      if (groupedId) {
+        groupPostsInBatch.set(groupedId, {
+          messageId: targetMessageId,
+          text: postText ?? existingGroupPost?.text ?? post.text ?? null,
+          views: postViews ?? existingGroupPost?.views ?? post.views ?? null,
+          reactions: postReactions ?? existingGroupPost?.reactions ?? post.reactions ?? null,
+          forwards: postForwards ?? existingGroupPost?.forwards ?? post.forwards ?? null,
+          comments: postComments ?? existingGroupPost?.comments ?? post.comments ?? null,
+          isAd: Boolean(isAd ?? existingGroupPost?.isAd ?? post.isAd),
+        });
+      }
+
       if (content.available) {
-        await saveMentions(post.id, channel.id, extractPostMentions(msg, text, channel.username));
+        const extractedMentions = extractPostMentions(msg, postText, channel.username);
+        if (!isAlbumChild || (!hasExistingGroupText && extractedMentions.length > 0)) {
+          await saveMentions(post.id, channel.id, extractedMentions);
+        }
       }
 
       try {

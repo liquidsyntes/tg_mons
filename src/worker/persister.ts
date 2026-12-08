@@ -127,7 +127,8 @@ export async function updateChannelErrorState(
 
 export async function getExistingGroupPost(channelId: number, groupedId: bigint) {
     return await prisma.post.findFirst({
-        where: { channelId, groupedId }
+        where: { channelId, groupedId },
+        orderBy: { messageId: 'asc' },
     });
 }
 
@@ -147,6 +148,7 @@ export async function upsertPostWithReactions(params: {
     contentType?: string;
 }) {
     const reactionBreakdown = params.reactionBreakdown?.map(item => ({ emoji: item.emoji, count: item.count }));
+    const normalizedUpdateText = params.text && params.text.trim().length > 0 ? params.text : undefined;
     const upsert = {
         where: {
             channelId_messageId: {
@@ -160,7 +162,7 @@ export async function upsertPostWithReactions(params: {
             reactionBreakdown,
             comments: params.comments ?? undefined,
             forwards: params.forwards ?? undefined,
-            text: params.text ?? undefined,
+            text: normalizedUpdateText,
             groupedId: params.groupedId ?? undefined,
             isAd: params.isAd ?? undefined,
             contentType: params.contentType ?? undefined,

@@ -2,35 +2,34 @@
 
 Дата снимка: 2026-12-08
 
-Ветка: `main` (базовая ревизия старта: `c0313aa`)
+Ветка: `main` (базовая ревизия старта: `3214050`)
 
 ## Реализовано
 
-1. **Выполнена задача [#113](https://github.com/liquidsyntes/tg_mons/issues/113) (адресная доставка персональных `AlertRule` в `User.telegramChatId`):**
-   - Расширен контракт `AlertSender` в [src/lib/alerts/types.ts](../src/lib/alerts/types.ts) до `(message: string, chatIdOverride?: string | null) => Promise<boolean>`; в [src/worker/retry-policy.ts](../src/worker/retry-policy.ts) `sendTelegramRuleAlert` запрещён откат на `TELEGRAM_CHAT_ID` при явно переданном `null` или пустом `chatIdOverride`.
-   - В [src/lib/alerts/evaluate.ts](../src/lib/alerts/evaluate.ts) и [src/lib/alerts/delivery.ts](../src/lib/alerts/delivery.ts) правила загружаются с `user: { select: { telegramChatId: true, accessStatus: true } }`. Персональные правила (`userId !== null`) требуют `accessStatus === 'ACTIVE'` и валидного `normalizeTelegramChatId(user.telegramChatId)` (без резервирования cooldown и без fallback на `TELEGRAM_CHAT_ID`); глобальные правила (`userId === null`) направляются в `TELEGRAM_CHAT_ID`.
-   - В [src/worker/collector.ts](../src/worker/collector.ts) запуск `checkChannelAlertRules` теперь требует только `TELEGRAM_BOT_TOKEN`, а в [src/app/api/alerts/route.ts](../src/app/api/alerts/route.ts) `GET /api/alerts` вычисляет `deliveryConfigured` по `User.telegramChatId` для пользовательских сессий и по `TELEGRAM_CHAT_ID` для мастер-сессии.
-   - Добавлены регрессионные unit-тесты в [alerts.test.ts](../src/lib/__tests__/alerts.test.ts), [rule-alert.test.ts](../src/worker/__tests__/rule-alert.test.ts), [alert-collection.test.ts](../src/worker/__tests__/alert-collection.test.ts) и [route.test.ts](../src/app/api/alerts/__tests__/route.test.ts); актуализирован [docs/api-reference.md](api-reference.md).
+1. **Выполнена задача [#114](https://github.com/liquidsyntes/tg_mons/issues/114) (хронологический порядок обхода `messages` и безопасное сведение альбомов `groupedId` в MTProto-сборщике):**
+   - В [src/worker/collector.ts](../src/worker/collector.ts) сообщения перед обработкой фильтруются по валидному `id` и сортируются по возрастанию `Number(msg.id)`; состояние альбома агрегируется в `AlbumGroupState` с объединением данных БД и текущего пакета. Пустые дочерние кадры альбома передают `isAd: undefined`, `contentType: undefined`, `text: null`, `reactions: null`, `reactionBreakdown: null`, `forwards: null`, не затирая поля корневого поста, но обогащая пустой корневой пост, если подпись, реклама или реакции находятся на дочернем элементе; также для дочерних кадров с уже существующим текстом корневого поста пропускаются пустые вызовы `saveMentions`.
+   - В [src/worker/persister.ts](../src/worker/persister.ts) `getExistingGroupPost` упорядочен по `messageId: 'asc'`, а `upsertPostWithReactions` защищён от перезаписи `Post.text` пустой или пробельной строкой при `update`.
+   - Добавлены регрессионные unit-тесты в [article-collection.test.ts](../src/worker/__tests__/article-collection.test.ts) и [collector.test.ts](../src/worker/__tests__/collector.test.ts); уточнён п. 4 раздела сбора в [docs/architecture.md](architecture.md).
 
-2. **Закрыта задача [#112](https://github.com/liquidsyntes/tg_mons/issues/112) (`c0313aa`, безопасность сессий и изоляция `AiReport`) и база `35f20ed` / `f617ecd` (`feat/multi-niche-workspaces`).**
+2. **Закрыты ранее:** [#113](https://github.com/liquidsyntes/tg_mons/issues/113) (`3214050`, адресная доставка персональных `AlertRule` в `User.telegramChatId`) и [#112](https://github.com/liquidsyntes/tg_mons/issues/112) (`c0313aa`, безопасность сессий и изоляция `AiReport`).
 
 ## Выполненные проверки
 
-- Таргетированные unit-тесты задачи #113 (`npx vitest run` по 5 файлам: `alerts.test.ts`, `alert-collection.test.ts`, `rule-alert.test.ts`, `app/api/alerts/__tests__/route.test.ts`, `digest.test.ts`): `5 passed (5)`, `69 passed (69)` (exit 0).
+- Таргетированные unit-тесты задачи #114 (`npx vitest run src/worker/__tests__/article-collection.test.ts src/worker/__tests__/collector.test.ts`): `2 passed (2)`, `23 passed (23)` (exit 0).
 - `npx tsc --noEmit` и `npx eslint src`: пройдены без ошибок (exit 0).
-- `npm test`: `217 passed | 3 skipped (220)`, `1371 passed | 11 skipped (1382)` (exit 0; пропущены 3 env-gated интеграционных файла без `DATABASE_URL`).
-- `npm run build`: успешен (`prisma generate` v6.19.3 + `next build`, `23/23` статических страниц сгенерированы, exit 0).
-- Проверка Docker Compose (`docker compose -f docker-compose.yml -f docker-compose.dev.yml ps`): не выполнена, так как локальный демон Docker Desktop не запущен (`pipe/dockerDesktopLinuxEngine` недоступен); обновление контейнеров (`docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d --build web worker`) и runtime-проверка не проводились.
+- `npm test`: `217 passed | 3 skipped (220)`, `1375 passed | 11 skipped (1386)` (exit 0; пропущены 3 env-gated интеграционных файла без `DATABASE_URL` на хосте).
+- Локальный Docker Compose: `tgmon-worker` пересоздан из Windows-окружения (`docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d --force-recreate --no-deps worker`, исправлен устаревший WSL bind-mount `/mnt/c/TgMon`), `GET http://127.0.0.1:4001/health` внутри `tgmon-worker` вернул `200 {"status":"ok"}`, `tgmon-web` (`GET http://127.0.0.1:4000/about`) вернул `200`, `tgmon-postgres` в статусе `healthy`.
+- `npm run build` на хосте не запускался (изменения не затрагивают Next.js App Router и клиентскую сборку; остаточный риск: проверка production-сборки отложена до соответствующей задачи).
 
 ## Незавершённые работы и риски
 
 - Остаток очереди аудита по волнам:
-  - Волна 1: [#114](https://github.com/liquidsyntes/tg_mons/issues/114), [#116](https://github.com/liquidsyntes/tg_mons/issues/116), [#117](https://github.com/liquidsyntes/tg_mons/issues/117), [#115](https://github.com/liquidsyntes/tg_mons/issues/115), [#118](https://github.com/liquidsyntes/tg_mons/issues/118), [#119](https://github.com/liquidsyntes/tg_mons/issues/119).
+  - Волна 1: [#116](https://github.com/liquidsyntes/tg_mons/issues/116), [#117](https://github.com/liquidsyntes/tg_mons/issues/117), [#115](https://github.com/liquidsyntes/tg_mons/issues/115), [#118](https://github.com/liquidsyntes/tg_mons/issues/118), [#119](https://github.com/liquidsyntes/tg_mons/issues/119).
   - Волна 2: [#120](https://github.com/liquidsyntes/tg_mons/issues/120), [#121](https://github.com/liquidsyntes/tg_mons/issues/121), [#122](https://github.com/liquidsyntes/tg_mons/issues/122), [#123](https://github.com/liquidsyntes/tg_mons/issues/123), [#124](https://github.com/liquidsyntes/tg_mons/issues/124), [#125](https://github.com/liquidsyntes/tg_mons/issues/125).
   - Волна 3: [#126](https://github.com/liquidsyntes/tg_mons/issues/126), [#127](https://github.com/liquidsyntes/tg_mons/issues/127), [#128](https://github.com/liquidsyntes/tg_mons/issues/128), [#129](https://github.com/liquidsyntes/tg_mons/issues/129).
 - Также открыта [#90](https://github.com/liquidsyntes/tg_mons/issues/90).
-- Остаточный риск: работа `tgmon-web` и `tgmon-worker` в Docker-контейнерах после правок #112 и #113 не проверялась вживую до запуска Docker Desktop.
+- Остаточный риск: живой MTProto-сбор реальных каналов в `tgmon-worker` не запускался; поведение проверено unit-тестами и health-проверкой запущенного dev-контейнера.
 
 ## Следующий конкретный шаг
 
-Выполнить задачу [#114](https://github.com/liquidsyntes/tg_mons/issues/114) (порядок обработки альбомов `groupedId`, сохранение реакций/пересылок и флага `isAd` в `collector.ts`), а после запуска Docker Desktop пересобрать и проверить `web` и `worker`.
+Выполнить задачу [#116](https://github.com/liquidsyntes/tg_mons/issues/116) (отказ от поглощения ошибок `fetchChannelMessages` и сохранение 30-дневного бэкфилла в `src/worker/collector.ts`).
