@@ -1,5 +1,5 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { Prisma } from '@prisma/client';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { Prisma, type UserAccessStatus } from '@prisma/client';
 import { channel } from './fixtures/channel-metrics';
 
 const mocks = vi.hoisted(() => ({
@@ -22,6 +22,7 @@ vi.mock('../prisma', () => ({ prisma: {
 vi.mock('../logger', () => ({ logger: { warn: mocks.warn } }));
 
 import { ALERT_COOLDOWN_MS } from '../alerts/types';
+import { sendNumericAlert } from '../alerts/delivery';
 import { checkChannelAlertRules } from '../alerts/evaluate';
 import {
   evaluateAlertRule,
@@ -50,15 +51,23 @@ const metrics = {
 function rule(overrides: Partial<{
   id: number; userId: number | null; nicheId: number | null; channelId: number | null; metric: string; operator: string;
   threshold: number; keywordQuery: string | null; enabled: boolean; lastFiredAt: Date | null;
+  user: { telegramChatId: string | null; accessStatus: UserAccessStatus } | null;
 }> = {}) {
+  const userId = overrides.userId ?? null;
+  const defaultUser = userId !== null ? { telegramChatId: `1000${userId}`, accessStatus: 'ACTIVE' as const } : null;
   return {
     id: 1, userId: null, nicheId: null, channelId: 5, metric: 'followers', operator: 'gt', threshold: 900,
-    keywordQuery: null, enabled: true, lastFiredAt: null, ...overrides,
+    keywordQuery: null, enabled: true, lastFiredAt: null,
+    ...overrides,
+    user: 'user' in overrides ? overrides.user : defaultUser,
   };
 }
 
+afterEach(() => vi.unstubAllEnvs());
+
 beforeEach(() => {
   vi.clearAllMocks();
+  vi.stubEnv('TELEGRAM_CHAT_ID', 'global-admin-chat');
   mocks.ruleFindMany.mockResolvedValue([]);
   mocks.subscriptions.mockResolvedValue([]);
   mocks.fireFindUnique.mockResolvedValue(null);
@@ -346,6 +355,82 @@ describe('alert rule evaluation', () => {
       expect(send).not.toHaveBeenCalled();
       expect(mocks.postFireDeleteMany).not.toHaveBeenCalled();
     });
+  });
+
+  it('routes personal numeric, keyword and viral alerts strictly to user.telegramChatId even without TELEGRAM_CHAT_ID', async () => {
+    vi.stubEnv('TELEGRAM_CHAT_ID', '');
+    mocks.ruleFindMany.mockResolvedValue([
+      rule({ id: 11, userId: 11, channelId: null, user: { telegramChatId: ' 555111 ', accessStatus: 'ACTIVE' } }),
+      rule({
+        id: 12, userId: 11, channelId: 5, metric: 'keyword', threshold: 0, keywordQuery: 'биткоин',
+        user: { telegramChatId: ' 555111 ', accessStatus: 'ACTIVE' },
+      }),
+      rule({
+        id: 13, userId: 12, channelId: null, metric: 'viralPostMultiplier', operator: 'gt', threshold: 2,
+        user: { telegramChatId: '@user_twelve_chat', accessStatus: 'ACTIVE' },
+      }),
+    ]);
+    mocks.subscriptions.mockResolvedValue([{ userId: 11 }, { userId: 12 }]);
+    const old = new Date(now.getTime() - 2 * ALERT_COOLDOWN_MS);
+    mocks.postFindMany.mockResolvedValue([
+      ...[1, 2, 3, 4].map(id => ({ id, messageId: BigInt(id), text: 'Базовый пост', views: 500, publishedAt: old })),
+      { id: 105, messageId: 905n, text: 'Биткоин и виральный охват', views: 2000, forwards: 10, publishedAt: now },
+    ]);
+    const send = vi.fn().mockResolvedValue(true);
+
+    expect(await checkChannelAlertRules(5, async () => metrics, send, now)).toBe(3);
+    expect(mocks.ruleFindMany).toHaveBeenCalledWith(expect.objectContaining({
+      include: { user: { select: { telegramChatId: true, accessStatus: true } } },
+    }));
+    expect(send).toHaveBeenCalledTimes(3);
+    expect(send).toHaveBeenNthCalledWith(1, expect.stringContaining('Подписчики: 1000'), '555111');
+    expect(send).toHaveBeenNthCalledWith(2, expect.stringContaining('Ключевое слово: «биткоин»'), '555111');
+    expect(send).toHaveBeenNthCalledWith(3, expect.stringContaining('виральный пост'), '@user_twelve_chat');
+  });
+
+  it('does not fall back to TELEGRAM_CHAT_ID or reserve cooldown when user chatId is missing, invalid or user is inactive', async () => {
+    vi.stubEnv('TELEGRAM_CHAT_ID', 'global-admin-chat');
+    mocks.ruleFindMany.mockResolvedValue([
+      rule({ id: 21, userId: 11, channelId: 5, user: { telegramChatId: null, accessStatus: 'ACTIVE' } }),
+      rule({ id: 22, userId: 12, channelId: 5, metric: 'keyword', keywordQuery: 'срочно', user: { telegramChatId: 'invalid chat', accessStatus: 'ACTIVE' } }),
+      rule({ id: 23, userId: 13, channelId: 5, user: { telegramChatId: '555333', accessStatus: 'BLOCKED' } }),
+      rule({ id: 24, userId: 14, channelId: 5, user: { telegramChatId: '555444', accessStatus: 'PENDING' } }),
+      rule({ id: 25, userId: 15, channelId: 5, user: null }),
+    ]);
+    const loadMetrics = vi.fn().mockResolvedValue(metrics);
+    const send = vi.fn().mockResolvedValue(true);
+
+    expect(await checkChannelAlertRules(5, loadMetrics, send, now)).toBe(0);
+    expect(loadMetrics).not.toHaveBeenCalled();
+    expect(send).not.toHaveBeenCalled();
+    expect(mocks.fireCreate).not.toHaveBeenCalled();
+    expect(mocks.postFireCreate).not.toHaveBeenCalled();
+  });
+
+  it('delivers global rules to TELEGRAM_CHAT_ID and skips only global rules when TELEGRAM_CHAT_ID is empty', async () => {
+    mocks.ruleFindMany.mockResolvedValue([
+      rule({ id: 31, userId: null, channelId: 5, user: null }),
+      rule({ id: 32, userId: 11, channelId: 5, user: { telegramChatId: '555111', accessStatus: 'ACTIVE' } }),
+    ]);
+    const send = vi.fn().mockResolvedValue(true);
+
+    expect(await checkChannelAlertRules(5, async () => metrics, send, now)).toBe(2);
+    expect(send).toHaveBeenNthCalledWith(1, expect.any(String), 'global-admin-chat');
+    expect(send).toHaveBeenNthCalledWith(2, expect.any(String), '555111');
+
+    send.mockClear();
+    vi.stubEnv('TELEGRAM_CHAT_ID', '');
+    expect(await checkChannelAlertRules(5, async () => metrics, send, now)).toBe(1);
+    expect(send).toHaveBeenCalledOnce();
+    expect(send).toHaveBeenCalledWith(expect.any(String), '555111');
+  });
+
+  it('blocks direct numeric delivery when an explicit chatIdOverride is null or blank', async () => {
+    const send = vi.fn().mockResolvedValue(true);
+    expect(await sendNumericAlert(rule({}), metrics, send, now, null)).toBe(0);
+    expect(await sendNumericAlert(rule({}), metrics, send, now, '   ')).toBe(0);
+    expect(send).not.toHaveBeenCalled();
+    expect(mocks.fireCreate).not.toHaveBeenCalled();
   });
 
 });

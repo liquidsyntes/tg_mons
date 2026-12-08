@@ -29,8 +29,10 @@ export function isTelegramSessionAuthError(error: unknown): boolean {
 }
 
 export async function sendTelegramRuleAlert(message: string, chatIdOverride?: string | null): Promise<boolean> {
-  const token = process.env.TELEGRAM_BOT_TOKEN;
-  const chatId = chatIdOverride?.trim() || process.env.TELEGRAM_CHAT_ID;
+  const token = process.env.TELEGRAM_BOT_TOKEN?.trim();
+  const chatId = chatIdOverride === undefined
+    ? process.env.TELEGRAM_CHAT_ID?.trim()
+    : chatIdOverride?.trim();
   if (!token || !chatId) return false;
 
   try {

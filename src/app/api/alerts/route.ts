@@ -5,6 +5,7 @@ import { verifyBearerToken } from '@/lib/auth';
 import { ALERT_METRICS } from '@/lib/alerts/types';
 import { isAlertMetric, isAlertOperator, normalizeKeywordQuery } from '@/lib/alerts/rules';
 import { resolveRequestNiche } from '@/lib/user-niches';
+import { normalizeTelegramChatId } from '@/lib/digest';
 
 export const dynamic = 'force-dynamic';
 
@@ -27,11 +28,18 @@ export async function GET(req: NextRequest) {
   try {
     const userId = auth.userId;
     const metrics = Object.entries(ALERT_METRICS).map(([value, description]) => ({ value, ...description }));
-    const deliveryConfigured = Boolean(process.env.TELEGRAM_BOT_TOKEN && process.env.TELEGRAM_CHAT_ID);
+    const botTokenConfigured = Boolean(process.env.TELEGRAM_BOT_TOKEN?.trim());
+    let deliveryConfigured = Boolean(botTokenConfigured && process.env.TELEGRAM_CHAT_ID?.trim());
 
     let nicheId: number | null = null;
     if (userId != null) {
-      const nicheCtx = await resolveRequestNiche(req, userId);
+      const [nicheCtx, user] = await Promise.all([
+        resolveRequestNiche(req, userId),
+        typeof prisma.user?.findUnique === 'function'
+          ? prisma.user.findUnique({ where: { id: userId }, select: { telegramChatId: true } })
+          : Promise.resolve(null),
+      ]);
+      deliveryConfigured = Boolean(botTokenConfigured && normalizeTelegramChatId(user?.telegramChatId));
       if (nicheCtx.nicheId === null) {
         return NextResponse.json({
           rules: [],

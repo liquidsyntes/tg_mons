@@ -10,6 +10,18 @@ interface DeliveryContext {
   postId?: number;
 }
 
+function bindTargetSender(
+  send: AlertSender,
+  chatIdOverride?: string | null,
+): ((message: string) => Promise<boolean>) | null {
+  if (chatIdOverride === undefined) {
+    return (message: string) => send(message);
+  }
+  const trimmed = chatIdOverride?.trim();
+  if (!trimmed) return null;
+  return (message: string) => send(message, trimmed);
+}
+
 async function deliverReservedAlert(
   context: DeliveryContext,
   sendMessage: () => Promise<boolean>,
@@ -34,9 +46,15 @@ async function deliverReservedAlert(
 }
 
 export async function sendKeywordAlerts(
-  rule: RuleForEvaluation, metrics: ChannelMetrics, posts: AlertPostRow[], send: AlertSender, now: Date,
+  rule: RuleForEvaluation,
+  metrics: ChannelMetrics,
+  posts: AlertPostRow[],
+  send: AlertSender,
+  now: Date,
+  chatIdOverride?: string | null,
 ): Promise<number> {
-  if (!rule.enabled || normalizeKeywordQuery(rule.keywordQuery) === null) return 0;
+  const sendToTarget = bindTargetSender(send, chatIdOverride);
+  if (!sendToTarget || !rule.enabled || normalizeKeywordQuery(rule.keywordQuery) === null) return 0;
   let sent = 0;
   for (const post of posts) {
     const text = post.text;
@@ -47,7 +65,7 @@ export async function sendKeywordAlerts(
     if (!claim) continue;
     sent += await deliverReservedAlert(
       { ruleId: rule.id, channelId: metrics.id, postId: post.id },
-      () => send(formatKeywordAlert(rule, metrics, { messageId: post.messageId, text }, matchedKeyword)),
+      () => sendToTarget(formatKeywordAlert(rule, metrics, { messageId: post.messageId, text }, matchedKeyword)),
       () => releaseKeywordPostFire(claim, now),
       'Keyword alert delivery failed', 'Keyword alert was not delivered', now,
     );
@@ -56,9 +74,16 @@ export async function sendKeywordAlerts(
 }
 
 export async function sendViralAlerts(
-  rule: RuleForEvaluation, metrics: ChannelMetrics, posts: AlertPostRow[], medianViews: number,
-  send: AlertSender, now: Date,
+  rule: RuleForEvaluation,
+  metrics: ChannelMetrics,
+  posts: AlertPostRow[],
+  medianViews: number,
+  send: AlertSender,
+  now: Date,
+  chatIdOverride?: string | null,
 ): Promise<number> {
+  const sendToTarget = bindTargetSender(send, chatIdOverride);
+  if (!sendToTarget) return 0;
   let sent = 0;
   for (const post of posts) {
     const views = post.views ?? null;
@@ -68,7 +93,7 @@ export async function sendViralAlerts(
     if (!claim) continue;
     sent += await deliverReservedAlert(
       { ruleId: rule.id, channelId: metrics.id, postId: post.id },
-      () => send(formatViralPostAlert(rule, metrics, {
+      () => sendToTarget(formatViralPostAlert(rule, metrics, {
         messageId: post.messageId, text: post.text, views, forwards: post.forwards ?? null,
       }, medianViews, multiplier)),
       () => releaseKeywordPostFire(claim, now),
@@ -79,15 +104,21 @@ export async function sendViralAlerts(
 }
 
 export async function sendNumericAlert(
-  rule: RuleForEvaluation, metrics: ChannelMetrics, send: AlertSender, now: Date,
+  rule: RuleForEvaluation,
+  metrics: ChannelMetrics,
+  send: AlertSender,
+  now: Date,
+  chatIdOverride?: string | null,
 ): Promise<number> {
+  const sendToTarget = bindTargetSender(send, chatIdOverride);
+  if (!sendToTarget) return 0;
   const value = evaluateAlertRule(rule, metrics);
   if (value === null) return 0;
   const claim = await claimRuleFire(rule.id, metrics.id, value, now);
   if (!claim) return 0;
   return deliverReservedAlert(
     { ruleId: rule.id, channelId: metrics.id },
-    () => send(formatAlert(rule, metrics, value)),
+    () => sendToTarget(formatAlert(rule, metrics, value)),
     () => releaseRuleFire(claim, now),
     'Rule alert delivery failed', 'Rule alert was not delivered', now,
   );

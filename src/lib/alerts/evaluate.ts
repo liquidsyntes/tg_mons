@@ -1,9 +1,25 @@
+import type { UserAccessStatus } from '@prisma/client';
 import { prisma } from '../prisma';
+import { normalizeTelegramChatId } from '../digest';
 import { calculateViralBaseline } from '../metrics/viral';
 import type { ChannelMetrics } from '../types';
 import { ALERT_COOLDOWN_MS, VIRAL_BASELINE_WINDOW_MS, type AlertPostRow, type AlertSender } from './types';
 import { normalizeKeywordQuery } from './rules';
 import { sendKeywordAlerts, sendViralAlerts, sendNumericAlert } from './delivery';
+
+function resolveRuleTargetChatId(
+  rule: {
+    userId: number | null;
+    user?: { telegramChatId: string | null; accessStatus: UserAccessStatus } | null;
+  },
+  globalChatId: string | null,
+): string | null {
+  if (rule.userId !== null) {
+    if (rule.user?.accessStatus !== 'ACTIVE') return null;
+    return normalizeTelegramChatId(rule.user.telegramChatId);
+  }
+  return globalChatId;
+}
 
 /** Claims each matching rule for this channel before sending, then releases it if delivery fails. */
 export async function checkChannelAlertRules(
@@ -14,11 +30,20 @@ export async function checkChannelAlertRules(
 ): Promise<number> {
   const rules = await prisma.alertRule.findMany({
     where: { enabled: true, OR: [{ channelId: null }, { channelId }] },
+    include: { user: { select: { telegramChatId: true, accessStatus: true } } },
     orderBy: { id: 'asc' },
   });
   if (rules.length === 0) return 0;
-  const hasNicheScopedRules = rules.some(rule => rule.userId !== null && rule.nicheId != null);
-  const ownerIds = [...new Set(rules.flatMap(rule =>
+
+  const globalChatId = process.env.TELEGRAM_CHAT_ID?.trim() || null;
+  const routableRules = rules.flatMap(rule => {
+    const targetChatId = resolveRuleTargetChatId(rule, globalChatId);
+    return targetChatId ? [{ rule, targetChatId }] : [];
+  });
+  if (routableRules.length === 0) return 0;
+
+  const hasNicheScopedRules = routableRules.some(({ rule }) => rule.userId !== null && rule.nicheId != null);
+  const ownerIds = [...new Set(routableRules.flatMap(({ rule }) =>
     (rule.channelId === null || rule.metric === 'keyword' || rule.metric === 'viralPostMultiplier' || rule.nicheId != null) && rule.userId !== null
       ? [rule.userId]
       : []
@@ -37,7 +62,7 @@ export async function checkChannelAlertRules(
         : [],
     ),
   );
-  const eligibleRules = rules.filter(rule => {
+  const eligibleRules = routableRules.filter(({ rule }) => {
     if (rule.channelId !== null && rule.channelId !== channelId) return false;
     if (rule.userId !== null && rule.nicheId != null) {
       return activeOwnerNiches.has(`${rule.userId}:${rule.nicheId}`);
@@ -52,10 +77,10 @@ export async function checkChannelAlertRules(
   if (!metrics || metrics.id !== channelId || !metrics.isActive) return 0;
 
   const hasKeywordRules = eligibleRules.some(
-    rule => rule.metric === 'keyword' && normalizeKeywordQuery(rule.keywordQuery) !== null,
+    ({ rule }) => rule.metric === 'keyword' && normalizeKeywordQuery(rule.keywordQuery) !== null,
   );
   const hasViralRules = eligibleRules.some(
-    rule => rule.metric === 'viralPostMultiplier' && rule.operator === 'gt' &&
+    ({ rule }) => rule.metric === 'viralPostMultiplier' && rule.operator === 'gt' &&
       Number.isFinite(rule.threshold) && rule.threshold > 0,
   );
   const recentWindowStart = new Date(now.getTime() - ALERT_COOLDOWN_MS);
@@ -96,13 +121,13 @@ export async function checkChannelAlertRules(
     : loadedPosts;
 
   let sent = 0;
-  for (const rule of eligibleRules) {
+  for (const { rule, targetChatId } of eligibleRules) {
     if (rule.metric === 'keyword') {
-      sent += await sendKeywordAlerts(rule, metrics, recentPosts, send, now);
+      sent += await sendKeywordAlerts(rule, metrics, recentPosts, send, now, targetChatId);
     } else if (rule.metric === 'viralPostMultiplier') {
-      if (viralBaseline) sent += await sendViralAlerts(rule, metrics, recentPosts, viralBaseline.medianViews, send, now);
+      if (viralBaseline) sent += await sendViralAlerts(rule, metrics, recentPosts, viralBaseline.medianViews, send, now, targetChatId);
     } else {
-      sent += await sendNumericAlert(rule, metrics, send, now);
+      sent += await sendNumericAlert(rule, metrics, send, now, targetChatId);
     }
   }
   return sent;

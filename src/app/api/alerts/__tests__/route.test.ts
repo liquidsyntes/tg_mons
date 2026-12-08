@@ -1,8 +1,8 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { NextRequest, NextResponse } from 'next/server';
 
 const mocks = vi.hoisted(() => ({
-  auth: vi.fn(), resolveNiche: vi.fn(), rules: vi.fn(), channels: vi.fn(), channel: vi.fn(),
+  auth: vi.fn(), resolveNiche: vi.fn(), userFindUnique: vi.fn(), rules: vi.fn(), channels: vi.fn(), channel: vi.fn(),
   userChannels: vi.fn(), userChannelFirst: vi.fn(),
   existing: vi.fn(), create: vi.fn(), updateMany: vi.fn(), findUnique: vi.fn(), deleteMany: vi.fn(),
 }));
@@ -14,6 +14,7 @@ vi.mock('@/lib/prisma', () => ({ prisma: {
     updateMany: mocks.updateMany, findUnique: mocks.findUnique, deleteMany: mocks.deleteMany,
   },
   channel: { findMany: mocks.channels, findUnique: mocks.channel },
+  user: { findUnique: mocks.userFindUnique },
   userChannel: { findMany: mocks.userChannels, findFirst: mocks.userChannelFirst },
 } }));
 vi.mock('@/lib/logger', () => ({ logger: { error: vi.fn() } }));
@@ -27,6 +28,8 @@ function request(method: string, body?: object) {
   });
 }
 
+afterEach(() => vi.unstubAllEnvs());
+
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.auth.mockResolvedValue({ authorized: true });
@@ -35,6 +38,7 @@ beforeEach(() => {
     nicheId: userId !== null ? 2 : null,
     niche: userId !== null ? { id: 2, userId, name: 'Вторая ниша' } : null,
   }));
+  mocks.userFindUnique.mockResolvedValue({ telegramChatId: '123456789' });
   mocks.rules.mockResolvedValue([]);
   mocks.channels.mockResolvedValue([]);
   mocks.userChannels.mockResolvedValue([]);
@@ -211,5 +215,47 @@ describe('/api/alerts', () => {
     expect(mocks.deleteMany).toHaveBeenLastCalledWith({
       where: { id: 10, userId: 5, nicheId: 2 },
     });
+  });
+
+  it('computes deliveryConfigured from user.telegramChatId for USER role regardless of global TELEGRAM_CHAT_ID', async () => {
+    mocks.auth.mockResolvedValue({ authorized: true, userId: 5, role: 'USER' });
+
+    vi.stubEnv('TELEGRAM_BOT_TOKEN', 'bot-token');
+    vi.stubEnv('TELEGRAM_CHAT_ID', '');
+    mocks.userFindUnique.mockResolvedValueOnce({ telegramChatId: ' 555111 ' });
+    const configuredRes = await GET(request('GET'));
+    expect(configuredRes.status).toBe(200);
+    expect((await configuredRes.json()).deliveryConfigured).toBe(true);
+    expect(mocks.userFindUnique).toHaveBeenCalledWith({
+      where: { id: 5 },
+      select: { telegramChatId: true },
+    });
+
+    vi.stubEnv('TELEGRAM_CHAT_ID', 'global-admin-chat');
+    mocks.userFindUnique.mockResolvedValueOnce({ telegramChatId: null });
+    const unlinkedRes = await GET(request('GET'));
+    expect((await unlinkedRes.json()).deliveryConfigured).toBe(false);
+
+    mocks.userFindUnique.mockResolvedValueOnce({ telegramChatId: 'invalid chat' });
+    mocks.resolveNiche.mockResolvedValueOnce({ userId: 5, nicheId: null, niche: null });
+    const noNicheInvalidRes = await GET(request('GET'));
+    expect((await noNicheInvalidRes.json()).deliveryConfigured).toBe(false);
+
+    vi.stubEnv('TELEGRAM_BOT_TOKEN', '');
+    mocks.userFindUnique.mockResolvedValueOnce({ telegramChatId: '555111' });
+    const noTokenRes = await GET(request('GET'));
+    expect((await noTokenRes.json()).deliveryConfigured).toBe(false);
+  });
+
+  it('computes deliveryConfigured from TELEGRAM_CHAT_ID for master session without userId', async () => {
+    mocks.auth.mockResolvedValue({ authorized: true, userId: null, role: 'ADMIN' });
+
+    vi.stubEnv('TELEGRAM_BOT_TOKEN', 'bot-token');
+    vi.stubEnv('TELEGRAM_CHAT_ID', 'global-admin-chat');
+    expect((await (await GET(request('GET'))).json()).deliveryConfigured).toBe(true);
+
+    vi.stubEnv('TELEGRAM_CHAT_ID', '');
+    expect((await (await GET(request('GET'))).json()).deliveryConfigured).toBe(false);
+    expect(mocks.userFindUnique).not.toHaveBeenCalled();
   });
 });

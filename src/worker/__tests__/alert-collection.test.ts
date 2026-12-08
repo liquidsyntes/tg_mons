@@ -107,6 +107,22 @@ describe('collection alert integration', () => {
       expect.stringContaining('#1: Synthetic collection failure'),
     );
   });
+  it('checks alert rules when TELEGRAM_BOT_TOKEN is set even without TELEGRAM_CHAT_ID', async () => {
+    vi.stubEnv('TELEGRAM_BOT_TOKEN', 'test-token');
+    vi.stubEnv('TELEGRAM_CHAT_ID', '');
+    const result = await runCollectCycle();
+    expect(result.successCount).toBe(1);
+    expect(mocks.checkAlerts).toHaveBeenCalledWith(1, expect.any(Function), expect.any(Function));
+  });
+
+  it('skips alert rule checks when TELEGRAM_BOT_TOKEN is empty', async () => {
+    vi.stubEnv('TELEGRAM_BOT_TOKEN', '');
+    vi.stubEnv('TELEGRAM_CHAT_ID', 'test-chat');
+    const result = await runCollectCycle();
+    expect(result.successCount).toBe(1);
+    expect(mocks.checkAlerts).not.toHaveBeenCalled();
+  });
+
   it('clears the active job and continues cleanup when finalization fails', async () => {
     mocks.finalize.mockRejectedValueOnce(new Error('Finalization unavailable'));
     expect((await runCollectCycle()).successCount).toBe(1);

@@ -26,7 +26,7 @@ export const MAX_KEYWORD_SNIPPET_LENGTH = 200;
 export type RuleForEvaluation = Pick<AlertRule, 'id' | 'channelId' | 'metric' | 'operator' | 'threshold' | 'enabled'> & {
   keywordQuery?: string | null;
 };
-export type AlertSender = (message: string) => Promise<boolean>;
+export type AlertSender = (message: string, chatIdOverride?: string | null) => Promise<boolean>;
 
 export interface AlertPostRow {
   id: number;

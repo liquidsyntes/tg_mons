@@ -304,7 +304,7 @@ export async function runCollectCycle(signal?: AbortSignal): Promise<{
           logger.error('Materialization failed', { title: channel.title }, err);
         });
 
-        if (materialized && process.env.TELEGRAM_BOT_TOKEN && process.env.TELEGRAM_CHAT_ID) {
+        if (materialized && process.env.TELEGRAM_BOT_TOKEN?.trim()) {
           try {
             await checkChannelAlertRules(channel.id, () => calculateChannelMetrics(channel.id), sendTelegramRuleAlert);
           } catch {
