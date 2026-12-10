@@ -363,8 +363,10 @@ model Mention {
   sourcePost    Post    @relation(fields: [sourcePostId], references: [id], onDelete: Cascade)
   sourceChannel Channel @relation(fields: [sourceChannelId], references: [id], onDelete: Cascade)
 
+  @@index([sourcePostId])
   @@index([sourceChannelId])
   @@index([targetUsername])
+  @@index([targetTgId, createdAt])
   @@map("mentions")
 }
 

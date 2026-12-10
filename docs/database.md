@@ -209,7 +209,7 @@ erDiagram
 | `PostEngagementHour` | `post_engagement_hours` | `id` (Int, autoincrement) | `@@unique([postId, hourStart])`<br>`@@index([channelId, hourStart])`<br>`@@index([hourStart])` | `channel` -> `Channel` (`Cascade`)<br>`post` -> `Post` (`Cascade`) | Положительные изменения реакций и пересылок, замеченные worker в UTC-часе; хранение 7 дней |
 | `PostViewSnapshot` | `post_view_snapshots` | `id` (Int, autoincrement) | `@@unique([postId, hoursAfterPost])`<br>`@@index([postId])` | `post` -> `Post` (`Cascade`) | Контрольные точки просмотров рекламных постов (1, 12, 24, 48 часов) для оценки рекламного охвата |
 | `AdPlacement` | `ad_placements` | `id` (Int, autoincrement) | `@@index([userId, targetChannelId])`<br>`@@index([userId, donorChannelId])`<br>`@@index([targetChannelId])`<br>`@@index([donorChannelId])`<br>`@@index([postId])` | `user` -> `User?` (`Cascade`)<br>`targetChannel` / `donorChannel` -> `Channel` (`Cascade`)<br>`post` -> `Post?` (`SetNull`) | Зафиксированные пользователем рекламные сделки: бюджет, формат (`1/24`, `2/48`), статус, `inviteLink` и фактические вступления |
-| `Mention` | `mentions` | `id` (Int, autoincrement) | `@@index([sourceChannelId])`<br>`@@index([targetUsername])` | `sourcePost` -> `Post` (`Cascade`)<br>`sourceChannel` -> `Channel` (`Cascade`) | Упоминания и репосты других каналов, найденные в собранных постах (без FK на целевой канал) |
+| `Mention` | `mentions` | `id` (Int, autoincrement) | `@@index([sourcePostId])`<br>`@@index([sourceChannelId])`<br>`@@index([targetUsername])`<br>`@@index([targetTgId, createdAt])` | `sourcePost` -> `Post` (`Cascade`)<br>`sourceChannel` -> `Channel` (`Cascade`) | Упоминания и репосты других каналов, найденные в собранных постах (без FK на целевой канал) |
 | `SyncJob` | `sync_jobs` | `id` (Int, autoincrement) | – | Нет внешних связей | История и аудит запусков циклов сбора данных: статус `SyncStatus`, счётчики, длительность |
 | `ChannelMetricDaily` | `channel_metrics_daily` | `id` (Int, autoincrement) | `@@unique([channelId, date])`<br>`@@index([date])` | `channel` -> `Channel` (`Cascade`) | Материализованные суточные агрегаты метрик канала (UTC) для быстрых аналитических выборок |
 | `AudienceDemographics` | `audience_demographics` | `id` (Int, autoincrement) | `@@index([channelId, capturedAt])` | `channel` -> `Channel` (`Cascade`) | Снимки языкового и географического распределения аудитории канала |
@@ -549,8 +549,10 @@ erDiagram
 | `createdAt` | `DateTime` | `created_at` | Нет | `now()` | Время записи упоминания |
 
 - **Индексы:**
+  - `@@index([sourcePostId])` для поиска по посту, обновления упоминаний и каскадного удаления.
   - `@@index([sourceChannelId])`
   - `@@index([targetUsername])`
+  - `@@index([targetTgId, createdAt])` для поиска по Telegram ID с ограничением по дате или без него.
 - **Связи:**
   - `sourcePost`: `Post` (`fields: [sourcePostId], references: [id], onDelete: Cascade`)
   - `sourceChannel`: `Channel` (`fields: [sourceChannelId], references: [id], onDelete: Cascade`)
@@ -813,7 +815,9 @@ flowchart TD
 ## Миграции и версионирование схемы
 
 Файлы миграций расположены в каталоге `prisma/migrations/`.
-- На **3 декабря 2026 года** в проекте **38 миграций**; последние миграции (от новых к более ранним):
+- На **10 декабря 2026 года** в проекте **40 миграций**. Последние миграции в порядке от новых к более ранним:
+  - `20261210210000_index_mentions` добавляет индексы `mentions(source_post_id)` и `mentions(target_tg_id, created_at)`. PostgreSQL может блокировать запись в `mentions` на время построения индексов.
+  - `20261204080000_multi_niche_workspaces` добавляет рабочие пространства ниш.
   - `20261202213000_post_drafts` - таблицы `post_drafts` и `post_draft_references` для Студии автора (с переносом активных карточек контент-плана из `user_saved_posts`);
   - `20261117090000_ai_budgets` – поля бюджетов AI в `system_settings`, enum `AiBudgetMode` и таблица `ai_budget_notices`;
   - `20261116100000_publication_collection_runs` – журнал диагностических проходов адресных замеров `publication_collection_runs`;
