@@ -98,9 +98,15 @@ export async function runDemographicsCycle(): Promise<void> {
   isRunning = true;
   try {
     const channels = await prisma.channel.findMany({
-      where: { isActive: true, isMine: true, type: 'channel', demographics: {
-        none: { capturedAt: { gte: demographicsWeekStart(new Date()) } },
-      } },
+      where: {
+        isActive: true,
+        type: 'channel',
+        OR: [
+          { isMine: true },
+          { userChannels: { some: { isActive: true, isMine: true } } },
+        ],
+        demographics: { none: { capturedAt: { gte: demographicsWeekStart(new Date()) } } },
+      },
       select: { id: true, username: true, tgId: true },
     });
     if (channels.length === 0) return;

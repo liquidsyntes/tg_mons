@@ -74,6 +74,35 @@ describe('demographics collection', () => {
     expect(await collectAudienceDemographics(client, channel)).toBe(false);
     expect(mocks.create).not.toHaveBeenCalled();
   });
+  it('selects both globally owned channels and active user-owned channels without a snapshot this week', async () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date(2026, 8, 13, 3));
+      await runDemographicsCycle();
+
+      expect(mocks.find).toHaveBeenCalledWith({
+        where: {
+          isActive: true,
+          type: 'channel',
+          OR: [
+            { isMine: true },
+            { userChannels: { some: { isActive: true, isMine: true } } },
+          ],
+          demographics: { none: { capturedAt: { gte: new Date(2026, 8, 13) } } },
+        },
+        select: { id: true, username: true, tgId: true },
+      });
+      expect(invoke).toHaveBeenCalledWith(expect.any(Api.stats.GetBroadcastStats), 4);
+      expect(mocks.create).toHaveBeenCalledOnce();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+  it('does not open a Telegram session when no channels qualify', async () => {
+    mocks.find.mockResolvedValue([]);
+    await runDemographicsCycle();
+    expect(mocks.client).not.toHaveBeenCalled();
+  });
   it('continues with another channel after failure', async () => {
     mocks.find.mockResolvedValue([channel, { ...channel, id: 2 }]);
     invoke.mockReset().mockRejectedValueOnce(new Error('timeout')).mockResolvedValueOnce({ fullChat: full }).mockResolvedValueOnce({ languagesGraph: graph });
