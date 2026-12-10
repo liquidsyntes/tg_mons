@@ -44,7 +44,7 @@ const posts = [
 describe('POST /api/events/scan', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    mocks.verifyAuth.mockResolvedValue({ authorized: true, userId: null });
+    mocks.verifyAuth.mockResolvedValue({ authorized: true, userId: null, role: 'ADMIN' });
     mocks.resolveNiche.mockImplementation(async (_req: unknown, userId: number | null) => ({
       userId,
       nicheId: userId !== null ? 1 : null,
@@ -259,11 +259,10 @@ describe('POST /api/events/scan', () => {
   });
 
   it('scopes scanned posts to the active user niche and rejects missing niche with 400', async () => {
-    mocks.verifyAuth.mockResolvedValueOnce({ authorized: true, userId: 7 });
+    mocks.verifyAuth.mockResolvedValue({ authorized: true, userId: 7, role: 'USER' });
     mocks.resolveNiche.mockResolvedValueOnce({ userId: 7, nicheId: null, niche: null });
     expect((await POST(request)).status).toBe(400);
 
-    mocks.verifyAuth.mockResolvedValueOnce({ authorized: true, userId: 7 });
     mocks.resolveNiche.mockResolvedValueOnce({ userId: 7, nicheId: 3, niche: { id: 3 } });
     mocks.findPosts.mockResolvedValueOnce([]);
     expect((await POST(request)).status).toBe(200);
@@ -271,6 +270,19 @@ describe('POST /api/events/scan', () => {
       where: expect.objectContaining({
         channel: { isActive: true, userChannels: { some: { userId: 7, nicheId: 3, isActive: true } } },
       }),
+    }));
+  });
+
+  it('allows the service bearer to scan without a user niche', async () => {
+    mocks.findPosts.mockResolvedValueOnce([]);
+    const response = await POST(new NextRequest(request.url, {
+      method: 'POST', headers: { Authorization: 'Bearer test-collect-token' },
+    }));
+
+    expect(response.status).toBe(200);
+    expect(mocks.resolveNiche).not.toHaveBeenCalled();
+    expect(mocks.findPosts).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.not.objectContaining({ channel: expect.anything() }),
     }));
   });
 });

@@ -29,11 +29,10 @@ export async function reserveOperation(actor: string, userId: number | null, kin
       if (existing.requestHash !== requestHash) throw new AiOperationError('Ключ операции уже использован с другими параметрами',409);
       return {operation:existing,created:false};
     }
-    const active = await tx.aiOperation.findFirst({where:{status:'RUNNING',...(kind==='events-scan'?{kind}:{actor,kind,requestHash})}});
-    if (active) {
-      if (active.actor !== actor) throw new AiOperationError('Сканирование уже выполняется',429,10);
-      return {operation:active,created:false};
-    }
+    const active = await tx.aiOperation.findFirst({
+      where: { status: 'RUNNING', actor, kind, ...(kind === 'events-scan' ? {} : { requestHash }) },
+    });
+    if (active) return { operation: active, created: false };
     const settings = await tx.systemSetting.findUnique({where:{id:'global'}});
     const budget = await budgetSnapshot(tx, now);
     if (settings?.aiBudgetMode === 'BLOCK' && budget.periods.some(p => p.reached)) throw new AiOperationError('Достигнут бюджет AI в USD (UTC). Новые операции заблокированы',429);

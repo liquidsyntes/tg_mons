@@ -34,7 +34,7 @@ function post(body: Record<string, unknown>) {
 describe('/api/settings', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    mocks.verifyAuth.mockResolvedValue({ authorized: true });
+    mocks.verifyAuth.mockResolvedValue({ authorized: true, userId: 1, role: 'ADMIN' });
     mocks.findUnique.mockResolvedValue(saved);
     mocks.upsert.mockResolvedValue(saved);
     delete process.env.OPENROUTER_API_KEY;
@@ -63,10 +63,26 @@ describe('/api/settings', () => {
   it('reports the environment fallback without exposing it', async () => {
     process.env.OPENROUTER_API_KEY = 'environment-secret';
     mocks.findUnique.mockResolvedValue({ ...saved, aiToken: null });
-    const response = await GET(new NextRequest(url));
+    mocks.verifyAuth.mockResolvedValue({ authorized: true, userId: null, role: 'ADMIN' });
+    const response = await GET(new NextRequest(url, { headers: { Authorization: 'Bearer test-collect-token' } }));
     const text = await response.text();
     expect(text).not.toContain('environment-secret');
     expect(JSON.parse(text).settings).toMatchObject({ hasToken: true, tokenSource: 'environment', tokenPreview: '...cret' });
+  });
+
+  it.each([
+    { storedToken: 'test-stored-token', environmentToken: undefined, hasToken: true },
+    { storedToken: null, environmentToken: 'test-environment-token', hasToken: true },
+    { storedToken: ' ', environmentToken: ' ', hasToken: false },
+  ])('only exposes safe AI settings to USER (hasToken=$hasToken)', async ({ storedToken, environmentToken, hasToken }) => {
+    if (environmentToken !== undefined) process.env.OPENROUTER_API_KEY = environmentToken;
+    mocks.verifyAuth.mockResolvedValue({ authorized: true, userId: 2, role: 'USER' });
+    mocks.findUnique.mockResolvedValue({ ...saved, aiToken: storedToken, digestEnabled: true, lastDigestAt: new Date() });
+
+    const response = await GET(new NextRequest(url));
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ settings: { aiProvider: 'openrouter', aiModel: 'saved-model', hasToken } });
   });
 
   it('preserves the token for model-only, empty, and masked submissions', async () => {

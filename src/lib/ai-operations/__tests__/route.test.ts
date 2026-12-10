@@ -20,6 +20,18 @@ it('returns the original action key when joining an in-flight request',async()=>
  const response=await withAiOperation('summary',vi.fn())(request());
  expect(response.status).toBe(202);expect(response.headers.get('X-AI-Operation-Key')).toBe('original-key');
 });
+it('passes separate actors for manual and scheduled event scans', async () => {
+ const scan = withAiOperation('events-scan', vi.fn());
+ const scanUrl = 'http://localhost/api/events/scan';
+ mocks.reserve.mockResolvedValue({created:false,operation:{id:'scan',key:'active-scan',status:'RUNNING'}});
+
+ expect((await scan(new NextRequest(scanUrl, {method:'POST'}))).status).toBe(202);
+ expect(mocks.reserve).toHaveBeenLastCalledWith('user:1', 1, 'events-scan', expect.any(String), expect.any(String));
+
+ mocks.auth.mockResolvedValueOnce({authorized:true,userId:null,role:'ADMIN'});
+ expect((await scan(new NextRequest(scanUrl, {method:'POST',headers:{Authorization:'Bearer test-collect-token'}}))).status).toBe(202);
+ expect(mocks.reserve).toHaveBeenLastCalledWith('system:bearer', null, 'events-scan', expect.any(String), expect.any(String));
+});
 it('does not expose another user report or allow downgraded persona replay',async()=>{
  mocks.report.mockResolvedValue(null);
  expect((await withAiOperation('action-plan',vi.fn())(request({reportId:3}))).status).toBe(403);

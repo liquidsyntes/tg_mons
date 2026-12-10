@@ -18,7 +18,10 @@ import { POST } from '../route';
 const request = () => new NextRequest('http://localhost:4000/api/collect/run', { method: 'POST' });
 
 describe('POST /api/collect/run', () => {
-  beforeEach(() => { vi.clearAllMocks(); mocks.verify.mockResolvedValue({ authorized: true }); });
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.verify.mockResolvedValue({ authorized: true, userId: 1, role: 'ADMIN' });
+  });
 
   it('returns 409 when worker already has a collection cycle', async () => {
     mocks.collect.mockRejectedValue(new WorkerRequestError(409, 'Сбор уже выполняется'));
@@ -34,7 +37,20 @@ describe('POST /api/collect/run', () => {
     expect(mocks.collect).not.toHaveBeenCalled();
   });
 
-  it('returns the worker result and invalidates web caches', async () => {
+  it('rejects USER without calling the worker or invalidating caches', async () => {
+    mocks.verify.mockResolvedValue({ authorized: true, userId: 2, role: 'USER' });
+
+    const response = await POST(request());
+
+    expect(response.status).toBe(403);
+    expect(await response.json()).toEqual({ error: 'Доступно только администратору' });
+    expect(mocks.collect).not.toHaveBeenCalled();
+    expect(mocks.invalidateMetrics).not.toHaveBeenCalled();
+    expect(mocks.invalidateBestTime).not.toHaveBeenCalled();
+  });
+
+  it.each([1, null])('returns the worker result and invalidates caches for ADMIN (userId=%s)', async userId => {
+    mocks.verify.mockResolvedValue({ authorized: true, userId, role: 'ADMIN' });
     const result = { totalChannels: 1, successCount: 1, errorCount: 0, totalPosts: 2, totalSnapshots: 1, durationMs: 100 };
     mocks.collect.mockResolvedValue(result);
     const response = await POST(request());

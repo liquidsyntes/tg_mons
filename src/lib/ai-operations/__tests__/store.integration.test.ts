@@ -64,21 +64,35 @@ describe.skipIf(!enabled)('AI admission with real PostgreSQL',()=>{
     expect(a.operation.id).not.toBe(b.operation.id);
     await expect(reserveOperation('user:1',1,'summary','key-a','b')).rejects.toMatchObject({status:409});
   });
+  it('allows concurrent event scans from different actors and joins an active scan from the same actor', async () => {
+    const userScan = await reserveOperation('user:2', 2, 'events-scan', 'scan-user-2', 'niche-a');
+    const [systemScan, otherUserScan, repeat] = await Promise.all([
+      reserveOperation('system:bearer', null, 'events-scan', 'scan-system', 'global'),
+      reserveOperation('user:3', 3, 'events-scan', 'scan-user-3', 'niche-a'),
+      reserveOperation('user:2', 2, 'events-scan', 'scan-user-repeat', 'niche-b'),
+    ]);
+
+    expect([userScan, systemScan, otherUserScan].every(scan => scan.created)).toBe(true);
+    expect(new Set([userScan, systemScan, otherUserScan].map(scan => scan.operation.id)).size).toBe(3);
+    expect(repeat.created).toBe(false);
+    expect(repeat.operation.id).toBe(userScan.operation.id);
+  });
   it('reconciles expired operations without dispatching again',async()=>{
     const a=await reserveOperation('user:1',1,'summary','key-a','a');
     await prisma.aiOperation.update({where:{id:a.operation.id},data:{expiresAt:new Date(0)}});
     const repeat=await reserveOperation('user:1',1,'summary','key-a','a');
     expect(repeat.created).toBe(false);expect(repeat.operation.status).toBe('UNKNOWN');
   });
-  it('enforces provider slots and records unknown transport outcomes',async()=>{
+  it('enforces shared provider slots across actors and records unknown transport outcomes',async()=>{
     await prisma.systemSetting.update({where:{id:'global'},data:{aiProviderConcurrency:1}});
-    const a=await reserveOperation('user:1',1,'summary','key-a','a');
+    const a=await reserveOperation('user:1',1,'events-scan','key-a','a');
+    const b=await reserveOperation('system:bearer',null,'events-scan','key-b','b');
     let release: (()=>void)|undefined;
     vi.spyOn(globalThis,'fetch').mockImplementation(async()=>{await new Promise<void>(r=>{release=r;});throw new Error('transport');});
     const running=operationContext.run({id:a.operation.id},()=>trackedProviderFetch('test','chat','https://example.org',{})).catch(e=>e);
     for(let i=0;i<50&&!release;i++)await new Promise(r=>setTimeout(r,20));
     expect(release).toBeDefined();
-    await expect(operationContext.run({id:a.operation.id},()=>trackedProviderFetch('test','chat','https://example.org',{}))).rejects.toMatchObject({status:429});
+    await expect(operationContext.run({id:b.operation.id},()=>trackedProviderFetch('test','chat','https://example.org',{}))).rejects.toMatchObject({status:429});
     release!();await running;
     expect((await prisma.aiProviderCall.findFirst())?.status).toBe('UNKNOWN');
   });

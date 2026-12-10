@@ -57,14 +57,17 @@ export default function SettingsPage() {
     ])
       .then(([settingsData, meData]) => {
         if (!settingsData?.settings || !meData?.user) throw new Error('Не удалось загрузить настройки');
-        const settings = settingsData.settings as SettingsView;
-        setProvider(settings.aiProvider || 'openrouter');
-        setModel(settings.aiModel || 'z-ai/glm-5.3-flash');
-        setTokenStatus({ hasToken: settings.hasToken, tokenPreview: settings.tokenPreview, tokenSource: settings.tokenSource });
-        setDigestEnabled(settings.digestEnabled);
-        setDigestHour(settings.digestHour);
-        setLastDigestAt(settings.lastDigestAt);
-        setCurrentUser(meData.user as CurrentUser);
+        const user = meData.user as CurrentUser;
+        setCurrentUser(user);
+        if (user.role === 'ADMIN') {
+          const settings = settingsData.settings as SettingsView;
+          setProvider(settings.aiProvider || 'openrouter');
+          setModel(settings.aiModel || 'z-ai/glm-5.3-flash');
+          setTokenStatus({ hasToken: settings.hasToken, tokenPreview: settings.tokenPreview, tokenSource: settings.tokenSource });
+          setDigestEnabled(settings.digestEnabled);
+          setDigestHour(settings.digestHour);
+          setLastDigestAt(settings.lastDigestAt);
+        }
         setLoading(false);
       })
       .catch(err => {

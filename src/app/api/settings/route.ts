@@ -30,7 +30,11 @@ export async function GET(req: NextRequest) {
   try {
     const settings = await prisma.systemSetting.findUnique({ where: { id: 'global' } })
       ?? await prisma.systemSetting.create({ data: { id: 'global', aiModel: DEFAULT_AI_MODEL } });
-    return NextResponse.json({ settings: publicSettings(settings) });
+    const view = publicSettings(settings);
+    if (auth.role === 'ADMIN') return NextResponse.json({ settings: view });
+
+    const { aiProvider, aiModel, hasToken } = view;
+    return NextResponse.json({ settings: { aiProvider, aiModel, hasToken } });
   } catch (error) {
     logger.error('GET /api/settings error:', undefined, error);
     return NextResponse.json({ error: 'Internal Server Error' }, { status: 500 });
