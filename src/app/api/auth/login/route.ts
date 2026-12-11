@@ -10,8 +10,9 @@ import {
   type UserRole,
 } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
-import { claimOrphanedDataForAdmin, normalizeUsername } from '@/lib/users';
+import { normalizeUsername } from '@/lib/users';
 import { ACTIVE_NICHE_COOKIE_NAME } from '@/lib/user-niches';
+import { reserveLoginAttempt } from './rate-limit';
 
 export async function POST(request: NextRequest): Promise<NextResponse> {
   if (!hasSameOrigin(request)) {
@@ -34,54 +35,69 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
 
   const record = body as Record<string, unknown>;
 
-  // Mode 1: Username + Password login
-  if (typeof record.username === 'string' || typeof record.password === 'string') {
-    const username = normalizeUsername(record.username);
-    const password = typeof record.password === 'string' ? record.password : '';
-    if (!username || !password) {
-      return NextResponse.json({ error: 'Введите корректный логин и пароль' }, { status: 400 });
-    }
-
-    const user = await prisma.user.findUnique({ where: { username } });
-    if (!user || !user.passwordHash || !(await verifyPassword(password, user.passwordHash))) {
-      return NextResponse.json({ error: 'Неверный логин или пароль' }, { status: 401 });
-    }
-    if (user.accessStatus !== 'ACTIVE') {
-      return NextResponse.json({ error: 'Доступ к аккаунту закрыт' }, { status: 403 });
-    }
-
-    const role: UserRole = user.role === 'ADMIN' ? 'ADMIN' : 'USER';
-    if (role === 'ADMIN') {
-      await claimOrphanedDataForAdmin(user.id);
-    }
-
-    const response = NextResponse.json(
-      { success: true, user: { id: user.id, username: user.username, role } },
-      { headers: { 'Cache-Control': 'no-store' } },
-    );
-    response.cookies.set({
-      name: SESSION_COOKIE_NAME,
-      value: await createSessionCookieValue({ userId: user.id, role }),
-      httpOnly: true,
-      secure: isSecureRequest(request),
-      sameSite: 'strict',
-      maxAge: SESSION_MAX_AGE_SECONDS,
-      path: '/',
-    });
-    response.cookies.set({
-      name: ACTIVE_NICHE_COOKIE_NAME,
-      value: '',
-      httpOnly: true,
-      secure: isSecureRequest(request),
-      sameSite: 'strict',
-      expires: new Date(0),
-      path: '/',
-    });
-    return response;
+  const usesPassword = typeof record.username === 'string' || typeof record.password === 'string';
+  const username = usesPassword ? normalizeUsername(record.username) : null;
+  const password = typeof record.password === 'string' ? record.password : '';
+  if (usesPassword && (!username || !password)) {
+    return NextResponse.json({ error: 'Введите корректный логин и пароль' }, { status: 400 });
   }
 
-  // Mode 2: Master accessKey login (admin / fallback)
-  const accessKey = 'accessKey' in record ? record.accessKey : undefined;
+  const attempt = reserveLoginAttempt(request.headers, username);
+  if ('retryAfter' in attempt) {
+    return NextResponse.json({ error: 'Слишком много попыток входа. Повторите позже.' }, {
+      status: 429,
+      headers: { 'Cache-Control': 'no-store', 'Retry-After': String(attempt.retryAfter) },
+    });
+  }
+
+  let result: Parameters<typeof attempt.finish>[0] = 'error';
+  try {
+    const response = username
+      ? await loginWithPassword(request, username, password)
+      : await loginWithAccessKey(request, record.accessKey);
+    result = response.ok ? 'success' : 'failure';
+    return response;
+  } finally {
+    attempt.finish(result);
+  }
+}
+
+async function loginWithPassword(request: NextRequest, username: string, password: string): Promise<NextResponse> {
+  const user = await prisma.user.findUnique({ where: { username } });
+  if (!user || !user.passwordHash || !(await verifyPassword(password, user.passwordHash))) {
+    return NextResponse.json({ error: 'Неверный логин или пароль' }, { status: 401 });
+  }
+  if (user.accessStatus !== 'ACTIVE') {
+    return NextResponse.json({ error: 'Доступ к аккаунту закрыт' }, { status: 403 });
+  }
+
+  const role: UserRole = user.role === 'ADMIN' ? 'ADMIN' : 'USER';
+  const response = NextResponse.json(
+    { success: true, user: { id: user.id, username: user.username, role } },
+    { headers: { 'Cache-Control': 'no-store' } },
+  );
+  response.cookies.set({
+    name: SESSION_COOKIE_NAME,
+    value: await createSessionCookieValue({ userId: user.id, role }),
+    httpOnly: true,
+    secure: isSecureRequest(request),
+    sameSite: 'strict',
+    maxAge: SESSION_MAX_AGE_SECONDS,
+    path: '/',
+  });
+  response.cookies.set({
+    name: ACTIVE_NICHE_COOKIE_NAME,
+    value: '',
+    httpOnly: true,
+    secure: isSecureRequest(request),
+    sameSite: 'strict',
+    expires: new Date(0),
+    path: '/',
+  });
+  return response;
+}
+
+async function loginWithAccessKey(request: NextRequest, accessKey: unknown): Promise<NextResponse> {
   if (!isValidAccessKey(accessKey)) {
     return NextResponse.json({ error: 'Неверный ключ доступа' }, { status: 401 });
   }
@@ -96,7 +112,6 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
       });
       if (adminUser) {
         adminUserId = adminUser.id;
-        await claimOrphanedDataForAdmin(adminUser.id);
       }
     }
   } catch {
