@@ -524,7 +524,7 @@ describe('handleTelegramBotCommand', () => {
       telegramUsername: null,
       role: 'USER',
     });
-    mocks.userChannelFindMany.mockResolvedValue([{ channelId: 10 }, { channelId: 11 }]);
+    mocks.userChannelFindMany.mockResolvedValue([{ channelId: 10 }, { channelId: 11 }, { channelId: 10 }]);
 
     const dbEvents = [
       {
@@ -544,17 +544,6 @@ describe('handleTelegramBotCommand', () => {
               channelId: 10,
               text: 'Приглашаем на концерт живого джаза!',
               channel: { title: 'Афиша Города', username: 'afisha_city', tgId: -10010n },
-            },
-          },
-          {
-            id: 2,
-            postId: 502,
-            post: {
-              id: 502,
-              messageId: 9001n,
-              channelId: 99,
-              text: 'Пост из чужого канала',
-              channel: { title: 'Чужой канал', username: 'alien', tgId: -10099n },
             },
           },
         ],
@@ -631,6 +620,14 @@ describe('handleTelegramBotCommand', () => {
       { type: 'events', chatId: '777', target: 'сегодня', rawCommand: '/events' },
       { now: () => wednesdayNow },
     );
+    const mentionFilter = { post: { channelId: { in: [10, 11] } } };
+    expect(mocks.userChannelFindMany).toHaveBeenCalledWith({
+      where: { userId: 7, isActive: true }, select: { channelId: true },
+    });
+    expect(mocks.eventFindMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: { dismissedAt: null, dismissedByUsers: { none: { userId: 7 } }, mentions: { some: mentionFilter } },
+      include: { mentions: expect.objectContaining({ where: mentionFilter }) },
+    }));
     expect(todayReply).toContain('Афиша мероприятий (сегодня и завтра): найдено 1');
     expect(todayReply).toContain('[#101] 18.11.2026, 19:30 – Джаз на крыше');
     expect(todayReply).toContain('https://t.me/afisha_city/8001');
@@ -679,6 +676,16 @@ describe('handleTelegramBotCommand', () => {
     expect(cappedReply).toContain('найдено 12');
     expect(cappedReply).toContain('Показаны первые 10 из 12');
     expect(cappedReply).not.toContain('[#11]');
+  });
+
+  it('returns an empty agenda without loading events when the user has no active channels', async () => {
+    const reply = await handleTelegramBotCommand(
+      { type: 'events', chatId: '777', target: null, rawCommand: '/events' },
+      { resolveAccess: async () => ({ authorized: true, userId: 7, userName: 'Tester', isSystemAdmin: false }) },
+    );
+
+    expect(reply).toContain('сейчас нет подходящих мероприятий');
+    expect(mocks.eventFindMany).not.toHaveBeenCalled();
   });
 
   it('formats detailed /event card with Google Calendar URL and enforces auth', async () => {

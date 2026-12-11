@@ -14,8 +14,8 @@ export async function GET(req: NextRequest) {
     if (!auth.authorized) return auth.response;
     const userId = auth.userId;
 
-    let userChannelIds: Set<number> | null = null;
-    if (userId !== null && typeof prisma.userChannel?.findMany === 'function') {
+    let userChannelIds: number[] | null = null;
+    if (userId !== null) {
       const nicheCtx = await resolveRequestNiche(req, userId);
       if (nicheCtx.nicheId === null) {
         return NextResponse.json({ events: [] });
@@ -24,19 +24,21 @@ export async function GET(req: NextRequest) {
         where: { userId, nicheId: nicheCtx.nicheId, isActive: true },
         select: { channelId: true },
       });
-      userChannelIds = new Set(subs.map((s) => s.channelId));
+      if (subs.length === 0) return NextResponse.json({ events: [] });
+      userChannelIds = subs.map((sub) => sub.channelId);
     }
 
+    const mentionFilter = userChannelIds === null ? undefined : { post: { channelId: { in: userChannelIds } } };
     const events = await prisma.event.findMany({
-      where: userId
-        ? {
-            dismissedAt: null,
-            dismissedByUsers: { none: { userId } },
-          }
-        : { dismissedAt: null },
+      where: {
+        dismissedAt: null,
+        ...(userId !== null ? { dismissedByUsers: { none: { userId } } } : {}),
+        ...(mentionFilter ? { mentions: { some: mentionFilter } } : {}),
+      },
       orderBy: [{ date: 'asc' }, { id: 'asc' }],
       include: {
         mentions: {
+          where: mentionFilter,
           include: {
             post: {
               include: {
@@ -50,13 +52,8 @@ export async function GET(req: NextRequest) {
     });
 
     const filteredEvents = events.flatMap(event => {
-      const mentions = event.mentions.filter(mention => {
-        if (isClearlyEventDigest(mention.post.text)) return false;
-        if (userChannelIds && !userChannelIds.has(mention.post.channelId)) return false;
-        return true;
-      });
-      if (userChannelIds && mentions.length === 0) return [];
-      return event.mentions.length > 0 && mentions.length === 0
+      const mentions = event.mentions.filter(mention => !isClearlyEventDigest(mention.post.text));
+      return mentions.length === 0 && (userId !== null || event.mentions.length > 0)
         ? []
         : [{ ...event, mentions }];
     });

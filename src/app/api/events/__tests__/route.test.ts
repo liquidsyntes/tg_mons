@@ -114,7 +114,7 @@ describe('GET /api/events', () => {
     mocks.userChannelsFindMany.mockResolvedValueOnce([{ channelId: 100 }]);
     mocks.findEvents.mockResolvedValueOnce([
       { id: 1, title: 'Niche 2 event', date: new Date('2026-10-17T00:00:00Z'), mentions: [{ ...announcementMention, postId: 11, post: { ...announcementMention.post, id: 11, channelId: 100 } }] },
-      { id: 2, title: 'Niche 1 event', date: new Date('2026-10-18T00:00:00Z'), mentions: [{ ...announcementMention, id: 3, postId: 12, post: { ...announcementMention.post, id: 12, channelId: 200 } }] },
+      { id: 2, title: 'Niche 2 digest', date: new Date('2026-10-18T00:00:00Z'), mentions: [digestMention] },
     ]);
 
     const body = await (await GET(req())).json();
@@ -122,6 +122,18 @@ describe('GET /api/events', () => {
       where: { userId: 7, nicheId: 2, isActive: true },
       select: { channelId: true },
     });
+    const mentionFilter = { post: { channelId: { in: [100] } } };
+    expect(mocks.findEvents).toHaveBeenCalledWith(expect.objectContaining({
+      where: { dismissedAt: null, dismissedByUsers: { none: { userId: 7 } }, mentions: { some: mentionFilter } },
+      include: { mentions: expect.objectContaining({ where: mentionFilter }) },
+    }));
     expect(body.events.map((e: { id: number }) => e.id)).toEqual([1]);
+  });
+
+  it('returns an empty calendar without loading events when the active niche has no channels', async () => {
+    mocks.verifyBearerToken.mockResolvedValue({ authorized: true, userId: 7, role: 'USER' });
+
+    expect(await (await GET(req())).json()).toEqual({ events: [] });
+    expect(mocks.findEvents).not.toHaveBeenCalled();
   });
 });

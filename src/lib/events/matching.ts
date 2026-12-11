@@ -22,7 +22,10 @@ export function isSameEvent(first: EventForMatching, second: EventForMatching): 
 
   const left = first.title.toLocaleLowerCase().trim();
   const right = second.title.toLocaleLowerCase().trim();
-  if (left === right || left.includes(right) || right.includes(left)) return true;
+  if (left === right) return true;
+
+  const [shorter, longer] = left.length <= right.length ? [left, right] : [right, left];
+  if (shorter.length >= 16 && longer.includes(shorter) && titleWords(shorter).size >= 2) return true;
 
   // Different titles need a matching time, organizer and several shared title details.
   if (!first.timeStr || !second.timeStr || !first.organizer || !second.organizer) return false;
@@ -42,7 +45,11 @@ function hasPrices(value: Prisma.JsonValue | null): boolean {
 /** Moves links and dismissals to the oldest matching Event before deleting duplicates. */
 export async function mergeDuplicateEventsInDb(): Promise<number> {
   const { prisma } = await import('../prisma');
+  const cutoff = new Date();
+  cutoff.setUTCHours(0, 0, 0, 0);
+  cutoff.setUTCDate(cutoff.getUTCDate() - 60);
   const events = await prisma.event.findMany({
+    where: { date: { gte: cutoff } },
     orderBy: [{ date: 'asc' }, { createdAt: 'asc' }, { id: 'asc' }],
   });
   const groupsByDate = new Map<number, Event[][]>();

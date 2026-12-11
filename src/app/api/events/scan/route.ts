@@ -116,8 +116,9 @@ async function handlePost(request: NextRequest) {
     if (!parsed || typeof parsed !== 'object' || !('events' in parsed) || !Array.isArray(parsed.events)) {
       throw new Error('Некорректный ответ модели при извлечении событий');
     }
-    const events = parsed.events;
+    const events: unknown[] = parsed.events;
     const selectedPostIds = new Set(selectedPosts.map(post => post.id));
+    const parsedEvents: unknown[] = [];
 
     let savedCount = 0;
 
@@ -128,36 +129,34 @@ async function handlePost(request: NextRequest) {
 
     // Save to DB
     for (const evt of events) {
-      const sourcePostIds: number[] = Array.isArray(evt.sourcePostIds)
-        ? evt.sourcePostIds.filter((id: unknown): id is number =>
-            typeof id === 'number' && Number.isSafeInteger(id) && selectedPostIds.has(id))
-        : [];
-      if (!evt.title || !evt.date || sourcePostIds.length === 0) continue;
-      
+      if (!evt || typeof evt !== 'object' || !('title' in evt) || typeof evt.title !== 'string' || !evt.title.trim()) continue;
+      if (!('date' in evt) || typeof evt.date !== 'string' || !evt.date.trim()) continue;
       const eventDate = new Date(evt.date);
-      
-      // Try to find if this event already exists
-      let targetEvent = recentDbEvents.find(dbEvt => isSameEvent(dbEvt, {
+      if (!Number.isFinite(eventDate.getTime())) continue;
+
+      if (!('sourcePostIds' in evt) || !Array.isArray(evt.sourcePostIds)) continue;
+      const sourcePostIds = evt.sourcePostIds.filter((id: unknown): id is number =>
+        typeof id === 'number' && Number.isSafeInteger(id) && selectedPostIds.has(id));
+      if (sourcePostIds.length === 0) continue;
+
+      const eventDetails = {
         title: evt.title,
         date: eventDate,
-        timeStr: typeof evt.timeStr === 'string' ? evt.timeStr : null,
-        organizer: typeof evt.organizer === 'string' ? evt.organizer : null,
-      }));
+        timeStr: 'timeStr' in evt && typeof evt.timeStr === 'string' ? evt.timeStr : null,
+        organizer: 'organizer' in evt && typeof evt.organizer === 'string' ? evt.organizer : null,
+      };
+      let targetEvent = recentDbEvents.find(dbEvt => isSameEvent(dbEvt, eventDetails));
 
       if (!targetEvent) {
+        const prices = 'prices' in evt && Array.isArray(evt.prices)
+          ? evt.prices.filter((price: unknown): price is string | number =>
+              typeof price === 'string' || (typeof price === 'number' && Number.isFinite(price)))
+          : [];
         targetEvent = await prisma.event.create({
-          data: {
-            title: evt.title,
-            date: eventDate,
-            timeStr: evt.timeStr,
-            organizer: evt.organizer,
-            prices: evt.prices ? evt.prices : [],
-          }
+          data: { ...eventDetails, prices }
         });
         recentDbEvents.push(targetEvent);
         savedCount++;
-      } else {
-        // If event exists, we might want to update prices if they were missing, but for now just link it
       }
 
       for (const pid of sourcePostIds) {
@@ -172,11 +171,12 @@ async function handlePost(request: NextRequest) {
           throw err;
         }
       }
+      parsedEvents.push({ ...evt, sourcePostIds });
     }
 
     await mergeDuplicateEventsInDb();
     await markPostsScanned(selectedPosts.map(post => post.id));
-    return NextResponse.json({ success: true, savedCount, parsedEvents: events.filter(evt => Array.isArray(evt.sourcePostIds) && evt.sourcePostIds.some((id: unknown) => typeof id === 'number' && selectedPostIds.has(id))), selectionMode: selection.mode });
+    return NextResponse.json({ success: true, savedCount, parsedEvents, selectionMode: selection.mode });
   } catch (error: unknown) {
     if (error instanceof AiOperationError) return NextResponse.json({error:error.message},{status:error.status,headers:error.retryAfter?{'Retry-After':String(error.retryAfter)}:undefined});
     logger.error('Error scanning events:', undefined, error);

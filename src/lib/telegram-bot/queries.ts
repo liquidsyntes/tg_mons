@@ -377,34 +377,31 @@ function parseJsonPrices(value: Prisma.JsonValue | null | undefined): string[] {
 }
 
 export async function defaultListUserEvents(userId: number | null): Promise<BotEventItem[]> {
-  let userChannelIds: Set<number> | null = null;
-  if (userId != null && typeof prisma.userChannel?.findMany === 'function') {
+  let userChannelIds: number[] | null = null;
+  if (userId !== null) {
     const subs = await prisma.userChannel.findMany({
       where: { userId, isActive: true },
       select: { channelId: true },
     });
-    userChannelIds = new Set(subs.map((item) => item.channelId));
-    if (userChannelIds.size === 0) {
-      return [];
-    }
+    if (subs.length === 0) return [];
+    userChannelIds = [...new Set(subs.map((sub) => sub.channelId))];
   }
 
+  const mentionFilter = userChannelIds === null ? undefined : { post: { channelId: { in: userChannelIds } } };
   const events = await prisma.event.findMany({
-    where: userId != null
-      ? {
-          dismissedAt: null,
-          dismissedByUsers: { none: { userId } },
-        }
-      : { dismissedAt: null },
+    where: {
+      dismissedAt: null,
+      ...(userId !== null ? { dismissedByUsers: { none: { userId } } } : {}),
+      ...(mentionFilter ? { mentions: { some: mentionFilter } } : {}),
+    },
     orderBy: [{ date: 'asc' }, { id: 'asc' }],
     include: {
       mentions: {
+        where: mentionFilter,
         include: {
           post: {
             select: {
-              id: true,
               messageId: true,
-              channelId: true,
               text: true,
               channel: {
                 select: {
@@ -425,7 +422,6 @@ export async function defaultListUserEvents(userId: number | null): Promise<BotE
     const validMentions: BotEventMention[] = [];
     for (const mention of event.mentions) {
       if (isClearlyEventDigest(mention.post.text)) continue;
-      if (userChannelIds && !userChannelIds.has(mention.post.channelId)) continue;
       validMentions.push({
         id: mention.id,
         postId: mention.postId,
@@ -442,8 +438,7 @@ export async function defaultListUserEvents(userId: number | null): Promise<BotE
       });
     }
 
-    if (userChannelIds && validMentions.length === 0) continue;
-    if (event.mentions.length > 0 && validMentions.length === 0) continue;
+    if (validMentions.length === 0 && (userId !== null || event.mentions.length > 0)) continue;
 
     const item: BotEventItem = {
       id: event.id,

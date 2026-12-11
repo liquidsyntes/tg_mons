@@ -113,6 +113,32 @@ describe('POST /api/events/scan', () => {
     expect(mocks.upsertMention).toHaveBeenCalledOnce();
   });
 
+  it('skips malformed events and still saves, returns and marks the valid announcement', async () => {
+    const valid = { title: 'Вечеринка', date: '2026-10-17', sourcePostIds: [1] };
+    mocks.callOpenRouter.mockResolvedValue(JSON.stringify({ events: [
+      { ...valid, date: 'not-a-date' },
+      { ...valid, date: 42 },
+      { ...valid, title: '  ' },
+      { ...valid, title: 42 },
+      null,
+      { ...valid, sourcePostIds: [1, 999] },
+    ] }));
+
+    const response = await POST(request);
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({
+      success: true, savedCount: 1, parsedEvents: [valid], selectionMode: 'jev',
+    });
+    expect(mocks.createEvent).toHaveBeenCalledExactlyOnceWith({
+      data: { title: valid.title, date: new Date(valid.date), timeStr: null, organizer: null, prices: [] },
+    });
+    expect(mocks.upsertMention).toHaveBeenCalledOnce();
+    expect(mocks.markPosts).toHaveBeenLastCalledWith({
+      where: { id: { in: [1] }, eventsScannedAt: null }, data: { eventsScannedAt: expect.any(Date) },
+    });
+  });
+
   it('links a renamed announcement to an existing event with shared time and organizer', async () => {
     mocks.findEvents.mockResolvedValue([{
       id: 10,

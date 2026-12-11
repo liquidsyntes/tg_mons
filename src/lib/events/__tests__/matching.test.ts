@@ -36,6 +36,22 @@ describe('isSameEvent', () => {
   it('retains exact-title matching when time or organizer is missing', () => {
     expect(isSameEvent(first, { title: first.title, date: first.date })).toBe(true);
   });
+
+  it.each([
+    ['Концерт', 'Концерт симфонического оркестра'],
+    ['Лекция', 'Лекция по истории'],
+  ])('does not match the generic title %s with %s', (shortTitle, longTitle) => {
+    const short = { title: shortTitle, date: first.date };
+    const long = { ...short, title: longTitle };
+    expect(isSameEvent(short, long)).toBe(false);
+    expect(isSameEvent(long, short)).toBe(false);
+    expect(isSameEvent(short, { ...short, title: shortTitle.toUpperCase() })).toBe(true);
+  });
+
+  it('matches a descriptive title within a longer announcement', () => {
+    const event = { title: 'Концерт симфонического оркестра', date: first.date };
+    expect(isSameEvent(event, { ...event, title: `${event.title} в филармонии` })).toBe(true);
+  });
 });
 
 describe('mergeDuplicateEventsInDb', () => {
@@ -53,7 +69,7 @@ describe('mergeDuplicateEventsInDb', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
-    db.findMany.mockResolvedValueOnce([canonical, duplicate]).mockResolvedValueOnce([canonical, duplicate]);
+    db.findMany.mockReset().mockResolvedValue([canonical, duplicate]);
     db.transaction.mockImplementation(async callback => callback({
       event: { findMany: db.findMany, update: db.updateEvent, deleteMany: db.deleteEvents },
       eventMention: { createMany: db.createMentions },
@@ -82,10 +98,27 @@ describe('mergeDuplicateEventsInDb', () => {
     expect(db.createMentions.mock.invocationCallOrder[0]).toBeLessThan(db.deleteEvents.mock.invocationCallOrder[0]);
   });
 
-  it('keeps distinct events separate', async () => {
-    db.findMany.mockReset().mockResolvedValue([canonical, { ...duplicate, title: 'Другое мероприятие', timeStr: '22:00' }]);
+  it('keeps distinct events separate even when one title contains the other', async () => {
+    db.findMany.mockResolvedValue([{ ...canonical, title: 'Концерт' }, {
+      ...duplicate, title: 'Концерт симфонического оркестра',
+    }]);
     expect(await mergeDuplicateEventsInDb()).toBe(0);
     expect(db.transaction).not.toHaveBeenCalled();
+  });
+
+  it('loads candidates from the last 60 UTC calendar days and all future dates', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-12-11T18:00:00.000Z'));
+    db.findMany.mockResolvedValue([]);
+
+    try {
+      expect(await mergeDuplicateEventsInDb()).toBe(0);
+      expect(db.findMany).toHaveBeenCalledWith(expect.objectContaining({
+        where: { date: { gte: new Date('2026-10-12T00:00:00.000Z') } },
+      }));
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('does not delete a duplicate if copying its links fails', async () => {
