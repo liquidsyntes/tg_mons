@@ -36,7 +36,7 @@ Middleware больше не добавляет Bearer к запросам бр�
 | `GET /api/channels/compare` | Алиас `GET /api/stats/compare`: `ids` (2-4 ID через запятую) или legacy `a`, `b`, опционально `benchmarkTag`, `period=24h\|7d\|30d` | `{a,b,period,participants,comparison,benchmarkProfile}`; коды 400, 403, 404 | Да |
 | `GET /api/channels/list-transfer` | – | Подписанный JSON-файл всех каналов из списка администратора; доступен только `ADMIN` | Да |
 | `POST /api/channels/list-transfer` | JSON-файл экспорта, до 1 МБ и 5000 каналов | `{added,alreadyPresent}`; добавляет существующие каналы в личный список без `isMine`, дубли пропускает; 400 при неверном файле или подписи, 409 при отсутствующем канале | Да |
-| `POST /api/channels` | `{ "input": "@example_channel", "isMine": false, "tags"?: string[] }` | 201, метрики добавленного/повторно активированного канала; worker выполняет resolve и попытку backfill до ответа; при недоступном worker 503 | Да |
+| `POST /api/channels` | `{ "input": "@example_channel", "isMine": false, "tags"?: string[] }` | 201, метрики добавленного или повторно активированного канала. Worker выполняет resolve и попытку backfill до ответа. При недоступном worker ответ 503, после 120 секунд ожидания ответ 504. При 504 операция в worker может продолжаться. | Да |
 | `GET /api/channels/:id` | ID | `ChannelMetrics`; 400 для нечислового ID, 404 если канала нет | Нет |
 | `PATCH /api/channels/:id` | Необязательные boolean `isActive`, `isMine` и массив строк `tags` (до 10 тегов по 30 символов) | Обновлённые метрики; назначение `isMine: true` снимает прежний флаг в транзакции; `tags` обновляет персональные теги в `UserChannel` | Да |
 | `DELETE /api/channels/:id` | Необязательное `?permanent=true` | По умолчанию `isActive=false`, ответ `{success,message,channel}`; permanent удаляет запись с каскадами и возвращает `{success,message}` | Да |
@@ -237,7 +237,7 @@ Activity группирует последние 48 календарных ча�
 }
 ```
 
-Это иллюстрация формы, не результат реального сбора. `success: true` не гарантирует успех каждого канала; проверяйте счётчики и SyncJob. Если сбор уже выполняется или ожидает в очереди, маршрут возвращает 409 `{ "error": "Сбор уже выполняется" }`. При недоступном worker возвращает 503. Активный SyncJob защищён транзакционной блокировкой PostgreSQL.
+Это иллюстрация формы, не результат реального сбора. `success: true` не гарантирует успех каждого канала; проверяйте счётчики и SyncJob. Если сбор уже выполняется или ожидает в очереди, маршрут возвращает 409 `{ "error": "Сбор уже выполняется" }`. При недоступном worker возвращает 503. После 20 минут ожидания ответа от worker возвращает 504. Сбор при этом может продолжаться, его состояние доступно в SyncJob. Активный SyncJob защищён транзакционной блокировкой PostgreSQL.
 
 ### `GET /api/health`
 
@@ -263,7 +263,7 @@ POST принимает `{ "action": "reset-channel-errors", "channelId": 123 }`
 
 ### `POST /api/internal/invalidate-cache`
 
-Явная проверка Bearer, пустое тело. Очищает `metricsCache` и `bestTimeCache` **текущего web-процесса**. Ответ: `{ "success": true }`, HTTP 200. Worker вызывает его после основного цикла, если заданы WEB_INTERNAL_URL и COLLECT_API_TOKEN.
+Явная проверка Bearer, пустое тело. Очищает `metricsCache` и `bestTimeCache` **текущего web-процесса**. Ответ `{ "success": true }` с HTTP 200. Worker вызывает маршрут после основного цикла и успешной команды `/add` в боте, если заданы `WEB_INTERNAL_URL` и `COLLECT_API_TOKEN`. Вызов ограничен 5 секундами. HTTP-отказ или сетевой сбой записывается как предупреждение.
 
 ## Дополнительные сведения о достаточности (#85)
 

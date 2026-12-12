@@ -22,7 +22,8 @@ export function sanitizeOperationalError(
   maxLength = 500,
 ): string | null {
   if (message === null) return null;
-  const secrets = sensitiveValues.filter((value): value is string => typeof value === 'string' && value.length >= 4);
+  const secrets = sensitiveValues.filter((value): value is string => Boolean(value?.trim()))
+    .sort((left, right) => right.length - left.length);
   return secrets.reduce((text, secret) => text.replaceAll(secret, '[скрыто]'), message)
     .replace(/\b(TG_SESSION(?:_LOCAL)?|TELEGRAM_BOT_TOKEN|COLLECT_API_TOKEN|OPENROUTER_API_KEY|DATABASE_URL)\s*[:=]\s*\S+/gi, '$1=[скрыто]')
     .replace(/(api\.telegram\.org\/bot)[^/\s]+/gi, '$1[скрыто]')

@@ -23,12 +23,16 @@ describe('POST /api/collect/run', () => {
     mocks.verify.mockResolvedValue({ authorized: true, userId: 1, role: 'ADMIN' });
   });
 
-  it('returns 409 when worker already has a collection cycle', async () => {
-    mocks.collect.mockRejectedValue(new WorkerRequestError(409, 'Сбор уже выполняется'));
+  it.each([
+    [409, 'Сбор уже выполняется'],
+    [504, 'Превышено время ожидания ответа от worker'],
+  ])('propagates worker failure %i without invalidating caches', async (status, message) => {
+    mocks.collect.mockRejectedValue(new WorkerRequestError(status, message));
     const response = await POST(request());
-    expect(response.status).toBe(409);
-    expect(await response.json()).toEqual({ error: 'Сбор уже выполняется' });
+    expect(response.status).toBe(status);
+    expect(await response.json()).toEqual({ error: message });
     expect(mocks.invalidateMetrics).not.toHaveBeenCalled();
+    expect(mocks.invalidateBestTime).not.toHaveBeenCalled();
   });
 
   it('does not call worker without authorization', async () => {

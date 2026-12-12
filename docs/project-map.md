@@ -21,7 +21,7 @@
 ## Основные потоки
 
 - UI -> API -> `src/lib/worker-client.ts` -> внутренний HTTP worker -> `src/worker/task-coordinator.ts` -> collector -> fetcher/client -> Telegram -> persister -> PostgreSQL. Ручной сбор и добавление канала выполняются в worker.
-- Cron запускает задания worker; основной цикл обновляет дневные агрегаты, сигналы и уведомления, затем запрашивает сброс web-кэша. API метрик читает БД через `src/lib/metrics/queries.ts`, `history.ts` и `best-time.ts`; UI отображает результат.
+- Cron запускает задания worker. Основной цикл обновляет дневные агрегаты, сигналы и уведомления. Цикл сбора и команда `/add` запрашивают сброс web-кэша через `src/worker/cache-invalidation.ts`. API метрик читает БД через `src/lib/metrics/queries.ts`, `history.ts` и `best-time.ts`. UI отображает результат.
 - Сохранённые тексты -> AI API -> OpenRouter -> `AiReport` -> архив отчётов. Сканер событий использует Jev и генеративную модель, сохраняет события и связи с постами. Подробности и лимиты: [API](api-reference.md).
 - `src/lib/user-channels.ts` разрешает доступ к `UserChannel`, накладывает персональные поля на общий `Channel` и ищет «Мой канал». Метрики, AI-анализ и страница отчёта используют этот модуль.
 

@@ -18,6 +18,7 @@ import { shouldRecoverSyncJobOnStartup } from './sync-jobs';
 import { createWorkerServer, listenWorkerServer } from './server';
 import { TaskAlreadyQueuedError, TaskCoordinator, WorkerStoppingError, type WorkerTaskKind } from './task-coordinator';
 import { createTelegramBotPoller, type TelegramBotPoller } from './bot-poller';
+import { invalidateWebCacheBestEffort } from './cache-invalidation';
 
 dotenv.config();
 
@@ -30,21 +31,6 @@ let shuttingDown = false;
 let activeDigest: Promise<void> | null = null;
 let activeEventScan: Promise<void> | null = null;
 let botPoller: TelegramBotPoller | null = null;
-
-async function invalidateWebCacheBestEffort(): Promise<void> {
-  const webInternalUrl = process.env.WEB_INTERNAL_URL;
-  const token = process.env.COLLECT_API_TOKEN;
-  if (!webInternalUrl || !token) return;
-  try {
-    await fetch(`${webInternalUrl.replace(/\/+$/, '')}/api/internal/invalidate-cache`, {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${token}` },
-      signal: AbortSignal.timeout(5_000),
-    });
-  } catch (err) {
-    logger.warn('Failed to invalidate web cache after bot command', undefined, err);
-  }
-}
 
 async function addChannelFromBotCommand(
   target: string,

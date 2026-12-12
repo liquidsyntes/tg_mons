@@ -82,11 +82,14 @@ describe('POST /api/channels', () => {
     expect(await response.json()).toEqual({ id: 12, title: 'Example' });
   });
 
-  it('returns 503 when worker is unavailable', async () => {
-    mocks.add.mockRejectedValue(new WorkerRequestError(503, 'Worker недоступен'));
+  it.each([
+    [503, 'Worker недоступен'],
+    [504, 'Превышено время ожидания ответа от worker'],
+  ])('propagates worker failure %i', async (status, message) => {
+    mocks.add.mockRejectedValue(new WorkerRequestError(status, message));
     const response = await POST(request());
-    expect(response.status).toBe(503);
-    expect(await response.json()).toEqual({ error: 'Worker недоступен' });
+    expect(response.status).toBe(status);
+    expect(await response.json()).toEqual({ error: message });
     expect(mocks.metrics).not.toHaveBeenCalled();
   });
 });

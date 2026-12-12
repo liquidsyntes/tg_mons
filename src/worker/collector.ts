@@ -5,6 +5,8 @@ import { calculateChannelMetrics } from '../lib/metrics';
 import { checkChannelAlertRules } from '../lib/alerts/evaluate';
 import { formatSyncJobErrorSummary, type SyncChannelFailure } from '../lib/ops';
 import { logger } from '../lib/logger';
+import { invalidateWebCacheBestEffort } from './cache-invalidation';
+import { collectSensitiveEnvSecrets } from './operational-errors';
 import {
   resolveChannelEntity,
   fetchFullChannel,
@@ -482,14 +484,7 @@ export async function runCollectCycle(signal?: AbortSignal): Promise<{
   } finally {
     const durationMs = Date.now() - cycleStartTime;
     if (signal?.aborted && successCount + errorCount < activeChannels.length) interrupted = true;
-    const databasePassword = (() => {
-      try { return new URL(process.env.DATABASE_URL || '').password; } catch { return undefined; }
-    })();
-    const errorSummary = formatSyncJobErrorSummary(fatalError, channelFailures, [
-      process.env.TG_SESSION, process.env.TG_SESSION_LOCAL, process.env.TG_API_HASH,
-      process.env.TELEGRAM_BOT_TOKEN, process.env.COLLECT_API_TOKEN,
-      process.env.OPENROUTER_API_KEY, process.env.DATABASE_URL, databasePassword,
-    ]);
+    const errorSummary = formatSyncJobErrorSummary(fatalError, channelFailures, collectSensitiveEnvSecrets());
     try {
       await finalizeSyncJob(syncJobId, durationMs, successCount, errorCount, activeChannels.length, totalPosts, fatalError, interrupted, errorSummary)
         .catch((err) => logger.error('Final SyncJob update failed', undefined, err));
@@ -509,24 +504,7 @@ export async function runCollectCycle(signal?: AbortSignal): Promise<{
         })
         .catch(error => logger.warn('Hourly engagement cleanup failed', undefined, error));
     }
-    
-    const webInternalUrl = process.env.WEB_INTERNAL_URL;
-    const token = process.env.COLLECT_API_TOKEN;
-    if (webInternalUrl && token) {
-      try {
-        await fetch(`${webInternalUrl}/api/internal/invalidate-cache`, {
-          method: 'POST',
-          headers: {
-            'Authorization': `Bearer ${token}`
-          }
-        });
-        logger.info('Successfully invalidated web cache');
-      } catch (err: unknown) {
-        logger.warn('Failed to invalidate web cache', undefined, err);
-      }
-    } else {
-       logger.warn('Skipping web cache invalidation: WEB_INTERNAL_URL or COLLECT_API_TOKEN is not set');
-    }
+    await invalidateWebCacheBestEffort();
 
     logger.info('Cycle completed', { durationMs, successCount, errorCount, totalSnapshots, totalPosts });
   }

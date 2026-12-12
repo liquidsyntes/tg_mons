@@ -1,4 +1,7 @@
+import { escapeHtml } from '../lib/ai-report-html';
 import { logger } from '../lib/logger';
+import { sanitizeOperationalError } from '../lib/ops';
+import { collectSensitiveEnvSecrets } from './operational-errors';
 import { updateChannelErrorState } from './persister';
 
 function getErrorMessage(error: unknown): string {
@@ -50,20 +53,23 @@ export async function sendTelegramRuleAlert(message: string, chatIdOverride?: st
   }
 }
 
-export async function sendChannelDisabledAlert(channelTitle: string, identifier: string, errorsCount: number, errorMessage: string) {
+export async function sendChannelDisabledAlert(channelTitle: string, identifier: string, errorsCount: number, errorMessage: string): Promise<void> {
   const token = process.env.TELEGRAM_BOT_TOKEN;
   const chatId = process.env.TELEGRAM_CHAT_ID;
   if (!token || !chatId) return;
 
-  const text = `⚠️ <b>Канал отключен</b>\n\nКанал "<b>${channelTitle}</b>" (${identifier}) был автоматически отключен из-за ${errorsCount} ошибок подряд.\n\nПоследняя ошибка:\n<pre>${errorMessage}</pre>`;
+  const safeErrorMessage = sanitizeOperationalError(errorMessage, collectSensitiveEnvSecrets()) ?? '';
+  const text = `⚠️ <b>Канал отключен</b>\n\nКанал "<b>${escapeHtml(channelTitle)}</b>" (${escapeHtml(identifier)}) был автоматически отключен из-за ${errorsCount} ошибок подряд.\n\nПоследняя ошибка:\n<pre>${escapeHtml(safeErrorMessage)}</pre>`;
   try {
-    await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
+    const response = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ chat_id: chatId, text, parse_mode: 'HTML' })
+      body: JSON.stringify({ chat_id: chatId, text, parse_mode: 'HTML' }),
+      signal: AbortSignal.timeout(10_000),
     });
-  } catch (err) {
-    logger.error('Failed to send admin alert', undefined, err);
+    if (!response.ok) logger.warn('Telegram channel disabled alert was rejected', { status: response.status });
+  } catch {
+    logger.warn('Telegram channel disabled alert request failed');
   }
 }
 
@@ -72,22 +78,25 @@ export async function handleChannelError(
   error: unknown
 ): Promise<boolean> {
   const errorMessage = getErrorMessage(error);
+  const sensitiveValues = collectSensitiveEnvSecrets();
+  const safeErrorMessage = sanitizeOperationalError(errorMessage, sensitiveValues) ?? '';
   if (isTelegramSessionAuthError(error)) {
     logger.error('Telegram session authorization error encountered during channel processing; skipping channel penalty', {
       channelId: channel.id,
       title: channel.title,
-    }, new Error(errorMessage));
+    }, new Error(safeErrorMessage));
     return false;
   }
-  logger.error('Channel processing failed', { title: channel.title }, new Error(errorMessage));
+  logger.error('Channel processing failed', { title: channel.title }, new Error(safeErrorMessage));
 
   const newErrors = channel.consecutiveErrors + 1;
   const shouldDisable = newErrors >= (Number(process.env.CHANNEL_MAX_CONSECUTIVE_ERRORS) || 10);
 
   try {
-    await updateChannelErrorState(channel.id, errorMessage, newErrors, shouldDisable);
+    await updateChannelErrorState(channel.id, safeErrorMessage, newErrors, shouldDisable);
   } catch (dbErr) {
-    logger.error('Could not update channel error status', undefined, dbErr);
+    const message = sanitizeOperationalError(getErrorMessage(dbErr), sensitiveValues) ?? '';
+    logger.error('Could not update channel error status', undefined, new Error(message));
   }
 
   if (shouldDisable) {
