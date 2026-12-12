@@ -21,9 +21,9 @@ vi.mock('@/lib/ai-reports', () => ({
 
 import { POST } from '../route';
 
-function request() {
+function request(body: unknown = { channelId: 2 }) {
   return new NextRequest('http://localhost:4000/api/ai/compare', {
-    method: 'POST', body: JSON.stringify({ channelId: 2 }),
+    method: 'POST', body: JSON.stringify(body),
   });
 }
 
@@ -66,6 +66,16 @@ describe('POST /api/ai/compare channel selection', () => {
     expect(response.status).toBe(404);
     expect(mocks.save).not.toHaveBeenCalled();
   });
+
+  it.each([{ channelId: 2, days: 0 }, { channelId: 2, days: 91 }, { channelId: true }])(
+    'rejects invalid input %j before looking up channels', async (body) => {
+      mocks.auth.mockResolvedValue({ authorized: true, userId: 7 });
+      expect((await POST(request(body))).status).toBe(400);
+      expect(mocks.targetSub).not.toHaveBeenCalled();
+      expect(mocks.posts).not.toHaveBeenCalled();
+      expect(mocks.ai).not.toHaveBeenCalled();
+    },
+  );
 
   it('uses the global My Channel in a master session', async () => {
     mocks.auth.mockResolvedValue({ authorized: true, userId: null });

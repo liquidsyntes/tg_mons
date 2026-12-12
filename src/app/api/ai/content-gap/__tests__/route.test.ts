@@ -108,6 +108,32 @@ describe('POST /api/ai/content-gap', () => {
     expect(mocks.ai).not.toHaveBeenCalled();
   });
 
+  it('rejects invalid days before looking up channels', async () => {
+    expect((await POST(makeRequest({ days: '14' }))).status).toBe(400);
+    expect(mocks.subscriptions).not.toHaveBeenCalled();
+    expect(mocks.ai).not.toHaveBeenCalled();
+  });
+
+  it.each([[undefined, 14], [90, 30]])('uses the expected lookback for days=%s', async (days, lookback) => {
+    const now = new Date('2026-12-13T12:00:00Z');
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(now.getTime());
+    try {
+      mocks.subscriptions.mockResolvedValue([
+        { isMine: true, channel: { id: 1, title: 'Мой канал' } },
+        { isMine: false, channel: { id: 2, title: 'Конкурент' } },
+      ]);
+      mocks.posts.mockResolvedValue([]);
+      await POST(makeRequest({ days }));
+      const dateLimit = new Date(now.getTime() - lookback * 24 * 3600 * 1000);
+      expect(mocks.posts).toHaveBeenCalledTimes(2);
+      for (const query of mocks.posts.mock.calls) {
+        expect(query[0].where.publishedAt).toEqual({ gte: dateLimit });
+      }
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
   it('uses all competitors from the active UserNiche for user sessions and falls back to CPM category in master mode', async () => {
     mocks.subscriptions.mockResolvedValue([
       { isMine: true, niche: 'general', channel: { id: 1, title: 'Мой канал', niche: 'global' } },

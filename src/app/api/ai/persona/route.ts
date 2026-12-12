@@ -1,3 +1,4 @@
+import { parseAiRecordId } from '@/lib/ai-operations/payload';
 import { withAiOperation } from '@/lib/ai-operations/route';
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
@@ -15,16 +16,16 @@ async function handlePost(req: NextRequest) {
     if (authCheck.role !== 'ADMIN') {
       return NextResponse.json({ error: 'Доступно только администратору' }, { status: 403 });
     }
-    const { channelId } = await req.json();
-
-    if (!channelId) {
+    const { channelId: rawChannelId }: { channelId?: unknown } = await req.json();
+    const channelId = parseAiRecordId(rawChannelId);
+    if (channelId === null) {
       return NextResponse.json({ error: 'channelId обязателен' }, { status: 400 });
     }
 
     // Достаем последние 30 постов независимо от даты
     const posts = await prisma.post.findMany({
       where: {
-        channelId: Number(channelId),
+        channelId,
         text: { not: null }
       },
       orderBy: { publishedAt: 'desc' },
@@ -100,7 +101,7 @@ ${postsText}
 
     const result = await callOpenRouter(prompt);
     const nicheCtx = authCheck.userId !== null ? await resolveRequestNiche(req, authCheck.userId) : null;
-    await saveAiReport(Number(channelId), 'persona', result, authCheck.userId, nicheCtx?.nicheId ?? null);
+    await saveAiReport(channelId, 'persona', result, authCheck.userId, nicheCtx?.nicheId ?? null);
     return NextResponse.json({ persona: result });
   } catch (error: unknown) {
     return handleAiRouteError(error);

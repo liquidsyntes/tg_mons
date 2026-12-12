@@ -1,3 +1,4 @@
+import { parseAiRecordId } from '@/lib/ai-operations/payload';
 import { withAiOperation } from '@/lib/ai-operations/route';
 import { NextRequest, NextResponse } from 'next/server';
 import { verifyBearerToken } from '@/lib/auth';
@@ -25,14 +26,14 @@ async function handlePost(req: NextRequest) {
     const authCheck = await verifyBearerToken(req);
     if (!authCheck.authorized) return authCheck.response;
 
-    const body = await req.json().catch(() => ({}));
-    const parsedChannelId = Number(body?.channelId);
-    if (!Number.isInteger(parsedChannelId) || parsedChannelId <= 0) {
+    const body: { channelId?: unknown; period?: unknown } = await req.json();
+    const parsedChannelId = parseAiRecordId(body.channelId);
+    if (parsedChannelId === null) {
       return NextResponse.json({ error: 'channelId обязателен' }, { status: 400 });
     }
 
     const period = parseStatsPeriod(
-      typeof body?.period === 'string' ? body.period : null
+      typeof body.period === 'string' ? body.period : null
     );
 
     const nicheCtx = authCheck.userId !== null ? await resolveRequestNiche(req, authCheck.userId) : null;

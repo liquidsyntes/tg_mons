@@ -1,3 +1,4 @@
+import { parseAiRecordId } from '@/lib/ai-operations/payload';
 import { withAiOperation } from '@/lib/ai-operations/route';
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
@@ -12,9 +13,9 @@ async function handlePost(req: NextRequest) {
   try {
     const authCheck = await verifyBearerToken(req);
     if (!authCheck.authorized) return authCheck.response;
-    const { reportId } = await req.json();
-
-    if (!reportId) {
+    const body: { reportId?: unknown } = await req.json();
+    const reportId = parseAiRecordId(body.reportId);
+    if (reportId === null) {
       return NextResponse.json({ error: 'Необходимо указать ID отчета.' }, { status: 400 });
     }
 
@@ -22,7 +23,7 @@ async function handlePost(req: NextRequest) {
     const nicheCtx = authCheck.userId !== null ? await resolveRequestNiche(req, authCheck.userId) : null;
 
     const baseReport = await prisma.aiReport.findUnique({ 
-      where: { id: Number(reportId) }, 
+      where: { id: reportId },
       include: { channel: true } 
     });
 

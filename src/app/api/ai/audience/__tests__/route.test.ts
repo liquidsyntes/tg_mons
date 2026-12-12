@@ -76,6 +76,12 @@ describe('POST /api/ai/audience', () => {
     expect(await emptyPosts.json()).toEqual({ error: 'Нет текстовых постов для анализа' });
   });
 
+  it.each([null, '7', 1.5])('rejects days=%s before querying posts', async (days) => {
+    expect((await POST(makeRequest({ channelId: 2, days }))).status).toBe(400);
+    expect(mocks.postFindMany).not.toHaveBeenCalled();
+    expect(mocks.callOpenRouter).not.toHaveBeenCalled();
+  });
+
   it('generates and saves audience report and delegates errors', async () => {
     const res = await POST(makeRequest({ channelId: 2 }));
     expect(res.status).toBe(200);

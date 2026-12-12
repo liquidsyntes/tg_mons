@@ -1,3 +1,4 @@
+import { AI_DAYS_ERROR, isValidAiDays, parseAiRecordId } from '@/lib/ai-operations/payload';
 import { withAiOperation } from '@/lib/ai-operations/route';
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
@@ -13,10 +14,13 @@ async function handlePost(req: NextRequest) {
   try {
     const authCheck = await verifyBearerToken(req);
     if (!authCheck.authorized) return authCheck.response;
-    const { channelId, days = 7 } = await req.json();
-
-    if (!channelId) {
+    const { channelId: rawChannelId, days = 7 }: { channelId?: unknown; days?: unknown } = await req.json();
+    const channelId = parseAiRecordId(rawChannelId);
+    if (channelId === null) {
       return NextResponse.json({ error: 'channelId is required' }, { status: 400 });
+    }
+    if (!isValidAiDays(days)) {
+      return NextResponse.json({ error: AI_DAYS_ERROR }, { status: 400 });
     }
 
     let nicheId: number | null = null;
@@ -28,10 +32,9 @@ async function handlePost(req: NextRequest) {
       nicheId = nicheCtx.nicheId;
     }
 
-    const numericChannelId = Number(channelId);
     const targetChannel = authCheck.userId !== null
-      ? await resolveUserChannel(numericChannelId, authCheck.userId, nicheId)
-      : await prisma.channel.findUnique({ where: { id: numericChannelId } });
+      ? await resolveUserChannel(channelId, authCheck.userId, nicheId)
+      : await prisma.channel.findUnique({ where: { id: channelId } });
     if (!targetChannel) {
       return NextResponse.json({ error: 'Целевой канал не найден' }, { status: 404 });
     }
@@ -137,7 +140,7 @@ ${targetContent.substring(0, 15000)}
 `;
 
     const result = await callOpenRouter(prompt);
-    await saveAiReport(Number(channelId), 'compare', result, authCheck.userId, nicheId);
+    await saveAiReport(channelId, 'compare', result, authCheck.userId, nicheId);
     return NextResponse.json({ summary: result });
   } catch (error: unknown) {
     return handleAiRouteError(error);

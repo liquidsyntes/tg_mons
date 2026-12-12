@@ -8,6 +8,7 @@ import { AiOperationError, canonicalHash, operationContext, reserveOperation } f
 import { parseAnalyzePostIds } from '../metrics/post-anatomy';
 import { isValidTargetFormat, parsePositiveIntId, parseReferencePostIds } from '../post-drafts';
 import { resolveRequestNiche } from '../user-niches';
+import { AI_DAYS_ERROR, isValidAiDays, parseAiRecordId } from './payload';
 
 const MAX_POST_ACCESS_CHECK = 20;
 const STUDIO_TRANSFORM_ACTIONS = new Set([
@@ -19,6 +20,27 @@ const STUDIO_TRANSFORM_ACTIONS = new Set([
 ]);
 
 function validateKindPayload(kind: string, body: Record<string, unknown>): string | null {
+  if (kind === 'summary' || kind === 'audience' || kind === 'compare' || kind === 'content-gap') {
+    if (body.days !== undefined && !isValidAiDays(body.days)) return AI_DAYS_ERROR;
+  }
+  switch (kind) {
+    case 'summary':
+    case 'audience':
+    case 'compare':
+    case 'super-report':
+    case 'persona':
+    case 'metrics-explainer':
+      if (parseAiRecordId(body.channelId) === null) return 'Укажите корректный channelId';
+      break;
+    case 'action-plan':
+      if (parseAiRecordId(body.reportId) === null) return 'Необходимо указать ID отчета.';
+      break;
+    case 'compare-reports':
+      if (parseAiRecordId(body.reportId1) === null || parseAiRecordId(body.reportId2) === null) {
+        return 'Необходимо указать два ID отчетов для сравнения.';
+      }
+      break;
+  }
   if (kind === 'post-analysis' && parseAnalyzePostIds(body.postIds) === null) {
     return 'Выберите от 1 до 5 публикаций для AI-разбора';
   }
@@ -136,9 +158,9 @@ export function withAiOperation(kind: string, handler: (request: NextRequest)=>P
       const parsed: unknown = raw ? JSON.parse(raw) : {};
       if (!parsed || typeof parsed!=='object' || Array.isArray(parsed)) return NextResponse.json({error:'Некорректные параметры'}, {status:400});
       const body = parsed as Record<string,unknown>;
+      if(kind==='persona' && auth.role!=='ADMIN') return NextResponse.json({error:'Доступно только администратору'},{status:403});
       const payloadError = validateKindPayload(kind, body);
       if (payloadError) return NextResponse.json({ error: payloadError }, { status: 400 });
-      if(kind==='persona' && auth.role!=='ADMIN') return NextResponse.json({error:'Доступно только администратору'},{status:403});
       let nicheId: number | null = null;
       if (auth.userId !== null) {
         const nicheCtx = await resolveRequestNiche(request, auth.userId);

@@ -42,6 +42,65 @@ it('does not invoke handler after unknown outcomes',async()=>{
  mocks.reserve.mockResolvedValue({created:false,operation:{id:'op',key:'abcdefgh',status:'UNKNOWN'}});
  const handler=vi.fn();expect((await withAiOperation('summary',handler)(request())).status).toBe(409);expect(handler).not.toHaveBeenCalled();
 });
+it.each(['summary', 'audience', 'compare', 'content-gap'])('rejects invalid days before reservation for %s', async (kind) => {
+  const handler = vi.fn();
+  const post = withAiOperation(kind, handler);
+
+  for (const days of ['abc', '7', null, 0, -5, 1.5, 91, 999, {}]) {
+    const response = await post(request({ channelId: 1, days }));
+    expect(response.status).toBe(400);
+    expect(response.headers.has('X-AI-Operation-Id')).toBe(false);
+  }
+  expect(mocks.resolveNiche).not.toHaveBeenCalled();
+  expect(mocks.reserve).not.toHaveBeenCalled();
+  expect(mocks.update).not.toHaveBeenCalled();
+  expect(handler).not.toHaveBeenCalled();
+});
+
+it.each([
+  ['summary', 'channelId'],
+  ['audience', 'channelId'],
+  ['compare', 'channelId'],
+  ['super-report', 'channelId'],
+  ['persona', 'channelId'],
+  ['metrics-explainer', 'channelId'],
+  ['action-plan', 'reportId'],
+  ['compare-reports', 'reportId1'],
+  ['compare-reports', 'reportId2'],
+])('%s rejects invalid %s before reservation', async (kind, field) => {
+  mocks.auth.mockResolvedValue({ authorized: true, userId: null, role: 'ADMIN' });
+  const handler = vi.fn();
+  const post = withAiOperation(kind, handler);
+
+  for (const id of [undefined, null, 0, -1, 1.5, true, [1], '1e2', 2_147_483_648, '9007199254740992']) {
+    const response = await post(request({ reportId1: 1, reportId2: 2, [field]: id }));
+    expect(response.status).toBe(400);
+  }
+  expect(mocks.reserve).not.toHaveBeenCalled();
+  expect(handler).not.toHaveBeenCalled();
+});
+
+it('accepts corrected input with the same idempotency key', async () => {
+  const handler = vi.fn().mockImplementation(async () => NextResponse.json({ summary: 'new' }));
+  const post = withAiOperation('summary', handler);
+  mocks.reserve.mockResolvedValue({ created: true, operation: { id: 'op', key: 'abcdefgh', status: 'RUNNING' } });
+
+  expect((await post(request({ channelId: 1, days: 'abc' }))).status).toBe(400);
+  expect(mocks.reserve).not.toHaveBeenCalled();
+  const result = await post(request({ channelId: '2147483647', days: 90 }));
+  expect(result.status).toBe(200);
+  expect(result.headers.get('X-AI-Operation-State')).toBe('SUCCEEDED');
+  expect(mocks.reserve).toHaveBeenCalledWith('user:1', 1, 'summary', 'abcdefgh', expect.any(String));
+  expect(mocks.channel).toHaveBeenCalledWith({ where: { userId: 1, channelId: 2_147_483_647, nicheId: 1 } });
+  expect(handler).toHaveBeenCalledTimes(1);
+});
+
+it('preserves 403 for persona requests from a USER with malformed input', async () => {
+  const response = await withAiOperation('persona', vi.fn())(request({ channelId: 0 }));
+  expect(response.status).toBe(403);
+  expect(mocks.reserve).not.toHaveBeenCalled();
+});
+
 it('stores a fresh result and refuses to claim success if its lease was lost',async()=>{
  mocks.reserve.mockResolvedValue({created:true,operation:{id:'op',key:'abcdefgh',status:'RUNNING'}});
  const handler=vi.fn().mockImplementation(async()=>NextResponse.json({summary:'new'}));

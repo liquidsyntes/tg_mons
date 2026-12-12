@@ -1,3 +1,4 @@
+import { parseAiRecordId } from '@/lib/ai-operations/payload';
 import { withAiOperation } from '@/lib/ai-operations/route';
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
@@ -12,9 +13,10 @@ async function handlePost(req: NextRequest) {
   try {
     const authCheck = await verifyBearerToken(req);
     if (!authCheck.authorized) return authCheck.response;
-    const { reportId1, reportId2 } = await req.json();
-
-    if (!reportId1 || !reportId2) {
+    const body: { reportId1?: unknown; reportId2?: unknown } = await req.json();
+    const reportId1 = parseAiRecordId(body.reportId1);
+    const reportId2 = parseAiRecordId(body.reportId2);
+    if (reportId1 === null || reportId2 === null) {
       return NextResponse.json({ error: 'Необходимо указать два ID отчетов для сравнения.' }, { status: 400 });
     }
 
@@ -22,8 +24,8 @@ async function handlePost(req: NextRequest) {
     const nicheCtx = authCheck.userId !== null ? await resolveRequestNiche(req, authCheck.userId) : null;
 
     const [report1, report2] = await Promise.all([
-      prisma.aiReport.findUnique({ where: { id: Number(reportId1) }, include: { channel: true } }),
-      prisma.aiReport.findUnique({ where: { id: Number(reportId2) }, include: { channel: true } })
+      prisma.aiReport.findUnique({ where: { id: reportId1 }, include: { channel: true } }),
+      prisma.aiReport.findUnique({ where: { id: reportId2 }, include: { channel: true } })
     ]);
 
     if (

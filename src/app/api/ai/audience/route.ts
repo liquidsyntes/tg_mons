@@ -1,3 +1,4 @@
+import { AI_DAYS_ERROR, isValidAiDays, parseAiRecordId } from '@/lib/ai-operations/payload';
 import { withAiOperation } from '@/lib/ai-operations/route';
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
@@ -12,10 +13,13 @@ async function handlePost(req: NextRequest) {
   try {
     const authCheck = await verifyBearerToken(req);
     if (!authCheck.authorized) return authCheck.response;
-    const { channelId, days = 7 } = await req.json();
-
-    if (!channelId) {
+    const { channelId: rawChannelId, days = 7 }: { channelId?: unknown; days?: unknown } = await req.json();
+    const channelId = parseAiRecordId(rawChannelId);
+    if (channelId === null) {
       return NextResponse.json({ error: 'channelId обязателен' }, { status: 400 });
+    }
+    if (!isValidAiDays(days)) {
+      return NextResponse.json({ error: AI_DAYS_ERROR }, { status: 400 });
     }
 
     // Достаем посты канала за последние X дней
@@ -24,7 +28,7 @@ async function handlePost(req: NextRequest) {
 
     const posts = await prisma.post.findMany({
       where: {
-        channelId: Number(channelId),
+        channelId,
         publishedAt: { gte: dateLimit },
         text: { not: null }
       },
@@ -74,7 +78,7 @@ ${postsText}
 
     const result = await callOpenRouter(prompt);
     const nicheCtx = authCheck.userId !== null ? await resolveRequestNiche(req, authCheck.userId) : null;
-    await saveAiReport(Number(channelId), 'audience', result, authCheck.userId, nicheCtx?.nicheId ?? null);
+    await saveAiReport(channelId, 'audience', result, authCheck.userId, nicheCtx?.nicheId ?? null);
     return NextResponse.json({ audience: result });
   } catch (error: unknown) {
     return handleAiRouteError(error);

@@ -1,3 +1,4 @@
+import { AI_DAYS_ERROR, isValidAiDays } from '@/lib/ai-operations/payload';
 import { withAiOperation } from '@/lib/ai-operations/route';
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
@@ -61,17 +62,18 @@ async function handlePost(req: NextRequest) {
       nicheId = nicheCtx.nicheId;
     }
 
-    const body = (await req.json().catch(() => ({}))) as {
-      myChannelId?: unknown;
-      days?: unknown;
-    };
+    const raw = await req.text();
+    const body: { myChannelId?: unknown; days?: unknown } = raw ? JSON.parse(raw) : {};
+    const { days = 14 } = body;
+    if (!isValidAiDays(days)) {
+      return NextResponse.json({ error: AI_DAYS_ERROR }, { status: 400 });
+    }
 
     const requestedMyChannelId =
       body.myChannelId !== undefined && body.myChannelId !== null && Number.isSafeInteger(Number(body.myChannelId)) && Number(body.myChannelId) > 0
         ? Number(body.myChannelId)
         : null;
-    const rawDays = Number(body.days);
-    const safeDays = Number.isFinite(rawDays) && rawDays >= 1 ? Math.min(30, Math.floor(rawDays)) : 14;
+    const safeDays = Math.min(30, days);
 
     const allChannels = await listUserChannels(authCheck.userId, { onlyActive: true, nicheId });
     const myChannel: ChannelCandidate | null = requestedMyChannelId

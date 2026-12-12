@@ -84,6 +84,21 @@ describe('POST /api/ai/summary', () => {
     expect(await notFound.json()).toEqual({ error: 'Нет текстовых постов за выбранный период для анализа' });
   });
 
+  it.each(['abc', -1, 999])('rejects days=%s before building a prompt', async (days) => {
+    expect((await POST(makeRequest({ channelId: 5, days }))).status).toBe(400);
+    expect(mocks.postFindMany).not.toHaveBeenCalled();
+    expect(mocks.buildPrompt).not.toHaveBeenCalled();
+    expect(mocks.callOpenRouter).not.toHaveBeenCalled();
+  });
+
+  it.each([undefined, 1, 7, 30, 90])('uses the validated period for days=%s', async (days) => {
+    expect((await POST(makeRequest({ channelId: '5', days }))).status).toBe(200);
+    expect(mocks.buildPrompt).toHaveBeenCalledWith(expect.objectContaining({
+      scopeDescription: `посты за последние ${days ?? 7} дней`,
+    }));
+    expect(mocks.saveAiReport).toHaveBeenCalledWith(5, 'summary', expect.any(String), 3, 1);
+  });
+
   it('builds prompt with maxChars 30000, saves summary report, and delegates errors', async () => {
     const res = await POST(makeRequest({ channelId: 5, days: 14 }));
     expect(res.status).toBe(200);
