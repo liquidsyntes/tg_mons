@@ -63,7 +63,7 @@ vi.mock('telegram/sessions/index.js', () => ({
 }));
 
 import { withRateLimitAndRetry, sleep } from '@/worker/fetcher';
-import { cleanupOldPostEngagementHours, cleanupOldPostSnapshots, getExistingGroupPost, saveFraudSignal, saveMentions, upsertPostWithReactions } from '@/worker/persister';
+import { cleanupOldPostEngagementHours, cleanupOldPostSnapshots, getExistingGroupPost, saveFraudSignal, saveMentions, upsertPostWithReactions, upsertPostWithStatus } from '@/worker/persister';
 
 describe('withRateLimitAndRetry', () => {
   it('returns result on first success', async () => {
@@ -220,8 +220,27 @@ describe('collector persistence policy', () => {
   it('preserves the post when optional hourly engagement persistence fails', async () => {
     db.postFindUnique.mockResolvedValue({ reactions: 1, forwards: 0 });
     db.engagementUpsert.mockRejectedValueOnce(new Error('engagement unavailable'));
-    await upsertPostWithReactions({ ...post(now), reactions: 2, forwards: 0 });
+    const result = await upsertPostWithStatus({ ...post(now), reactions: 2, forwards: 0 });
+    expect(result).toEqual({ post: { id: 7 }, created: false });
     expect(db.postUpsert).toHaveBeenCalledTimes(2);
+  });
+
+  it('distinguishes a new post from an update using the previous row', async () => {
+    const input = { ...post(now), views: null };
+    await expect(upsertPostWithStatus(input)).resolves.toEqual({ post: { id: 7 }, created: true });
+
+    db.postFindUnique.mockResolvedValueOnce({ reactions: null, forwards: null });
+    await expect(upsertPostWithStatus(input)).resolves.toEqual({ post: { id: 7 }, created: false });
+    expect(db.postFindUnique).toHaveBeenCalledTimes(2);
+  });
+
+  it('persists the post without counting it when the previous row could not be read', async () => {
+    db.postFindUnique.mockRejectedValueOnce(new Error('previous row unavailable'));
+
+    await expect(upsertPostWithStatus({ ...post(now), views: null }))
+      .resolves.toEqual({ post: { id: 7 }, created: false });
+    expect(db.postUpsert).toHaveBeenCalledOnce();
+    expect(db.engagementUpsert).not.toHaveBeenCalled();
   });
 
   it('cleans up hourly engagement older than seven days', async () => {

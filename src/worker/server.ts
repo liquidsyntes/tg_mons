@@ -1,9 +1,8 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { timingSafeEqual } from 'node:crypto';
-import { prisma } from '@/lib/prisma';
 import { logger } from '@/lib/logger';
-import { addChannelByInput, collectChannelData, runCollectCycle } from './collector';
-import { getTelegramClient } from './client';
+import { addChannelWithInitialBackfill } from './add-channel';
+import { runCollectCycle } from './collector';
 import { CollectAlreadyRunningError } from './persister';
 import { TaskAlreadyQueuedError, TaskCoordinator, WorkerStoppingError } from './task-coordinator';
 
@@ -65,23 +64,8 @@ export function createWorkerServer(coordinator: TaskCoordinator): Server {
         }
         const input = body.input.trim();
         const isMine = 'isMine' in body ? body.isMine === true : false;
-        const channelId = await coordinator.run('add-channel', async signal => {
-          const channel = await addChannelByInput(input, isMine);
-          if (!signal.aborted) {
-            try {
-              const client = await getTelegramClient();
-              await collectChannelData(client, channel, true);
-            } catch (error) {
-              logger.warn('Initial channel backfill failed', { channelId: channel.id });
-              await prisma.channel.update({
-                where: { id: channel.id },
-                data: { lastError: error instanceof Error ? error.message : 'Ошибка первичного сбора' },
-              });
-            }
-          }
-          return channel.id;
-        });
-        sendJson(res, 201, { channelId });
+        const channel = await addChannelWithInitialBackfill(coordinator, input, isMine);
+        sendJson(res, 201, { channelId: channel.id });
         return;
       }
       sendJson(res, 404, { error: 'Маршрут не найден' });

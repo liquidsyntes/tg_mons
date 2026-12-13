@@ -1,3 +1,4 @@
+import type { Post } from '@prisma/client';
 import { savePerformanceCheckpoints } from './publication-performance';
 import { prisma } from '../lib/prisma';
 import { logger } from '../lib/logger';
@@ -132,7 +133,7 @@ export async function getExistingGroupPost(channelId: number, groupedId: bigint)
     });
 }
 
-export async function upsertPostWithReactions(params: {
+export async function upsertPostWithStatus(params: {
     channelId: number;
     messageId: bigint;
     publishedAt: Date;
@@ -146,7 +147,7 @@ export async function upsertPostWithReactions(params: {
     subscribersAtPublish: number | null;
     isAd?: boolean;
     contentType?: string;
-}) {
+}): Promise<{ post: Post; created: boolean }> {
     const reactionBreakdown = params.reactionBreakdown?.map(item => ({ emoji: item.emoji, count: item.count }));
     const normalizedUpdateText = params.text && params.text.trim().length > 0 ? params.text : undefined;
     const upsert = {
@@ -184,13 +185,14 @@ export async function upsertPostWithReactions(params: {
         },
     };
 
-    let post;
+    let post: Post;
+    let created: boolean;
     try {
-        post = await prisma.$transaction(async (tx) => {
+        ({ post, created } = await prisma.$transaction(async (tx) => {
             let previous: { reactions: number | null; forwards: number | null } | null;
             try {
                 previous = await tx.post.findUnique({
-                    where: { channelId_messageId: { channelId: params.channelId, messageId: params.messageId } },
+                    where: upsert.where,
                     select: { reactions: true, forwards: true },
                 });
             } catch (error) {
@@ -216,14 +218,15 @@ export async function upsertPostWithReactions(params: {
                     throw new HourlyEngagementError(error);
                 }
             }
-            return saved;
-        });
+            return { post: saved, created: previous === null };
+        }));
     } catch (error) {
         if (!(error instanceof HourlyEngagementError)) throw error;
         logger.warn('Hourly engagement unavailable; saving post without it', {
             channelId: params.channelId, messageId: params.messageId.toString(),
         }, error);
         post = await prisma.post.upsert(upsert);
+        created = false;
     }
 
     if (params.views !== null && params.views !== undefined) {
@@ -243,7 +246,11 @@ export async function upsertPostWithReactions(params: {
             }
         }
     }
-    return post;
+    return { post, created };
+}
+
+export async function upsertPostWithReactions(params: Parameters<typeof upsertPostWithStatus>[0]): Promise<Post> {
+    return (await upsertPostWithStatus(params)).post;
 }
 
 export async function cleanupOldPostEngagementHours(now = new Date()): Promise<number> {

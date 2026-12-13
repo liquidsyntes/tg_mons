@@ -1,4 +1,4 @@
-import type { Prisma } from '@prisma/client';
+import type { Channel, Prisma } from '@prisma/client';
 import { prisma } from '../prisma';
 import { normalizeTelegramChatId } from '../digest';
 import { isClearlyEventDigest } from '../events/digest';
@@ -318,47 +318,53 @@ export async function defaultFindChannelCardData(
   };
 }
 
-export async function defaultAddChannel(target: string, userId: number | null): Promise<AddChannelCommandResult> {
+export async function defaultAddChannel(
+  target: string,
+  userId: number | null,
+  addNewChannel?: (target: string) => Promise<Pick<Channel, 'id' | 'title' | 'username'>>,
+): Promise<AddChannelCommandResult> {
   const cleanUsername = target.replace(/^@+/, '').toLowerCase();
   const existing = await prisma.channel.findFirst({
     where: { username: { equals: cleanUsername, mode: 'insensitive' } },
     select: { id: true, title: true, username: true, isActive: true },
   });
 
-  if (existing) {
-    if (!existing.isActive) {
-      await prisma.channel.update({
-        where: { id: existing.id },
-        data: { isActive: true, consecutiveErrors: 0, lastError: null },
-      });
-    }
-    if (userId != null) {
-      const ctx = await resolveUserNicheContext(userId);
-      const targetNiche = ctx.niche ?? (await ensureDefaultNicheForUser(userId));
-      await prisma.userChannel.upsert({
-        where: { nicheId_channelId: { nicheId: targetNiche.id, channelId: existing.id } },
-        update: { isActive: true },
-        create: {
-          userId,
-          nicheId: targetNiche.id,
-          channelId: existing.id,
-          isActive: true,
-          niche: targetNiche.defaultCpmCategory,
-        },
-      });
-    }
+  if (existing && !existing.isActive) {
+    await prisma.channel.update({
+      where: { id: existing.id },
+      data: { isActive: true, consecutiveErrors: 0, lastError: null },
+    });
+  }
+
+  const channel = existing ?? await addNewChannel?.(target);
+  if (!channel) {
     return {
-      added: true,
-      alreadyExists: true,
-      channelId: existing.id,
-      title: existing.title,
-      username: existing.username,
+      added: false,
+      message: `Не удалось автоматически добавить ${target}: обработчик воркера для новых каналов не подключен.`,
     };
   }
 
+  if (userId != null) {
+    const ctx = await resolveUserNicheContext(userId);
+    const targetNiche = ctx.niche ?? (await ensureDefaultNicheForUser(userId));
+    await prisma.userChannel.upsert({
+      where: { nicheId_channelId: { nicheId: targetNiche.id, channelId: channel.id } },
+      update: { isActive: true },
+      create: {
+        userId,
+        nicheId: targetNiche.id,
+        channelId: channel.id,
+        isActive: true,
+        niche: targetNiche.defaultCpmCategory,
+      },
+    });
+  }
   return {
-    added: false,
-    message: `Не удалось автоматически добавить ${target}: обработчик воркера для новых каналов не подключен.`,
+    added: true,
+    alreadyExists: Boolean(existing),
+    channelId: channel.id,
+    title: channel.title,
+    username: channel.username,
   };
 }
 

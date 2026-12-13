@@ -4,15 +4,16 @@ import { logger } from '@/lib/logger';
 import { prisma } from '@/lib/prisma';
 import { runDailyDigestIfDue } from '@/lib/digest';
 import type { AddChannelCommandResult } from '@/lib/telegram-bot-commands';
-import { ensureDefaultNicheForUser, resolveUserNicheContext } from '@/lib/user-niches';
+import { defaultAddChannel } from '@/lib/telegram-bot/queries';
 import cron, { type ScheduledTask } from 'node-cron';
 import dotenv from 'dotenv';
 import type { Server } from 'node:http';
-import { addChannelByInput, collectChannelData, getActiveSyncJobId, runCollectCycle } from './collector';
+import { addChannelWithInitialBackfill } from './add-channel';
+import { getActiveSyncJobId, runCollectCycle } from './collector';
 import { runDemographicsCycle } from './demographics';
 import { runAdReachCycle } from './ad-reach';
 import { runEventsScan } from './events-scan';
-import { disconnectTelegramClient, getTelegramClient } from './client';
+import { disconnectTelegramClient } from './client';
 import { markInterruptedSyncJob } from './persister';
 import { shouldRecoverSyncJobOnStartup } from './sync-jobs';
 import { createWorkerServer, listenWorkerServer } from './server';
@@ -36,86 +37,12 @@ async function addChannelFromBotCommand(
   target: string,
   userId: number | null,
 ): Promise<AddChannelCommandResult> {
-  const cleanUsername = target.replace(/^@+/, '').toLowerCase();
   try {
-    const existing = await prisma.channel.findFirst({
-      where: { username: { equals: cleanUsername, mode: 'insensitive' } },
-      select: { id: true, title: true, username: true, isActive: true },
-    });
-
-    if (existing) {
-      if (!existing.isActive) {
-        await prisma.channel.update({
-          where: { id: existing.id },
-          data: { isActive: true, consecutiveErrors: 0, lastError: null },
-        });
-      }
-      if (userId != null) {
-        const ctx = await resolveUserNicheContext(userId);
-        const targetNiche = ctx.niche ?? (await ensureDefaultNicheForUser(userId));
-        await prisma.userChannel.upsert({
-          where: { nicheId_channelId: { nicheId: targetNiche.id, channelId: existing.id } },
-          update: { isActive: true },
-          create: {
-            userId,
-            nicheId: targetNiche.id,
-            channelId: existing.id,
-            isActive: true,
-            niche: targetNiche.defaultCpmCategory,
-          },
-        });
-      }
+    const result = await defaultAddChannel(target, userId, input => addChannelWithInitialBackfill(coordinator, input));
+    if (result.added) {
       await invalidateWebCacheBestEffort();
-      return {
-        added: true,
-        alreadyExists: true,
-        channelId: existing.id,
-        title: existing.title,
-        username: existing.username,
-      };
     }
-
-    const addedChannel = await coordinator.run('add-channel', async (signal) => {
-      const channel = await addChannelByInput(target, false);
-      if (!signal.aborted) {
-        try {
-          const client = await getTelegramClient();
-          await collectChannelData(client, channel, true);
-        } catch (err) {
-          logger.warn('Initial channel backfill from bot failed', { channelId: channel.id }, err);
-          await prisma.channel.update({
-            where: { id: channel.id },
-            data: { lastError: err instanceof Error ? err.message : 'Ошибка первичного сбора' },
-          });
-        }
-      }
-      return channel;
-    });
-
-    if (userId != null) {
-      const ctx = await resolveUserNicheContext(userId);
-      const targetNiche = ctx.niche ?? (await ensureDefaultNicheForUser(userId));
-      await prisma.userChannel.upsert({
-        where: { nicheId_channelId: { nicheId: targetNiche.id, channelId: addedChannel.id } },
-        update: { isActive: true },
-        create: {
-          userId,
-          nicheId: targetNiche.id,
-          channelId: addedChannel.id,
-          isActive: true,
-          niche: targetNiche.defaultCpmCategory,
-        },
-      });
-    }
-
-    await invalidateWebCacheBestEffort();
-    return {
-      added: true,
-      alreadyExists: false,
-      channelId: addedChannel.id,
-      title: addedChannel.title,
-      username: addedChannel.username,
-    };
+    return result;
   } catch (error) {
     if (error instanceof WorkerStoppingError) {
       return {

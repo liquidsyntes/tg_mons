@@ -6,6 +6,9 @@ vi.mock('../collector', () => ({ runCollectCycle: mocks.collect, addChannelByInp
 vi.mock('../client', () => ({ getTelegramClient: mocks.client }));
 vi.mock('@/lib/prisma', () => ({ prisma: { channel: { update: vi.fn() } } }));
 vi.mock('@/lib/logger', () => ({ logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } }));
+import { logger } from '@/lib/logger';
+import { prisma } from '@/lib/prisma';
+import { addChannelWithInitialBackfill } from '../add-channel';
 import { createWorkerServer } from '../server';
 import { TaskCoordinator } from '../task-coordinator';
 
@@ -61,5 +64,50 @@ describe('worker internal API', () => {
     } finally {
       await new Promise<void>(resolve => server.close(() => resolve()));
     }
+  });
+
+  it('returns the added channel after a failed initial backfill and records its error', async () => {
+    const server = createWorkerServer(new TaskCoordinator());
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+    const address = server.address() as AddressInfo;
+    const channel = { id: 25, title: 'Test channel', username: 'example_channel' };
+    const client = {};
+    mocks.add.mockResolvedValueOnce(channel);
+    mocks.client.mockResolvedValueOnce(client);
+    mocks.backfill.mockRejectedValueOnce(new Error('Timeout with test-token'));
+
+    try {
+      const response = await fetch(`http://127.0.0.1:${address.port}/internal/channels`, {
+        method: 'POST',
+        headers: { Authorization: 'Bearer test-token', 'Content-Type': 'application/json' },
+        body: JSON.stringify({ input: ' @example_channel ', isMine: true }),
+      });
+
+      expect(response.status).toBe(201);
+      expect(await response.json()).toEqual({ channelId: channel.id });
+      expect(mocks.add).toHaveBeenCalledExactlyOnceWith('@example_channel', true);
+      expect(mocks.backfill).toHaveBeenCalledExactlyOnceWith(client, channel, true);
+      expect(logger.warn).toHaveBeenCalledExactlyOnceWith('Initial channel backfill failed', { channelId: channel.id });
+      expect(prisma.channel.update).toHaveBeenCalledExactlyOnceWith({
+        where: { id: channel.id },
+        data: { lastError: 'Timeout with [скрыто]' },
+      });
+    } finally {
+      await new Promise<void>(resolve => server.close(() => resolve()));
+    }
+  });
+
+  it('keeps the added channel and skips backfill if the worker shuts down after adding it', async () => {
+    const coordinator = new TaskCoordinator();
+    const channel = { id: 25, title: 'Test channel', username: 'example_channel' };
+    mocks.add.mockImplementationOnce(async () => {
+      coordinator.requestShutdown();
+      return channel;
+    });
+
+    await expect(addChannelWithInitialBackfill(coordinator, '@example_channel')).resolves.toBe(channel);
+    expect(mocks.client).not.toHaveBeenCalled();
+    expect(mocks.backfill).not.toHaveBeenCalled();
+    expect(prisma.channel.update).not.toHaveBeenCalled();
   });
 });

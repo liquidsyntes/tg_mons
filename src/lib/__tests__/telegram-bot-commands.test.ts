@@ -9,6 +9,7 @@ const mocks = vi.hoisted(() => ({
   userChannelFindUnique: vi.fn(),
   userChannelFindMany: vi.fn(),
   userChannelUpsert: vi.fn(),
+  userNicheFindFirst: vi.fn(),
   channelCount: vi.fn(),
   channelFindFirst: vi.fn(),
   channelUpdate: vi.fn(),
@@ -37,6 +38,7 @@ vi.mock('../prisma', () => ({
       findMany: mocks.userChannelFindMany,
       upsert: mocks.userChannelUpsert,
     },
+    userNiche: { findFirst: mocks.userNicheFindFirst },
     channel: {
       count: mocks.channelCount,
       findFirst: mocks.channelFindFirst,
@@ -84,6 +86,7 @@ import {
   parseTelegramBotUpdate,
   type TelegramBotCommandDeps,
 } from '../telegram-bot-commands';
+import { defaultAddChannel } from '../telegram-bot/queries';
 
 const fixedNow = new Date('2026-11-15T18:00:00.000Z');
 
@@ -100,6 +103,7 @@ beforeEach(() => {
   mocks.userChannelFindUnique.mockResolvedValue(null);
   mocks.userChannelFindMany.mockResolvedValue([]);
   mocks.userChannelUpsert.mockResolvedValue({});
+  mocks.userNicheFindFirst.mockResolvedValue(null);
   mocks.channelCount.mockResolvedValue(0);
   mocks.channelFindFirst.mockResolvedValue(null);
   mocks.channelUpdate.mockResolvedValue({});
@@ -513,6 +517,32 @@ describe('handleTelegramBotCommand', () => {
       { resolveAccess: async () => ({ authorized: true, userId: 3, userName: 'Tester', isSystemAdmin: false }) },
     );
     expect(emptyAddReply).toContain('Укажите канал для добавления');
+  });
+
+  it('subscribes the user niche to a new or reactivated channel and only creates the new one', async () => {
+    const channel = { id: 21, title: 'Test channel', username: 'example_channel' };
+    const addNewChannel = vi.fn().mockResolvedValue(channel);
+    mocks.userNicheFindFirst.mockResolvedValue({ id: 17, defaultCpmCategory: 'general' });
+
+    await expect(defaultAddChannel('@example_channel', 3, addNewChannel))
+      .resolves.toMatchObject({ added: true, alreadyExists: false, channelId: channel.id });
+
+    mocks.channelFindFirst.mockResolvedValueOnce({ ...channel, isActive: false });
+    await expect(defaultAddChannel('@example_channel', 3, addNewChannel))
+      .resolves.toMatchObject({ added: true, alreadyExists: true, channelId: channel.id });
+
+    expect(addNewChannel).toHaveBeenCalledExactlyOnceWith('@example_channel');
+    expect(mocks.channelUpdate).toHaveBeenCalledExactlyOnceWith({
+      where: { id: channel.id },
+      data: { isActive: true, consecutiveErrors: 0, lastError: null },
+    });
+    const subscription = {
+      where: { nicheId_channelId: { nicheId: 17, channelId: channel.id } },
+      update: { isActive: true },
+      create: { userId: 3, nicheId: 17, channelId: channel.id, isActive: true, niche: 'general' },
+    };
+    expect(mocks.userChannelUpsert).toHaveBeenNthCalledWith(1, subscription);
+    expect(mocks.userChannelUpsert).toHaveBeenNthCalledWith(2, subscription);
   });
 
   it('lists, filters, deduplicates and caps events for /events command', async () => {

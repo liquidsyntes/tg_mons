@@ -572,7 +572,7 @@ erDiagram
 | `channelsTotal` | `Int` | `channelsTotal` | Нет | `0` | Общее число каналов в очереди цикла |
 | `channelsSucceeded` | `Int` | `channelsSucceeded` | Нет | `0` | Число успешно обработанных каналов |
 | `channelsFailed` | `Int` | `channelsFailed` | Нет | `0` | Число каналов с ошибками при сборе |
-| `postsAdded` | `Int` | `postsAdded` | Нет | `0` | Число обработанных сообщений (включая обновления) |
+| `postsAdded` | `Int` | `postsAdded` | Нет | `0` | Число подтверждённых новых записей `Post` за цикл (одна запись на альбом) |
 | `durationMs` | `Int` | `durationMs` | Да | – | Длительность выполнения цикла в миллисекундах |
 | `errorSummary` | `String` | `errorSummary` | Да | – | Краткая сводка возникших ошибок |
 | `createdAt` | `DateTime` | `createdAt` | Нет | `now()` | Время создания записи |

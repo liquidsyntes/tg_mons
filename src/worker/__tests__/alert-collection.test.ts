@@ -29,7 +29,7 @@ vi.mock('../persister', () => ({
   updateSyncJobProgress: mocks.progress,
   finalizeSyncJob: mocks.finalize,
   getExistingGroupPost: vi.fn(),
-  upsertPostWithReactions: vi.fn(),
+  upsertPostWithStatus: vi.fn(),
   saveMentions: vi.fn(),
   updateChannelTitle: vi.fn(),
   saveFraudSignal: mocks.fraudSave,

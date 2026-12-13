@@ -23,7 +23,7 @@ import {
   updateSyncJobProgress,
   finalizeSyncJob,
   getExistingGroupPost,
-  upsertPostWithReactions,
+  upsertPostWithStatus,
   saveMentions,
   updateChannelTitle,
   cleanupOldPostSnapshots,
@@ -282,7 +282,7 @@ export async function collectChannelData(
           : detectedIsAd;
     const contentType = isAlbumChild ? undefined : detectContentType(msg);
 
-    const post = await upsertPostWithReactions({
+    const { post, created } = await upsertPostWithStatus({
       channelId: channel.id,
       messageId: targetMessageId,
       publishedAt,
@@ -356,7 +356,7 @@ export async function collectChannelData(
       logger.warn('Could not save Telegram post image', { channelId: channel.id, messageId: msg.id });
     }
 
-    postsAdded++;
+    if (created) postsAdded++;
   }
 
   // 3. Update channel state

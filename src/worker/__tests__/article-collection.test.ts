@@ -10,7 +10,7 @@ import {
   saveMentions,
   saveSnapshot,
   updateChannelState,
-  upsertPostWithReactions,
+  upsertPostWithStatus,
 } from '../persister';
 import { savePostImage } from '../post-image';
 
@@ -44,17 +44,14 @@ describe('article collection', () => {
     vi.mocked(resolveChannelEntity).mockResolvedValue(new Api.PeerChannel({ channelId: bigInt(1) }));
     vi.mocked(fetchFullChannel).mockRejectedValue(new Error('Optional statistics unavailable'));
     vi.mocked(getPreviousSnapshot).mockResolvedValue(null);
+    createPostStore();
   });
 
   it('passes article text and ad classification to storage and extracts mentions', async () => {
     const client = new TelegramClient(new StringSession(''), 1, 'test', {});
     vi.mocked(fetchChannelMessages).mockResolvedValue([message(12, '', article())]);
-    // Only the post ID is consumed after persistence.
-    vi.mocked(upsertPostWithReactions).mockImplementation(async input => ({
-      ...input, reactionBreakdown: input.reactionBreakdown?.map(item => ({ emoji: item.emoji, count: item.count })) ?? null, id: 42, isAd: input.isAd ?? false, contentType: input.contentType ?? 'text', eventsScannedAt: null, deletedAt: null, deletedAfterHours: null, lastCheckedAt: null,
-    }));
     await collectChannelData(client, channel);
-    expect(upsertPostWithReactions).toHaveBeenCalledWith(expect.objectContaining({
+    expect(upsertPostWithStatus).toHaveBeenCalledWith(expect.objectContaining({
       messageId: 12n, text: 'Реклама @test_partner', isAd: true,
     }));
     expect(saveMentions).toHaveBeenCalledWith(42, 1, [{ type: 'mention', targetUsername: 'test_partner' }]);
@@ -64,24 +61,36 @@ describe('article collection', () => {
     const client = new TelegramClient(new StringSession(''), 1, 'test', {});
     vi.spyOn(client, 'getRichMessage').mockRejectedValue(new Error('unavailable'));
     vi.mocked(fetchChannelMessages).mockResolvedValue([message(12, '', article(true)), message(13, 'Обычный пост')]);
-    vi.mocked(upsertPostWithReactions).mockImplementation(async input => ({ ...input, reactionBreakdown: input.reactionBreakdown?.map(item => ({ emoji: item.emoji, count: item.count })) ?? null, id: 42, isAd: input.isAd ?? false, contentType: input.contentType ?? 'text', eventsScannedAt: null, deletedAt: null, deletedAfterHours: null, lastCheckedAt: null }));
     const result = await collectChannelData(client, channel);
     expect(result.postsAdded).toBe(2);
-    expect(upsertPostWithReactions).toHaveBeenNthCalledWith(1, expect.objectContaining({ text: null, isAd: undefined }));
-    expect(upsertPostWithReactions).toHaveBeenNthCalledWith(2, expect.objectContaining({ text: 'Обычный пост' }));
+    expect(upsertPostWithStatus).toHaveBeenNthCalledWith(1, expect.objectContaining({ text: null, isAd: undefined }));
+    expect(upsertPostWithStatus).toHaveBeenNthCalledWith(2, expect.objectContaining({ text: 'Обычный пост' }));
     expect(saveMentions).toHaveBeenCalledTimes(1);
   });
 
   it('continues collecting posts when an image cannot be saved', async () => {
     const client = new TelegramClient(new StringSession(''), 1, 'test', {});
     vi.mocked(fetchChannelMessages).mockResolvedValue([message(12, 'Первый'), message(13, 'Второй')]);
-    vi.mocked(upsertPostWithReactions).mockImplementation(async input => ({ ...input, reactionBreakdown: input.reactionBreakdown?.map(item => ({ emoji: item.emoji, count: item.count })) ?? null, id: 42, isAd: input.isAd ?? false, contentType: input.contentType ?? 'text', eventsScannedAt: null, deletedAt: null, deletedAfterHours: null, lastCheckedAt: null }));
     vi.mocked(savePostImage).mockRejectedValueOnce(new Error('Telegram image unavailable'));
 
     const result = await collectChannelData(client, channel);
 
     expect(result.postsAdded).toBe(2);
     expect(savePostImage).toHaveBeenCalledTimes(2);
+  });
+
+  it('returns zero new posts when refreshing 200 saved posts', async () => {
+    const client = new TelegramClient(new StringSession(''), 1, 'test', {});
+    const messages = Array.from({ length: 200 }, (_, index) => message(index + 1, 'Пост'));
+    vi.mocked(fetchChannelMessages).mockResolvedValue(messages);
+
+    expect((await collectChannelData(client, channel)).postsAdded).toBe(200);
+
+    vi.mocked(upsertPostWithStatus).mockClear();
+    messages[0].views = 150;
+    expect((await collectChannelData(client, { ...channel, lastMessageId: 200n })).postsAdded).toBe(0);
+    expect(upsertPostWithStatus).toHaveBeenCalledTimes(200);
+    expect(upsertPostWithStatus).toHaveBeenNthCalledWith(1, expect.objectContaining({ messageId: 1n, views: 150 }));
   });
 
   it('keeps album reactions and their breakdown from the primary message', async () => {
@@ -97,24 +106,12 @@ describe('article collection', () => {
       new Api.ReactionCount({ reaction: new Api.ReactionEmoji({ emoticon: '👍' }), count: 2 }),
     ] });
     vi.mocked(fetchChannelMessages).mockResolvedValue([primary, child]);
-    vi.mocked(getExistingGroupPost)
-      .mockResolvedValueOnce(null)
-      .mockResolvedValueOnce({
-        id: 42, channelId: 1, messageId: 12n, groupedId: 99n,
-        publishedAt: new Date(primary.date * 1000), views: 100, reactions: 8,
-        reactionBreakdown: [{ emoji: '🔥', count: 8 }], comments: null, forwards: null,
-        text: 'Альбом', subscribersAtPublish: null, isAd: false, contentType: 'photo', eventsScannedAt: null, deletedAt: null, deletedAfterHours: null, lastCheckedAt: null,
-      });
-    vi.mocked(upsertPostWithReactions).mockImplementation(async input => ({ ...input,
-      reactionBreakdown: input.reactionBreakdown?.map(item => ({ emoji: item.emoji, count: item.count })) ?? null, id: 42,
-      isAd: input.isAd ?? false, contentType: input.contentType ?? 'text', eventsScannedAt: null, deletedAt: null, deletedAfterHours: null, lastCheckedAt: null }));
-
     await collectChannelData(client, channel);
 
-    expect(upsertPostWithReactions).toHaveBeenNthCalledWith(1, expect.objectContaining({
+    expect(upsertPostWithStatus).toHaveBeenNthCalledWith(1, expect.objectContaining({
       messageId: 12n, reactions: 8, reactionBreakdown: [{ emoji: '🔥', count: 8 }],
     }));
-    expect(upsertPostWithReactions).toHaveBeenNthCalledWith(2, expect.objectContaining({
+    expect(upsertPostWithStatus).toHaveBeenNthCalledWith(2, expect.objectContaining({
       messageId: 12n, reactions: null, reactionBreakdown: null,
     }));
   });
@@ -128,22 +125,17 @@ describe('article collection', () => {
       new Api.ReactionCount({ reaction: new Api.ReactionEmoji({ emoticon: '👍' }), count: 3 }),
     ] });
     vi.mocked(fetchChannelMessages).mockResolvedValue([damaged, next]);
-    vi.mocked(upsertPostWithReactions).mockImplementation(async input => ({ ...input,
-      reactionBreakdown: input.reactionBreakdown?.map(item => ({ emoji: item.emoji, count: item.count })) ?? null,
-      id: 42, isAd: input.isAd ?? false, contentType: input.contentType ?? 'text', eventsScannedAt: null, deletedAt: null, deletedAfterHours: null, lastCheckedAt: null,
-    }));
-
     const result = await collectChannelData(client, channel);
 
     expect(result.postsAdded).toBe(2);
-    expect(upsertPostWithReactions).toHaveBeenNthCalledWith(1, expect.objectContaining({ reactions: null, reactionBreakdown: null }));
-    expect(upsertPostWithReactions).toHaveBeenNthCalledWith(2, expect.objectContaining({ reactions: 3,
+    expect(upsertPostWithStatus).toHaveBeenNthCalledWith(1, expect.objectContaining({ reactions: null, reactionBreakdown: null }));
+    expect(upsertPostWithStatus).toHaveBeenNthCalledWith(2, expect.objectContaining({ reactions: 3,
       reactionBreakdown: [{ emoji: '👍', count: 3 }] }));
   });
 
   it('sorts descending getMessages album batches ascending and preserves root ad flag, reactions and forwards', async () => {
     const client = new TelegramClient(new StringSession(''), 1, 'test', {});
-    const posts = createAlbumStore();
+    const posts = createPostStore();
 
     const msg103 = message(103, '');
     msg103.groupedId = bigInt(777);
@@ -180,9 +172,10 @@ describe('article collection', () => {
 
     vi.mocked(fetchChannelMessages).mockResolvedValue([msg103, msg102, msg101]);
 
-    await collectChannelData(client, channel);
+    const result = await collectChannelData(client, channel);
 
-    expect(upsertPostWithReactions).toHaveBeenNthCalledWith(1, expect.objectContaining({
+    expect(result.postsAdded).toBe(1);
+    expect(upsertPostWithStatus).toHaveBeenNthCalledWith(1, expect.objectContaining({
       messageId: 101n,
       text: 'Реклама @partner',
       isAd: true,
@@ -192,7 +185,7 @@ describe('article collection', () => {
       views: 500,
       contentType: 'photo',
     }));
-    expect(upsertPostWithReactions).toHaveBeenNthCalledWith(2, expect.objectContaining({
+    expect(upsertPostWithStatus).toHaveBeenNthCalledWith(2, expect.objectContaining({
       messageId: 101n,
       text: null,
       isAd: undefined,
@@ -202,7 +195,7 @@ describe('article collection', () => {
       views: null,
       contentType: undefined,
     }));
-    expect(upsertPostWithReactions).toHaveBeenNthCalledWith(3, expect.objectContaining({
+    expect(upsertPostWithStatus).toHaveBeenNthCalledWith(3, expect.objectContaining({
       messageId: 101n,
       text: null,
       isAd: undefined,
@@ -243,7 +236,7 @@ describe('article collection', () => {
 
   it('preserves isAd on an existing album when only captionless child frames are collected', async () => {
     const client = new TelegramClient(new StringSession(''), 1, 'test', {});
-    const posts = createAlbumStore([{
+    const posts = createPostStore([{
       id: 42,
       channelId: 1,
       messageId: 101n,
@@ -278,7 +271,7 @@ describe('article collection', () => {
 
     await collectChannelData(client, channel);
 
-    expect(upsertPostWithReactions).toHaveBeenNthCalledWith(1, expect.objectContaining({
+    expect(upsertPostWithStatus).toHaveBeenNthCalledWith(1, expect.objectContaining({
       messageId: 101n,
       text: null,
       isAd: undefined,
@@ -286,7 +279,7 @@ describe('article collection', () => {
       forwards: null,
       contentType: undefined,
     }));
-    expect(upsertPostWithReactions).toHaveBeenNthCalledWith(2, expect.objectContaining({
+    expect(upsertPostWithStatus).toHaveBeenNthCalledWith(2, expect.objectContaining({
       messageId: 101n,
       text: null,
       isAd: undefined,
@@ -302,7 +295,7 @@ describe('article collection', () => {
 
   it('enriches an empty album root when caption, ad markers, reactions and forwards sit on a child item', async () => {
     const client = new TelegramClient(new StringSession(''), 1, 'test', {});
-    const posts = createAlbumStore();
+    const posts = createPostStore();
 
     const msg103 = message(103, '');
     msg103.groupedId = bigInt(888);
@@ -355,7 +348,7 @@ describe('article collection', () => {
 
   it('clears mentions when a post or album caption is edited to remove links', async () => {
     const client = new TelegramClient(new StringSession(''), 1, 'test', {});
-    createAlbumStore();
+    createPostStore();
 
     vi.mocked(fetchChannelMessages).mockResolvedValueOnce([message(50, 'Реклама @partner')]);
     await collectChannelData(client, channel);
@@ -376,7 +369,7 @@ describe('article collection', () => {
 
   it('accumulates and deduplicates mentions across album frames and preserves root mentions on partial child slices', async () => {
     const client = new TelegramClient(new StringSession(''), 1, 'test', {});
-    createAlbumStore();
+    createPostStore();
 
     const forward1 = new Api.MessageFwdHeader({
       fromId: new Api.PeerChannel({ channelId: bigInt(7) }),
@@ -451,7 +444,7 @@ describe('article collection', () => {
   it('propagates post persistence failure and skips updateChannelState', async () => {
     const client = new TelegramClient(new StringSession(''), 1, 'test', {});
     vi.mocked(fetchChannelMessages).mockResolvedValueOnce([message(15, 'Пост')]);
-    vi.mocked(upsertPostWithReactions).mockRejectedValueOnce(new Error('DB write failed'));
+    vi.mocked(upsertPostWithStatus).mockRejectedValueOnce(new Error('DB write failed'));
 
     await expect(collectChannelData(client, channel, true)).rejects.toThrow('DB write failed');
 
@@ -470,9 +463,9 @@ describe('article collection', () => {
   });
 });
 
-type StoredPost = Awaited<ReturnType<typeof upsertPostWithReactions>>;
+type StoredPost = Awaited<ReturnType<typeof upsertPostWithStatus>>['post'];
 
-function createAlbumStore(initialPosts: StoredPost[] = []) {
+function createPostStore(initialPosts: StoredPost[] = []) {
   const posts = new Map<bigint, StoredPost>(initialPosts.map(post => [post.messageId, post]));
   let nextId = initialPosts.reduce((max, post) => Math.max(max, post.id), 41) + 1;
 
@@ -483,7 +476,7 @@ function createAlbumStore(initialPosts: StoredPost[] = []) {
     return matches[0] ?? null;
   });
 
-  vi.mocked(upsertPostWithReactions).mockImplementation(async input => {
+  vi.mocked(upsertPostWithStatus).mockImplementation(async input => {
     const existing = posts.get(input.messageId);
     const reactionBreakdown = input.reactionBreakdown?.map(item => ({ emoji: item.emoji, count: item.count }));
     const normalizedUpdateText = input.text && input.text.trim().length > 0 ? input.text : undefined;
@@ -521,7 +514,7 @@ function createAlbumStore(initialPosts: StoredPost[] = []) {
           lastCheckedAt: null,
         };
     posts.set(saved.messageId, saved);
-    return saved;
+    return { post: saved, created: existing === undefined };
   });
 
   return posts;
