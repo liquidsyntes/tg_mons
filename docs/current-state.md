@@ -2,18 +2,19 @@
 
 Дата снимка: 2026-12-13
 
-Ветка: `main` (базовая ревизия старта: `527846f`)
+Ветка: `main` (базовая ревизия старта: `2d8bf6f`)
 
 ## Реализовано
 
-- [#125](https://github.com/liquidsyntes/tg_mons/issues/125) заменяет поштучное отключение каналов при удалении ниши пакетными запросами. Действующая активная ниша сохраняется при удалении другой, а cookie обновляется, если указывала на удалённую. Поведение описано в [API-справочнике](api-reference.md#рабочие-пространства-ниш). Миграций и новых зависимостей нет.
+- В [#126](https://github.com/liquidsyntes/tg_mons/issues/126) удалены неиспользуемые `react-markdown` и `remark-gfm`. В `package-lock.json` стало на 96 записей меньше. Prisma CLI сохранён в production-зависимостях для `update.sh`. Миграций нет.
 
 ## Выполненные проверки
 
-- В Docker на Node 22 прошли 27 профильных тестов ниш, `npx tsc --noEmit` и `npx eslint src`.
-- В полном прогоне `npm test -- --maxWorkers=4 --testTimeout=15000` прошли 1468 тестов из 220 файлов. В unit-конфигурации пропущены 12 интеграционных тестов PostgreSQL.
+- В Docker на Node 22 прошли 25 профильных тестов форматирования Markdown и HTML-экспорта, `npx tsc --noEmit` и `npx eslint src`.
+- В полном прогоне `npm test -- --maxWorkers=4 --testTimeout=15000 --reporter=dot` прошли 1468 тестов из 220 файлов. В unit-конфигурации пропущены 12 интеграционных тестов PostgreSQL.
 - `npm run build` прошёл в отдельном Docker-контейнере без доступа к сети.
-- Локальный `web` использует код через bind mount. `/api/health?scope=web` вернул `200`.
+- В отдельном контейнере из образа `worker` после `npm prune --omit=dev` Prisma CLI 6.19.3 вывел справку по `migrate deploy`.
+- Локальные `web` и `worker` пересобраны и пересозданы с новым `node_modules`. `/api/health?scope=web` и внутренний `/health` воркера вернули `200`. PostgreSQL продолжил работу без перезапуска.
 
 ## Незавершённые работы и риски
 
@@ -21,9 +22,10 @@
 - В #125 пакетность проверена по вызовам Prisma в модульных тестах. Удаление ниши на живой БД отдельно не выполнялось.
 - В #124 проверяли вызовы к БД и OpenRouter через моки. Запросы к OpenRouter для проверки не отправляли.
 - Для #123 использовали моки Telegram и внутреннего HTTP. Тестовое уведомление в реальный чат не отправляли. Для #122 также остаются непроверенными живые вызовы OpenRouter и команды бота.
-- Остаток очереди аудита, волна 3: [#126](https://github.com/liquidsyntes/tg_mons/issues/126), [#127](https://github.com/liquidsyntes/tg_mons/issues/127), [#128](https://github.com/liquidsyntes/tg_mons/issues/128), [#129](https://github.com/liquidsyntes/tg_mons/issues/129).
+- `npm ci` сообщил о шести уязвимостях в дереве оставшихся зависимостей. В #126 версии сохранённых пакетов не менялись.
+- В третьей волне аудита остались [#127](https://github.com/liquidsyntes/tg_mons/issues/127), [#128](https://github.com/liquidsyntes/tg_mons/issues/128) и [#129](https://github.com/liquidsyntes/tg_mons/issues/129).
 - Также открыта [#90](https://github.com/liquidsyntes/tg_mons/issues/90).
 
 ## Следующий конкретный шаг
 
-Выполнить [#126](https://github.com/liquidsyntes/tg_mons/issues/126) по удалению неиспользуемых зависимостей Markdown.
+Выполнить [#127](https://github.com/liquidsyntes/tg_mons/issues/127) по автономным стилям HTML-экспорта AI-отчётов.
