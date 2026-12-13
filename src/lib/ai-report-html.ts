@@ -29,6 +29,182 @@ interface AiReportHtmlInput {
   reportTitle: string;
 }
 
+const REPORT_STYLES = String.raw`
+    * { box-sizing: border-box; border: 0 solid; }
+    body, h1, h2, h3, p, ul { margin: 0; }
+    ul { padding: 0; }
+    body {
+      background-color: #07111f;
+      color: #edf4fb;
+      font-family: system-ui, -apple-system, sans-serif;
+      line-height: 1.5;
+      overflow-wrap: anywhere;
+      padding: clamp(1rem, 4vw, 2rem);
+    }
+    .max-w-4xl { max-width: 56rem; margin: 0 auto; }
+    .header { margin-bottom: 2rem; border-bottom: 1px solid #1b3552; padding-bottom: 1rem; }
+    .title { font-size: 1.5rem; font-weight: 700; margin-bottom: 0.5rem; }
+    .subtitle { color: #91a6bc; font-size: 0.875rem; }
+
+    .block { display: block; }
+    .flex { display: flex; }
+    .grid { display: grid; }
+    .grid-cols-1 { grid-template-columns: minmax(0, 1fr); }
+    .grid-cols-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .col-span-1 { grid-column: span 1 / span 1; }
+    .items-center { align-items: center; }
+    .justify-between { justify-content: space-between; }
+    .justify-center { justify-content: center; }
+    .shrink-0 { flex-shrink: 0; }
+    .gap-4 { gap: 1rem; }
+    .gap-6 { gap: 1.5rem; }
+    .h-12 { height: 3rem; }
+    .w-12 { width: 3rem; }
+    .w-full { width: 100%; }
+    .border-collapse { border-collapse: collapse; }
+
+    .mb-1 { margin-bottom: 0.25rem; }
+    .mb-2 { margin-bottom: 0.5rem; }
+    .mb-3 { margin-bottom: 0.75rem; }
+    .mb-4 { margin-bottom: 1rem; }
+    .mb-6 { margin-bottom: 1.5rem; }
+    .mb-8 { margin-bottom: 2rem; }
+    .mt-1 { margin-top: 0.25rem; }
+    .mt-2 { margin-top: 0.5rem; }
+    .mt-4 { margin-top: 1rem; }
+    .mt-8 { margin-top: 2rem; }
+    .p-3 { padding: 0.75rem; }
+    .p-4 { padding: 1rem; }
+    .p-5 { padding: 1.25rem; }
+    .p-6 { padding: 1.5rem; }
+    .pb-2 { padding-bottom: 0.5rem; }
+    .pl-4 { padding-left: 1rem; }
+    .pt-2 { padding-top: 0.5rem; }
+    .space-y-1 > :not([hidden]) ~ :not([hidden]) { margin-block: 0.25rem 0; }
+    .space-y-2 > :not([hidden]) ~ :not([hidden]) { margin-block: 0.5rem 0; }
+    .space-y-3 > :not([hidden]) ~ :not([hidden]) { margin-block: 0.75rem 0; }
+    .space-y-4 > :not([hidden]) ~ :not([hidden]) { margin-block: 1rem 0; }
+    .space-y-6 > :not([hidden]) ~ :not([hidden]) { margin-block: 1.5rem 0; }
+    .space-y-8 > :not([hidden]) ~ :not([hidden]) { margin-block: 2rem 0; }
+
+    .list-disc { list-style-type: disc; }
+    .text-left { text-align: left; }
+    .italic { font-style: italic; }
+    .uppercase { text-transform: uppercase; }
+    .font-mono { font-family: ui-monospace, monospace; }
+    .font-medium { font-weight: 500; }
+    .font-semibold { font-weight: 600; }
+    .font-bold { font-weight: 700; }
+    .font-extrabold { font-weight: 800; }
+    .font-black { font-weight: 900; }
+    .text-\[10px\] { font-size: 10px; }
+    .text-xs { font-size: 0.75rem; line-height: 1rem; }
+    .text-sm { font-size: 0.875rem; line-height: 1.25rem; }
+    .text-base { font-size: 1rem; line-height: 1.5rem; }
+    .text-lg { font-size: 1.125rem; line-height: 1.75rem; }
+    .text-xl { font-size: 1.25rem; line-height: 1.75rem; }
+    .text-2xl { font-size: 1.5rem; line-height: 2rem; }
+    .text-3xl { font-size: 1.875rem; line-height: 2.25rem; }
+    .text-5xl { font-size: 3rem; line-height: 1; }
+
+    .text-\[\#79abd6\] { color: #79abd6; }
+    .text-\[\#91a6bc\] { color: #91a6bc; }
+    .text-\[\#a39fcc\] { color: #a39fcc; }
+    .text-\[\#edf4fb\] { color: #edf4fb; }
+    .text-\[\#fbebf0\] { color: #fbebf0; }
+    .text-amber-100 { color: #fef3c7; }
+    .text-amber-200 { color: #fde68a; }
+    .text-amber-300 { color: #fcd34d; }
+    .text-amber-400 { color: #fbbf24; }
+    .text-amber-500 { color: #f59e0b; }
+    .text-cyan-100 { color: #cffafe; }
+    .text-cyan-200 { color: #a5f3fc; }
+    .text-cyan-300 { color: #67e8f9; }
+    .text-cyan-400 { color: #22d3ee; }
+    .text-cyan-500 { color: #06b6d4; }
+    .text-emerald-100 { color: #d1fae5; }
+    .text-emerald-200 { color: #a7f3d0; }
+    .text-emerald-300 { color: #6ee7b7; }
+    .text-emerald-400 { color: #34d399; }
+    .text-emerald-500 { color: #10b981; }
+    .text-purple-100 { color: #f3e8ff; }
+    .text-purple-300 { color: #d8b4fe; }
+    .text-purple-400 { color: #c084fc; }
+    .text-rose-100 { color: #ffe4e6; }
+    .text-rose-200 { color: #fecdd3; }
+    .text-rose-300 { color: #fda4af; }
+    .text-rose-400 { color: #fb7185; }
+    .text-rose-500 { color: #f43f5e; }
+    .text-sky-100 { color: #e0f2fe; }
+    .text-sky-200 { color: #bae6fd; }
+    .text-sky-300 { color: #7dd3fc; }
+    .text-sky-400, .text-accent { color: #38bdf8; }
+    .text-sky-500 { color: #0ea5e9; }
+    .text-slate-400 { color: #94a3b8; }
+    .text-violet-300 { color: #c4b5fd; }
+    .text-violet-400 { color: #a78bfa; }
+    .text-white { color: #fff; }
+
+    .bg-\[\#07111f\] { background-color: #07111f; }
+    .bg-\[\#0a192f\] { background-color: #0a192f; }
+    .bg-\[\#0a1f16\] { background-color: #0a1f16; }
+    .bg-\[\#0d1c2f\] { background-color: #0d1c2f; }
+    .bg-\[\#0f0a10\] { background-color: #0f0a10; }
+    .bg-\[\#100d2f\] { background-color: #100d2f; }
+    .bg-\[\#183b62\]\/20 { background-color: rgb(24 59 98 / 20%); }
+    .bg-\[\#1a110a\] { background-color: #1a110a; }
+    .bg-\[\#1f0a12\] { background-color: #1f0a12; }
+    .bg-\[\#521b2b\] { background-color: #521b2b; }
+    .bg-amber-950\/20 { background-color: rgb(69 26 3 / 20%); }
+    .bg-amber-950\/30 { background-color: rgb(69 26 3 / 30%); }
+    .bg-cyan-900\/20 { background-color: rgb(22 78 99 / 20%); }
+    .bg-cyan-900\/30 { background-color: rgb(22 78 99 / 30%); }
+    .bg-cyan-950\/30 { background-color: rgb(8 51 68 / 30%); }
+    .bg-emerald-950\/20 { background-color: rgb(2 44 34 / 20%); }
+    .bg-purple-900\/20 { background-color: rgb(88 28 135 / 20%); }
+    .bg-purple-950\/20 { background-color: rgb(59 7 100 / 20%); }
+    .bg-rose-950\/10 { background-color: rgb(76 5 25 / 10%); }
+    .bg-rose-950\/20 { background-color: rgb(76 5 25 / 20%); }
+    .bg-slate-800 { background-color: #1e293b; }
+    .bg-slate-800\/70 { background-color: rgb(30 41 59 / 70%); }
+    .bg-violet-900\/20 { background-color: rgb(76 29 149 / 20%); }
+
+    .rounded, .rounded-xl, .rounded-2xl, .rounded-3xl { border-radius: 3px; }
+    .rounded-full { border-radius: 9999px; }
+    .border { border-width: 1px; }
+    .border-b { border-bottom-width: 1px; }
+    .border-l-2 { border-left-width: 2px; }
+    .border-t { border-top-width: 1px; }
+    .border-\[\#1b3552\] { border-color: #1b3552; }
+    .border-\[\#1b4652\] { border-color: #1b4652; }
+    .border-\[\#1b5241\] { border-color: #1b5241; }
+    .border-\[\#231b52\] { border-color: #231b52; }
+    .border-\[\#521b2b\] { border-color: #521b2b; }
+    .border-\[\#52321b\] { border-color: #52321b; }
+    .border-\[\#523d1b\] { border-color: #523d1b; }
+    .border-\[\#5c9ee8\] { border-color: #5c9ee8; }
+    .border-amber-500\/30 { border-color: rgb(245 158 11 / 30%); }
+    .border-amber-900\/30 { border-color: rgb(120 53 15 / 30%); }
+    .border-cyan-500\/20 { border-color: rgb(6 182 212 / 20%); }
+    .border-emerald-500\/30 { border-color: rgb(16 185 129 / 30%); }
+    .border-emerald-900\/30 { border-color: rgb(6 78 59 / 30%); }
+    .border-purple-500\/20 { border-color: rgb(168 85 247 / 20%); }
+    .border-purple-500\/30 { border-color: rgb(168 85 247 / 30%); }
+    .border-purple-900\/30 { border-color: rgb(88 28 135 / 30%); }
+    .border-rose-500 { border-color: #f43f5e; }
+    .border-rose-500\/30 { border-color: rgb(244 63 94 / 30%); }
+    .border-rose-900\/20 { border-color: rgb(136 19 55 / 20%); }
+    .border-rose-900\/30 { border-color: rgb(136 19 55 / 30%); }
+    .border-violet-500\/20 { border-color: rgb(139 92 246 / 20%); }
+
+    @media (min-width: 768px) {
+      .md\:grid-cols-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .md\:grid-cols-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+      .md\:grid-cols-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+      .md\:col-span-2 { grid-column: span 2 / span 2; }
+    }
+`;
+
 export function renderAiReportHtml({ type, content, channelTitle, createdAt, reportTitle }: AiReportHtmlInput): string {
   const parsedData = JSON.parse(content);
   escapeReportData(parsedData);
@@ -465,15 +641,7 @@ export function renderAiReportHtml({ type, content, channelTitle, createdAt, rep
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>${safeReportTitle} - ${safeChannelTitle}</title>
-  <script src="https://cdn.tailwindcss.com"></script>
-  <style>
-    /* Базовые стили для красоты, если Tailwind загрузится с задержкой или оффлайн */
-    body { background-color: #07111f; color: #edf4fb; font-family: system-ui, -apple-system, sans-serif; padding: 2rem; }
-    .max-w-4xl { max-width: 56rem; margin: 0 auto; }
-    .header { margin-bottom: 2rem; border-bottom: 1px solid #1b3552; padding-bottom: 1rem; }
-    .title { font-size: 1.5rem; font-weight: bold; margin: 0 0 0.5rem 0; }
-    .subtitle { color: #91a6bc; font-size: 0.875rem; margin: 0; }
-  </style>
+  <style>${REPORT_STYLES}  </style>
 </head>
 <body>
   <div class="max-w-4xl">
