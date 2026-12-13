@@ -1,5 +1,15 @@
 import { PrismaClient } from '@prisma/client';
 
+if (process.env.NODE_ENV === 'production') {
+  console.error('Seed is disabled when NODE_ENV=production.');
+  process.exit(1);
+}
+
+if (process.env.ALLOW_DESTRUCTIVE_SEED !== 'true' && !process.argv.includes('--confirm-destructive')) {
+  console.error('Seed deletes existing data. Use ALLOW_DESTRUCTIVE_SEED=true or --confirm-destructive with a test database.');
+  process.exit(1);
+}
+
 const prisma = new PrismaClient();
 
 async function main() {

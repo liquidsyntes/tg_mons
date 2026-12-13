@@ -226,7 +226,7 @@ curl -i http://localhost:4000/api/health
 - `npm run prisma:migrate` выполняет **prisma migrate deploy**: применяет существующие миграции из `prisma/migrations/`, не создаёт новые.
 - `npm run prisma:generate` обновляет Prisma Client, не меняя БД. `npm run build` также запускает генерацию перед Next build.
 - `npm run prisma:push` синхронизирует схему без истории миграций; не используйте его как обычную процедуру обновления существующей БД.
-- `npm run seed` удаляет посты, снимки и каналы, затем создаёт демонстрационные данные. Только для отдельной тестовой базы!
+- Seed удаляет посты, снимки и каналы, затем создаёт демонстрационные данные. Для отдельной тестовой БД подтвердите очистку через `npm run seed -- --confirm-destructive` или `ALLOW_DESTRUCTIVE_SEED=true`. При `NODE_ENV=production` скрипт заблокирован.
 - Для Windows `EPERM` при `prisma generate` проверьте запущенные Node-процессы этого проекта, которые могут удерживать Prisma Query Engine, и остановите их перед генерацией.
 
 Последние миграции включают (всего 38 миграций в `prisma/migrations/`):

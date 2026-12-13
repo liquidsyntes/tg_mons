@@ -93,9 +93,6 @@ async function main() {
   const postsNoSubs = await prisma.post.count({ where: { subscribersAtPublish: null } });
   console.log('--- Глобально ---');
   console.log(`Постов без subscribersAtPublish (вся БД): ${postsNoSubs}`);
-  if (postsNoSubs > 0) {
-    console.log('Рекомендация: npx tsx scripts/backfill-subscribers.ts (после фикса перезаписи в persister.ts!)');
-  }
 }
 
 main()

@@ -13,8 +13,8 @@ async function main(): Promise<void> {
   const apply = args.includes('--apply');
   if (!Number.isSafeInteger(channelId) || channelId <= 0 || !Number.isSafeInteger(limit) || limit < 1 || limit > 10000 ||
       !Number.isSafeInteger(afterId) || afterId < 0 ||
-      args.some(arg => !/^--(channel-id=\d+|limit=\d+|after-id=\d+|apply)$/.test(arg))) {
-    throw new Error('Usage: npx tsx scripts/backfill-articles.ts --channel-id=N [--limit=1000] [--after-id=0] [--apply]');
+      args.some(arg => !/^--(channel-id=\d+|limit=\d+|after-id=\d+|apply|local)$/.test(arg))) {
+    throw new Error('Usage: npx tsx scripts/backfill-articles.ts --channel-id=N [--limit=1000] [--after-id=0] [--apply] [--local]');
   }
   const channel = await prisma.channel.findUniqueOrThrow({ where: { id: channelId } });
   const identifier = channel.username || channel.tgId?.toString();
