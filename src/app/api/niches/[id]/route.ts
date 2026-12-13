@@ -195,7 +195,13 @@ export async function DELETE(request: NextRequest, context: RouteContext): Promi
     }
 
     const userId = auth.userId;
-    const nextActiveId = await prisma.$transaction(async (tx) => {
+    const cookieNicheId = parsePositiveNicheId(request.cookies.get(ACTIVE_NICHE_COOKIE_NAME)?.value);
+    const { activeNicheId, refreshCookie } = await prisma.$transaction(async (tx) => {
+      const user = await tx.user.findUnique({
+        where: { id: userId },
+        select: { activeNicheId: true },
+      });
+      const currentActiveId = user?.activeNicheId ?? null;
       const linked = await tx.userChannel.findMany({
         where: { nicheId },
         select: { channelId: true },
@@ -206,15 +212,29 @@ export async function DELETE(request: NextRequest, context: RouteContext): Promi
         where: { id: nicheId },
       });
 
-      for (const channelId of channelIds) {
-        const activeRemaining = await tx.userChannel.count({
-          where: { channelId, isActive: true },
+      if (channelIds.length > 0) {
+        const remaining = await tx.userChannel.findMany({
+          where: { channelId: { in: channelIds }, isActive: true },
+          select: { channelId: true },
+          distinct: ['channelId'],
         });
-        if (activeRemaining === 0) {
-          await tx.channel.update({
-            where: { id: channelId },
+        const stillActive = new Set(remaining.map((row) => row.channelId));
+        const orphanedIds = channelIds.filter((channelId) => !stillActive.has(channelId));
+        if (orphanedIds.length > 0) {
+          await tx.channel.updateMany({
+            where: { id: { in: orphanedIds } },
             data: { isActive: false },
           });
+        }
+      }
+
+      if (currentActiveId !== null && currentActiveId !== nicheId) {
+        const currentNiche = await tx.userNiche.findFirst({
+          where: { id: currentActiveId, userId, isArchived: false },
+          select: { id: true },
+        });
+        if (currentNiche) {
+          return { activeNicheId: currentNiche.id, refreshCookie: cookieNicheId === nicheId };
         }
       }
 
@@ -230,7 +250,7 @@ export async function DELETE(request: NextRequest, context: RouteContext): Promi
         data: { activeNicheId: nextId },
       });
 
-      return nextId;
+      return { activeNicheId: nextId, refreshCookie: true };
     });
 
     metricsCache.invalidate();
@@ -238,26 +258,16 @@ export async function DELETE(request: NextRequest, context: RouteContext): Promi
 
     const response = NextResponse.json({
       success: true,
-      activeNicheId: nextActiveId,
+      activeNicheId,
     });
-    if (nextActiveId !== null) {
+    if (refreshCookie) {
       response.cookies.set({
         name: ACTIVE_NICHE_COOKIE_NAME,
-        value: String(nextActiveId),
+        value: activeNicheId === null ? '' : String(activeNicheId),
         httpOnly: true,
         secure: isSecureRequest(request),
         sameSite: 'strict',
-        maxAge: SESSION_MAX_AGE_SECONDS,
-        path: '/',
-      });
-    } else {
-      response.cookies.set({
-        name: ACTIVE_NICHE_COOKIE_NAME,
-        value: '',
-        httpOnly: true,
-        secure: isSecureRequest(request),
-        sameSite: 'strict',
-        expires: new Date(0),
+        ...(activeNicheId === null ? { expires: new Date(0) } : { maxAge: SESSION_MAX_AGE_SECONDS }),
         path: '/',
       });
     }
