@@ -15,7 +15,7 @@ import { DataEvidenceDetails } from '../DataEvidenceDetails';
 import { OperationsMonitorSettings } from '../settings/OperationsMonitorSettings';
 import { CitationIndexCell } from '../channel/cells/CitationIndexCell';
 import { MetricCell, AdShareCell, getRateMetricColorClass } from '../channel/cells/MetricCell';
-import { buildChannelsExportCsv, formatChannelTelegramUrl } from '../ChannelsTable';
+import { formatChannelTelegramUrl, serializeChannelsCsv } from '@/lib/exportData';
 
 vi.mock('../AudienceDemographics', () => ({ AudienceDemographics: () => null }));
 
@@ -215,10 +215,10 @@ it('exports full Telegram channel URLs in a separate CSV column', () => {
   expect(formatChannelTelegramUrl('@kinky_events_ua')).toBe('https://t.me/kinky_events_ua');
   expect(formatChannelTelegramUrl(null)).toBe('');
 
-  const csv = buildChannelsExportCsv([
+  const csv = serializeChannelsCsv([
     { ...channel, title: 'Lady Ista', username: 'Lady_Ista' },
     { ...channel, title: 'Kinky Events', username: 'kinky_events_ua' },
-  ]);
+  ], false);
   const [headerLine, row1, row2] = csv.split('\n');
   expect(headerLine.split(',').slice(0, 3)).toEqual(['Название', 'Username', 'Ссылка']);
   expect(row1.split(',').slice(0, 3)).toEqual(['"Lady Ista"', "'@Lady_Ista", 'https://t.me/Lady_Ista']);

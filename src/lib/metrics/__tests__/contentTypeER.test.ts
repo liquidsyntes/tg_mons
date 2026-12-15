@@ -1,21 +1,5 @@
-import { describe, expect, it, vi, beforeEach } from 'vitest';
-import {
-  calculateERByContentType,
-  calculateContentFormatBreakdown,
-  getERByContentType,
-} from '../engagement';
-
-const mocks = vi.hoisted(() => ({
-  findMany: vi.fn(),
-}));
-
-vi.mock('../../prisma', () => ({
-  prisma: {
-    post: {
-      findMany: mocks.findMany,
-    },
-  },
-}));
+import { describe, expect, it } from 'vitest';
+import { calculateERByContentType, calculateContentFormatBreakdown } from '../engagement';
 
 describe('calculateERByContentType', () => {
   it('calculates average ER per content type correctly', () => {
@@ -130,47 +114,5 @@ describe('calculateContentFormatBreakdown', () => {
       avgEr: null, avgForwards: 0, avgComments: 0,
     });
     expect(result.leaders).toEqual({ byErr: null, byViews: 'photo' });
-  });
-});
-
-describe('getERByContentType database helper', () => {
-  beforeEach(() => {
-    vi.clearAllMocks();
-  });
-
-  it('queries database with channelId and period cut-off and computes ER', async () => {
-    mocks.findMany.mockResolvedValue([
-      { contentType: 'text', views: 100, reactions: 10, comments: 5, forwards: 5, subscribersAtPublish: 1000 },
-      { contentType: 'photo', views: 200, reactions: 20, comments: 0, forwards: 0, subscribersAtPublish: 1000 },
-    ]);
-
-    const result = await getERByContentType(1, 30);
-    expect(mocks.findMany).toHaveBeenCalledWith({
-      where: {
-        channelId: 1,
-        publishedAt: { gte: expect.any(Date) },
-      },
-      select: {
-        contentType: true,
-        views: true,
-        reactions: true,
-        comments: true,
-        forwards: true,
-        subscribersAtPublish: true,
-      },
-    });
-
-    expect(result.text).toBe(12);
-    expect(result.photo).toBe(22);
-    expect(result.video).toBeNull();
-  });
-
-  it('accepts channel object with fallback currentMembers', async () => {
-    mocks.findMany.mockResolvedValue([
-      { contentType: 'video', views: 300, reactions: 30, comments: 10, forwards: 10, subscribersAtPublish: null },
-    ]);
-
-    const result = await getERByContentType({ id: 2, currentMembers: 1000 }, 7);
-    expect(result.video).toBe(35);
   });
 });

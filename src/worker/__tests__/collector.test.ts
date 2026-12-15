@@ -63,7 +63,7 @@ vi.mock('telegram/sessions/index.js', () => ({
 }));
 
 import { withRateLimitAndRetry, sleep } from '@/worker/fetcher';
-import { cleanupOldPostEngagementHours, cleanupOldPostSnapshots, getExistingGroupPost, saveFraudSignal, saveMentions, upsertPostWithReactions, upsertPostWithStatus } from '@/worker/persister';
+import { cleanupOldPostEngagementHours, cleanupOldPostSnapshots, getExistingGroupPost, saveFraudSignal, saveMentions, upsertPostWithStatus } from '@/worker/persister';
 
 describe('withRateLimitAndRetry', () => {
   it('returns result on first success', async () => {
@@ -160,36 +160,36 @@ describe('collector persistence policy', () => {
   });
 
   it('records views only in the first 72 hours and no more often than every 45 minutes', async () => {
-    await upsertPostWithReactions(post(new Date(now.getTime() - 72 * 60 * 60 * 1000)));
+    await upsertPostWithStatus(post(new Date(now.getTime() - 72 * 60 * 60 * 1000)));
     expect(db.postSnapshotCreate).toHaveBeenCalledOnce();
     expect(db.postSnapshotCreate).toHaveBeenCalledWith({ data: { postId: 7, views: 100, collectedAt: now } });
 
     db.postSnapshotCreate.mockClear();
     db.postSnapshotFindFirst.mockResolvedValue({ collectedAt: new Date(now.getTime() - 44 * 60 * 1000) });
-    await upsertPostWithReactions(post(new Date(now.getTime() - 60 * 60 * 1000)));
+    await upsertPostWithStatus(post(new Date(now.getTime() - 60 * 60 * 1000)));
     expect(db.postSnapshotCreate).not.toHaveBeenCalled();
 
     db.postSnapshotFindFirst.mockResolvedValue({ collectedAt: new Date(now.getTime() - 45 * 60 * 1000) });
-    await upsertPostWithReactions(post(new Date(now.getTime() - 60 * 60 * 1000)));
+    await upsertPostWithStatus(post(new Date(now.getTime() - 60 * 60 * 1000)));
     expect(db.postSnapshotCreate).toHaveBeenCalledOnce();
 
     db.postSnapshotFindFirst.mockClear();
     db.postSnapshotCreate.mockClear();
-    await upsertPostWithReactions(post(new Date(now.getTime() - 72 * 60 * 60 * 1000 - 1)));
+    await upsertPostWithStatus(post(new Date(now.getTime() - 72 * 60 * 60 * 1000 - 1)));
     expect(db.postSnapshotFindFirst).not.toHaveBeenCalled();
     expect(db.postSnapshotCreate).not.toHaveBeenCalled();
   });
 
   it('saves available reaction details and preserves them when a later update has none', async () => {
     const publishedAt = new Date(now.getTime() - 60 * 60 * 1000);
-    await upsertPostWithReactions({ ...post(publishedAt), reactions: 3,
+    await upsertPostWithStatus({ ...post(publishedAt), reactions: 3,
       reactionBreakdown: [{ emoji: '🔥', count: 3 }] });
     expect(db.postUpsert).toHaveBeenLastCalledWith(expect.objectContaining({
       update: expect.objectContaining({ reactions: 3, reactionBreakdown: [{ emoji: '🔥', count: 3 }] }),
       create: expect.objectContaining({ reactions: 3, reactionBreakdown: [{ emoji: '🔥', count: 3 }] }),
     }));
 
-    await upsertPostWithReactions({ ...post(publishedAt), reactionBreakdown: null });
+    await upsertPostWithStatus({ ...post(publishedAt), reactionBreakdown: null });
     expect(db.postUpsert).toHaveBeenLastCalledWith(expect.objectContaining({
       update: expect.objectContaining({ reactions: undefined, reactionBreakdown: undefined }),
     }));
@@ -197,11 +197,11 @@ describe('collector persistence policy', () => {
 
   it('records only positive changes after the first observed counters', async () => {
     const publishedAt = new Date(now.getTime() - 60 * 60 * 1000);
-    await upsertPostWithReactions({ ...post(publishedAt), reactions: 3, forwards: 1 });
+    await upsertPostWithStatus({ ...post(publishedAt), reactions: 3, forwards: 1 });
     expect(db.engagementUpsert).not.toHaveBeenCalled();
 
     db.postFindUnique.mockResolvedValue({ reactions: 3, forwards: 1 });
-    await upsertPostWithReactions({ ...post(publishedAt), reactions: 7, forwards: 2 });
+    await upsertPostWithStatus({ ...post(publishedAt), reactions: 7, forwards: 2 });
     expect(db.engagementUpsert).toHaveBeenCalledWith({
       where: { postId_hourStart: { postId: 7, hourStart: now } },
       create: { channelId: 1, postId: 7, hourStart: now, reactionsAdded: 4, forwardsAdded: 1 },
@@ -210,10 +210,10 @@ describe('collector persistence policy', () => {
 
     db.engagementUpsert.mockClear();
     db.postFindUnique.mockResolvedValue({ reactions: 7, forwards: 2 });
-    await upsertPostWithReactions({ ...post(publishedAt), reactions: 7, forwards: 2 });
+    await upsertPostWithStatus({ ...post(publishedAt), reactions: 7, forwards: 2 });
     expect(db.engagementUpsert).not.toHaveBeenCalled();
 
-    await upsertPostWithReactions({ ...post(publishedAt), reactions: null, forwards: 1 });
+    await upsertPostWithStatus({ ...post(publishedAt), reactions: null, forwards: 1 });
     expect(db.engagementUpsert).not.toHaveBeenCalled();
   });
 
@@ -409,7 +409,7 @@ describe('collector persistence policy', () => {
       orderBy: { messageId: 'asc' },
     });
 
-    await upsertPostWithReactions({
+    await upsertPostWithStatus({
       ...post(now),
       text: '   ',
       reactions: null,

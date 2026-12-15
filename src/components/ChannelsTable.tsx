@@ -4,7 +4,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { Search, GitCompareArrows, Folder, FolderInput, Star } from 'lucide-react';
 import { ChannelMetrics } from '@/lib/types';
-import { serializeChannelsCsv, serializeChannelsJson, formatChannelTelegramUrl as formatTelegramUrl } from '@/lib/exportData';
+import { serializeChannelsCsv, serializeChannelsJson } from '@/lib/exportData';
 import { ExportMenu } from './ExportMenu';
 import { useChannelsData, FAVORITES_FOLDER_KEY } from './channel/useChannelsData';
 import { ChannelsDesktopTable } from './channel/ChannelsDesktopTable';
@@ -16,14 +16,6 @@ import { TransferChannelsModal } from './niches/TransferChannelsModal';
 interface ChannelsTableProps {
   channels: ChannelMetrics[];
   onChannelsChanged?: () => Promise<void> | void;
-}
-
-export function formatChannelTelegramUrl(username: string | null | undefined): string {
-  return formatTelegramUrl(username);
-}
-
-export function buildChannelsExportCsv(channels: ChannelMetrics[]): string {
-  return serializeChannelsCsv(channels, false);
 }
 
 export function ChannelsTable({ channels, onChannelsChanged }: ChannelsTableProps) {

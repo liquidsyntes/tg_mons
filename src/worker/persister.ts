@@ -249,10 +249,6 @@ export async function upsertPostWithStatus(params: {
     return { post, created };
 }
 
-export async function upsertPostWithReactions(params: Parameters<typeof upsertPostWithStatus>[0]): Promise<Post> {
-    return (await upsertPostWithStatus(params)).post;
-}
-
 export async function cleanupOldPostEngagementHours(now = new Date()): Promise<number> {
     const cutoff = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
     let deleted = 0;

@@ -220,33 +220,3 @@ export function calculateContentFormatBreakdown(
 
   return { items, leaders: { byErr: leader('avgErr'), byViews: leader('avgViews') } };
 }
-
-/**
- * Database helper: queries posts for a channel and returns { text: avgER, photo: avgER, video: avgER, poll: avgER, link: avgER }.
- */
-export async function getERByContentType(
-  channel: number | { id: number; currentMembers?: number | null },
-  periodDays = 30
-): Promise<ContentTypeERResult> {
-  const channelId = typeof channel === 'number' ? channel : channel.id;
-  const fallbackSubscribers = typeof channel === 'object' ? channel.currentMembers : null;
-  const cutoff = new Date(Date.now() - periodDays * 24 * 60 * 60 * 1000);
-
-  const { prisma } = await import('../prisma');
-  const posts = await prisma.post.findMany({
-    where: {
-      channelId,
-      publishedAt: { gte: cutoff },
-    },
-    select: {
-      contentType: true,
-      views: true,
-      reactions: true,
-      comments: true,
-      forwards: true,
-      subscribersAtPublish: true,
-    },
-  });
-
-  return calculateERByContentType(posts, fallbackSubscribers);
-}
