@@ -57,6 +57,18 @@ describe('calculateERByContentType', () => {
     expect(withFallback.photo).toBe(16);
   });
 
+  it('rounds the group mean once and skips invalid ER values without dropping zero', () => {
+    const result = calculateERByContentType([
+      { views: 1, subscribersAtPublish: 3 },
+      { views: 1, subscribersAtPublish: 0 },
+      { views: 0, subscribersAtPublish: 3 },
+      { views: -1, subscribersAtPublish: 3 },
+      { views: Infinity, subscribersAtPublish: 3 },
+    ], 6);
+
+    expect(result.text).toBe(16.67);
+  });
+
   it('returns null for content types with no posts', () => {
     const posts = [
       { contentType: 'text', views: 100, reactions: 10, subscribersAtPublish: 1000 },

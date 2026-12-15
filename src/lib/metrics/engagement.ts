@@ -99,6 +99,26 @@ export function aggregateChannelERR(
   return sumERR / count;
 }
 
+export function computeGroupAvgEr(
+  posts: readonly PostForContentTypeER[],
+  fallbackSubscribers?: number | null
+): number | null {
+  let sumER = 0;
+  let validCount = 0;
+
+  for (const post of posts) {
+    const er = post.subscribersAtPublish && post.subscribersAtPublish > 0
+      ? calculatePostER(post)
+      : calculatePostER({ ...post, subscribersAtPublish: fallbackSubscribers });
+    if (er !== null && Number.isFinite(er) && er >= 0) {
+      sumER += er;
+      validCount++;
+    }
+  }
+
+  return validCount > 0 ? Number((sumER / validCount).toFixed(2)) : null;
+}
+
 /**
  * Pure calculation: aggregates ER grouped by content type ('text', 'photo', 'video', 'poll', 'link').
  */
@@ -131,39 +151,7 @@ export function calculateERByContentType(
   }
 
   for (const type of ALL_CONTENT_TYPES) {
-    const list = grouped[type];
-    if (list.length === 0) {
-      result[type] = null;
-      continue;
-    }
-
-    let sumER = 0;
-    let validCount = 0;
-
-    for (const post of list) {
-      const subs =
-        post.subscribersAtPublish && post.subscribersAtPublish > 0
-          ? post.subscribersAtPublish
-          : fallbackSubscribers && fallbackSubscribers > 0
-          ? fallbackSubscribers
-          : null;
-
-      if (!subs) continue;
-
-      const views = post.views || 0;
-      const reactions = post.reactions || 0;
-      const comments = post.comments || 0;
-      const forwards = post.forwards || 0;
-      const totalEngagement = views + reactions + comments + forwards;
-
-      const er = (totalEngagement / subs) * 100;
-      if (Number.isFinite(er) && er >= 0) {
-        sumER += er;
-        validCount++;
-      }
-    }
-
-    result[type] = validCount > 0 ? Number((sumER / validCount).toFixed(2)) : null;
+    result[type] = computeGroupAvgEr(grouped[type], fallbackSubscribers);
   }
 
   return result;

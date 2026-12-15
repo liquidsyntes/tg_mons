@@ -6,7 +6,7 @@ import type {
   PostStructureSignal,
   PostStructureSignalItem,
 } from '../types';
-import { aggregateChannelERR } from './engagement';
+import { aggregateChannelERR, computeGroupAvgEr } from './engagement';
 
 export const ALL_POST_LENGTH_BUCKETS: readonly PostLengthBucket[] = [
   'media_only',
@@ -116,39 +116,6 @@ function computeGroupViews(list: PostForLengthAnalytics[]): {
       : views[middle];
 
   return { avgViews, medianViews };
-}
-
-function computeGroupAvgEr(
-  list: PostForLengthAnalytics[],
-  fallbackSubscribers?: number | null
-): number | null {
-  let sumER = 0;
-  let validCount = 0;
-
-  for (const post of list) {
-    const subs =
-      post.subscribersAtPublish && post.subscribersAtPublish > 0
-        ? post.subscribersAtPublish
-        : fallbackSubscribers && fallbackSubscribers > 0
-        ? fallbackSubscribers
-        : null;
-
-    if (!subs) continue;
-
-    const views = post.views || 0;
-    const reactions = post.reactions || 0;
-    const comments = post.comments || 0;
-    const forwards = post.forwards || 0;
-    const totalEngagement = views + reactions + comments + forwards;
-
-    const er = (totalEngagement / subs) * 100;
-    if (Number.isFinite(er) && er >= 0) {
-      sumER += er;
-      validCount++;
-    }
-  }
-
-  return validCount > 0 ? Number((sumER / validCount).toFixed(2)) : null;
 }
 
 export function calculatePostLengthAnalytics(
