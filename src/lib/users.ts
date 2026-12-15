@@ -3,8 +3,6 @@ import { prisma } from './prisma';
 import { parseSessionCookieValue, SESSION_COOKIE_NAME, type SessionIdentity } from './auth';
 import { ensureDefaultNicheForUser } from './user-niches';
 
-const INVITE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-
 export async function getActiveSession(): Promise<SessionIdentity | null> {
   try {
     const cookieStore = await cookies();
@@ -24,17 +22,6 @@ export function normalizeUsername(raw: unknown): string | null {
 
 export function isValidPassword(raw: unknown): raw is string {
   return typeof raw === 'string' && raw.length >= 6 && raw.length <= 128;
-}
-
-export function generateInviteCodeString(): string {
-  const bytes = crypto.getRandomValues(new Uint8Array(8));
-  let part1 = '';
-  let part2 = '';
-  for (let i = 0; i < 4; i++) {
-    part1 += INVITE_ALPHABET[bytes[i] % INVITE_ALPHABET.length];
-    part2 += INVITE_ALPHABET[bytes[i + 4] % INVITE_ALPHABET.length];
-  }
-  return `TGMON-${part1}-${part2}`;
 }
 
 /**

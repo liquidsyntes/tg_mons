@@ -61,10 +61,6 @@ export function pluralizePosts(count: number): string {
   return pluralizeRu(count, 'пост', 'поста', 'постов');
 }
 
-export function pluralizeTopics(count: number): string {
-  return pluralizeRu(count, 'сюжет', 'сюжета', 'сюжетов');
-}
-
 export function annotateClusterTimeline(
   timeline: readonly NewsReactionItem[],
 ): AnnotatedClusterTimeline {
