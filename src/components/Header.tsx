@@ -178,6 +178,17 @@ export function Header({
     return false;
   };
 
+  const navMenus = [
+    {
+      key: 'posts', label: 'Публикации', ariaLabel: 'Раздел публикаций', icon: Search,
+      active: isPostsActive, items: POSTS_MENU_ITEMS, isHrefActive: isPostsHrefActive,
+    },
+    {
+      key: 'analytics', label: 'Аналитика', ariaLabel: 'Раздел аналитики', icon: FileText,
+      active: isAnalyticsActive, items: ANALYTICS_MENU_ITEMS, isHrefActive: isAnalyticsHrefActive,
+    },
+  ] as const;
+
   const fetchStats = async () => {
     try {
       const res = await fetch('/api/stats/overview');
@@ -466,127 +477,68 @@ export function Header({
                 <span>Каналы</span>
               </Link>
 
-              <div className="relative">
-                <button
-                  type="button"
-                  aria-haspopup="menu"
-                  aria-expanded={openMenu === 'posts'}
-                  onClick={() => toggleMenu('posts')}
-                  className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium border transition-colors ${
-                    isPostsActive
-                      ? 'bg-slate-800 text-white border-accent/30'
-                      : openMenu === 'posts'
-                        ? 'bg-slate-800 text-white border-transparent'
-                        : 'text-slate-300 hover:text-white hover:bg-slate-800 border-transparent'
-                  }`}
-                >
-                  <Search className={`w-3.5 h-3.5 ${isPostsActive ? 'text-accent' : 'text-slate-400'}`} />
-                  <span>Публикации</span>
-                  <ChevronDown
-                    className={`w-3.5 h-3.5 ${isPostsActive ? 'text-accent' : 'text-slate-400'} transition-transform ${
-                      openMenu === 'posts' ? 'rotate-180' : ''
+              {navMenus.map(({ key, label, ariaLabel, icon: MenuIcon, active, items, isHrefActive }) => (
+                <div key={key} className="relative">
+                  <button
+                    type="button"
+                    aria-haspopup="menu"
+                    aria-expanded={openMenu === key}
+                    onClick={() => toggleMenu(key)}
+                    className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium border transition-colors ${
+                      active
+                        ? 'bg-slate-800 text-white border-accent/30'
+                        : openMenu === key
+                          ? 'bg-slate-800 text-white border-transparent'
+                          : 'text-slate-300 hover:text-white hover:bg-slate-800 border-transparent'
                     }`}
-                  />
-                </button>
-
-                {openMenu === 'posts' && (
-                  <div
-                    role="menu"
-                    aria-label="Раздел публикаций"
-                    className="absolute left-0 mt-2 w-72 rounded-xl border border-border bg-slate-900/95 backdrop-blur shadow-2xl p-1.5 z-50 space-y-0.5"
                   >
-                    {POSTS_MENU_ITEMS.map((item) => {
-                      const Icon = item.icon;
-                      const isItemActive = isPostsHrefActive(item.href);
-                      return (
-                        <Link
-                          key={item.href}
-                          role="menuitem"
-                          href={item.href}
-                          aria-current={isItemActive ? 'page' : undefined}
-                          onClick={() => handleLinkClick(item.href)}
-                          className={`flex items-start gap-2.5 rounded-lg px-2.5 py-2 text-left border transition-colors ${
-                            isItemActive
-                              ? 'bg-slate-800/90 text-white border-accent/30'
-                              : 'hover:bg-slate-800 border-transparent'
-                          }`}
-                        >
-                          <Icon className="w-4 h-4 text-accent shrink-0 mt-0.5" />
-                          <span className="min-w-0">
-                            <span className="block text-xs font-medium text-white">
-                              {item.label}
-                            </span>
-                            <span className="block text-[11px] text-slate-400">
-                              {item.description}
-                            </span>
-                          </span>
-                        </Link>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
+                    <MenuIcon className={`w-3.5 h-3.5 ${active ? 'text-accent' : 'text-slate-400'}`} />
+                    <span>{label}</span>
+                    <ChevronDown
+                      className={`w-3.5 h-3.5 ${active ? 'text-accent' : 'text-slate-400'} transition-transform ${
+                        openMenu === key ? 'rotate-180' : ''
+                      }`}
+                    />
+                  </button>
 
-              <div className="relative">
-                <button
-                  type="button"
-                  aria-haspopup="menu"
-                  aria-expanded={openMenu === 'analytics'}
-                  onClick={() => toggleMenu('analytics')}
-                  className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium border transition-colors ${
-                    isAnalyticsActive
-                      ? 'bg-slate-800 text-white border-accent/30'
-                      : openMenu === 'analytics'
-                        ? 'bg-slate-800 text-white border-transparent'
-                        : 'text-slate-300 hover:text-white hover:bg-slate-800 border-transparent'
-                  }`}
-                >
-                  <FileText className={`w-3.5 h-3.5 ${isAnalyticsActive ? 'text-accent' : 'text-slate-400'}`} />
-                  <span>Аналитика</span>
-                  <ChevronDown
-                    className={`w-3.5 h-3.5 ${isAnalyticsActive ? 'text-accent' : 'text-slate-400'} transition-transform ${
-                      openMenu === 'analytics' ? 'rotate-180' : ''
-                    }`}
-                  />
-                </button>
-
-                {openMenu === 'analytics' && (
-                  <div
-                    role="menu"
-                    aria-label="Раздел аналитики"
-                    className="absolute left-0 mt-2 w-72 rounded-xl border border-border bg-slate-900/95 backdrop-blur shadow-2xl p-1.5 z-50 space-y-0.5"
-                  >
-                    {ANALYTICS_MENU_ITEMS.map((item) => {
-                      const Icon = item.icon;
-                      const isItemActive = isAnalyticsHrefActive(item.href);
-                      return (
-                        <Link
-                          key={item.href}
-                          role="menuitem"
-                          href={item.href}
-                          aria-current={isItemActive ? 'page' : undefined}
-                          onClick={() => handleLinkClick(item.href)}
-                          className={`flex items-start gap-2.5 rounded-lg px-2.5 py-2 text-left border transition-colors ${
-                            isItemActive
-                              ? 'bg-slate-800/90 text-white border-accent/30'
-                              : 'hover:bg-slate-800 border-transparent'
-                          }`}
-                        >
-                          <Icon className="w-4 h-4 text-accent shrink-0 mt-0.5" />
-                          <span className="min-w-0">
-                            <span className="block text-xs font-medium text-white">
-                              {item.label}
+                  {openMenu === key && (
+                    <div
+                      role="menu"
+                      aria-label={ariaLabel}
+                      className="absolute left-0 mt-2 w-72 rounded-xl border border-border bg-slate-900/95 backdrop-blur shadow-2xl p-1.5 z-50 space-y-0.5"
+                    >
+                      {items.map((item) => {
+                        const Icon = item.icon;
+                        const isItemActive = isHrefActive(item.href);
+                        return (
+                          <Link
+                            key={item.href}
+                            role="menuitem"
+                            href={item.href}
+                            aria-current={isItemActive ? 'page' : undefined}
+                            onClick={() => handleLinkClick(item.href)}
+                            className={`flex items-start gap-2.5 rounded-lg px-2.5 py-2 text-left border transition-colors ${
+                              isItemActive
+                                ? 'bg-slate-800/90 text-white border-accent/30'
+                                : 'hover:bg-slate-800 border-transparent'
+                            }`}
+                          >
+                            <Icon className="w-4 h-4 text-accent shrink-0 mt-0.5" />
+                            <span className="min-w-0">
+                              <span className="block text-xs font-medium text-white">
+                                {item.label}
+                              </span>
+                              <span className="block text-[11px] text-slate-400">
+                                {item.description}
+                              </span>
                             </span>
-                            <span className="block text-[11px] text-slate-400">
-                              {item.description}
-                            </span>
-                          </span>
-                        </Link>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
+                          </Link>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              ))}
 
               <Link
                 href="/help"
