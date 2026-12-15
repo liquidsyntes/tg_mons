@@ -116,6 +116,19 @@ describe('/api/posts/drafts', () => {
     expect(res.status).toBe(400);
   });
 
+  it('GET keeps suggested slots when channel guidance fails in the active niche', async () => {
+    mockFindManyDrafts.mockResolvedValue([]);
+    mockFindUserMyChannel.mockRejectedValueOnce(new Error('channel unavailable'));
+
+    const res = await GET(new NextRequest('http://localhost/api/posts/drafts'));
+    expect(res.status).toBe(200);
+    const { recommendations } = await res.json();
+    expect(mockGetBestTimeRecommendation).toHaveBeenCalledWith(5, 1);
+    expect(mockFindUserMyChannel).toHaveBeenCalledWith(5, 1);
+    expect(recommendations.slots).toHaveLength(4);
+    expect(recommendations.formatGuidance).toBeNull();
+  });
+
   it('GET returns serialized drafts with variants and references', async () => {
     mockFindManyDrafts.mockResolvedValue([
       makeDraftRow({

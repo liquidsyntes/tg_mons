@@ -3,6 +3,7 @@ import { verifyBearerToken } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
 import { logger } from '@/lib/logger';
 import { metricsCache } from '@/lib/cache';
+import { loadContentPlanRecommendations } from '@/lib/metrics/content-plan-recommendations';
 import { isValidContentPlanStatus } from '@/lib/metrics/content-plan';
 import { performanceCoverage } from '@/lib/metrics/publication-performance';
 import { loadDraftPublicationResults } from '@/lib/publication-results';
@@ -15,7 +16,6 @@ import {
   MAX_DRAFT_TITLE_LENGTH,
   POST_DRAFT_INCLUDE,
   isValidTargetFormat,
-  loadDraftContentPlanRecommendations,
   normalizeDraftVariantsInput,
   parsePlannedForDate,
   parsePositiveIntId,
@@ -78,7 +78,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
     };
     const [results, recommendations, coveragePosts, voiceProfile] = await Promise.all([
       loadDraftPublicationResults(auth.userId, drafts, nicheId),
-      loadDraftContentPlanRecommendations(auth.userId, drafts, nicheId),
+      loadContentPlanRecommendations(auth.userId, drafts, nicheId, 'drafts'),
       prisma.post.findMany({
         where: {
           publishedAt: { gte: new Date(now.getTime() - days * 86_400_000), lte: now },

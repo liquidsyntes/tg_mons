@@ -6,21 +6,15 @@ import { verifyBearerToken } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
 import { logger } from '@/lib/logger';
 import { metricsCache } from '@/lib/cache';
-import { getBestTimeRecommendation } from '@/lib/metrics/best-time';
-import {
-  buildContentPlanFormatGuidance,
-  isValidContentPlanStatus,
-  suggestNextPublishSlots,
-} from '@/lib/metrics/content-plan';
-import { findUserMyChannel } from '@/lib/user-channels';
+import { loadContentPlanRecommendations } from '@/lib/metrics/content-plan-recommendations';
+import { isValidContentPlanStatus } from '@/lib/metrics/content-plan';
 import { resolveRequestNiche } from '@/lib/user-niches';
-import type { ContentPlanRecommendations, ContentPlanStatus } from '@/lib/types';
+import type { ContentPlanStatus } from '@/lib/types';
 
 export const dynamic = 'force-dynamic';
 
 const MAX_SAVED_POST_NOTE_LENGTH = 500;
 const MAX_SAVED_POST_DRAFT_LENGTH = 4000;
-const MY_CHANNEL_LOOKBACK_DAYS = 60;
 
 const SAVED_POST_SELECT = {
   id: true,
@@ -54,78 +48,6 @@ function parsePlannedFor(raw: unknown): { valid: true; value: Date | null } | { 
   const parsed = new Date(trimmed);
   if (Number.isNaN(parsed.getTime())) return { valid: false };
   return { valid: true, value: parsed };
-}
-
-async function loadContentPlanRecommendations(
-  userId: number,
-  savedPosts: ReadonlyArray<{ plannedFor: Date | string | null }>,
-  nicheId: number | null = null,
-): Promise<ContentPlanRecommendations> {
-  const existingPlannedDates = savedPosts.map((item) => item.plannedFor);
-  let bestTime = null;
-  try {
-    bestTime = await getBestTimeRecommendation(userId, nicheId ?? undefined);
-  } catch (error) {
-    logger.warn('GET /api/posts/saved failed to load best-time recommendations:', {
-      userId,
-      error: error instanceof Error ? error.message : String(error),
-    });
-  }
-
-  const slots = suggestNextPublishSlots(bestTime, existingPlannedDates, new Date(), 4);
-
-  let formatGuidance = null;
-  try {
-    const myChannel = await findUserMyChannel(userId, nicheId);
-    if (myChannel && typeof prisma.post?.findMany === 'function') {
-      const since = new Date(Date.now() - MY_CHANNEL_LOOKBACK_DAYS * 86_400_000);
-      const [myPosts, latestSnapshot] = await Promise.all([
-        prisma.post.findMany({
-          where: {
-            channelId: myChannel.id,
-            publishedAt: { gte: since },
-          },
-          orderBy: { publishedAt: 'desc' },
-          take: 200,
-          select: {
-            publishedAt: true,
-            text: true,
-            views: true,
-            reactions: true,
-            comments: true,
-            forwards: true,
-            subscribersAtPublish: true,
-            contentType: true,
-          },
-        }),
-        typeof prisma.snapshot?.findFirst === 'function'
-          ? prisma.snapshot.findFirst({
-              where: { channelId: myChannel.id },
-              orderBy: { collectedAt: 'desc' },
-              select: { membersCount: true },
-            })
-          : Promise.resolve(null),
-      ]);
-
-      formatGuidance = buildContentPlanFormatGuidance(
-        {
-          id: myChannel.id,
-          title: myChannel.title,
-          lastCollectedAt: myChannel.lastCollectedAt,
-          posts: myPosts,
-          subscribersCount: latestSnapshot?.membersCount ?? null,
-        },
-        slots,
-      );
-    }
-  } catch (error) {
-    logger.warn('GET /api/posts/saved failed to compute myChannel format guidance:', {
-      userId,
-      error: error instanceof Error ? error.message : String(error),
-    });
-  }
-
-  return { slots, formatGuidance };
 }
 
 export async function GET(request: NextRequest): Promise<NextResponse> {
@@ -199,7 +121,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
       include:{performanceCheckpoints:true,snapshots:true},
     });
     const coverage=performanceCoverage(coveragePosts,days,now);
-    const recommendations = await loadContentPlanRecommendations(auth.userId, savedPosts, nicheId);
+    const recommendations = await loadContentPlanRecommendations(auth.userId, savedPosts, nicheId, 'saved');
     const results = await loadPublicationResults(auth.userId, savedPosts, nicheId);
     return NextResponse.json({ savedPosts: savedPosts.map(p=>({...p,publicationResult:results.get(p.postId)})), recommendations, coverage });
   } catch (error) {

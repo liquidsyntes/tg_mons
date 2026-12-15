@@ -1,17 +1,9 @@
 import type { Prisma } from '@prisma/client';
 import { prisma } from './prisma';
-import { logger } from './logger';
-import { getBestTimeRecommendation } from './metrics/best-time';
-import {
-  buildContentPlanFormatGuidance,
-  normalizeContentPlanStatus,
-  suggestNextPublishSlots,
-} from './metrics/content-plan';
+import { normalizeContentPlanStatus } from './metrics/content-plan';
 import { PERFORMANCE_HOURS, selectPerformanceSample } from './metrics/publication-performance';
 import type { PublicationResult } from './publication-results';
-import { findUserMyChannel } from './user-channels';
 import type {
-  ContentPlanRecommendations,
   PostDraftItem,
   PostDraftTargetFormat,
   PostDraftVariants,
@@ -21,7 +13,6 @@ export const MAX_DRAFT_TITLE_LENGTH = 200;
 export const MAX_DRAFT_TEXT_LENGTH = 8000;
 export const MAX_DRAFT_NOTE_LENGTH = 500;
 export const MAX_DRAFT_REFERENCES = 5;
-const MY_CHANNEL_LOOKBACK_DAYS = 60;
 
 export const POST_DRAFT_INCLUDE = {
   targetChannel: {
@@ -325,76 +316,4 @@ export function serializePostDraft(
     })),
     ...(publicationResult !== undefined ? { publicationResult } : {}),
   };
-}
-
-export async function loadDraftContentPlanRecommendations(
-  userId: number,
-  drafts: ReadonlyArray<{ plannedFor: Date | string | null }>,
-  nicheId: number | null = null,
-): Promise<ContentPlanRecommendations> {
-  const existingPlannedDates = drafts.map(item => item.plannedFor);
-  let bestTime = null;
-  try {
-    bestTime = await getBestTimeRecommendation(userId, nicheId ?? undefined);
-  } catch (error) {
-    logger.warn('Failed to load best-time recommendations for drafts:', {
-      userId,
-      error: error instanceof Error ? error.message : String(error),
-    });
-  }
-
-  const slots = suggestNextPublishSlots(bestTime, existingPlannedDates, new Date(), 4);
-
-  let formatGuidance = null;
-  try {
-    const myChannel = await findUserMyChannel(userId, nicheId);
-    if (myChannel && typeof prisma.post?.findMany === 'function') {
-      const since = new Date(Date.now() - MY_CHANNEL_LOOKBACK_DAYS * 86_400_000);
-      const [myPosts, latestSnapshot] = await Promise.all([
-        prisma.post.findMany({
-          where: {
-            channelId: myChannel.id,
-            publishedAt: { gte: since },
-          },
-          orderBy: { publishedAt: 'desc' },
-          take: 200,
-          select: {
-            publishedAt: true,
-            text: true,
-            views: true,
-            reactions: true,
-            comments: true,
-            forwards: true,
-            subscribersAtPublish: true,
-            contentType: true,
-          },
-        }),
-        typeof prisma.snapshot?.findFirst === 'function'
-          ? prisma.snapshot.findFirst({
-              where: { channelId: myChannel.id },
-              orderBy: { collectedAt: 'desc' },
-              select: { membersCount: true },
-            })
-          : Promise.resolve(null),
-      ]);
-
-      formatGuidance = buildContentPlanFormatGuidance(
-        {
-          id: myChannel.id,
-          title: myChannel.title,
-          lastCollectedAt: myChannel.lastCollectedAt,
-          posts: myPosts,
-          subscribersCount: latestSnapshot?.membersCount ?? null,
-        },
-        slots,
-      );
-    }
-  } catch (error) {
-    logger.warn('Failed to compute myChannel format guidance for drafts:', {
-      userId,
-      error: error instanceof Error ? error.message : String(error),
-    });
-  }
-
-  return { slots, formatGuidance };
 }
