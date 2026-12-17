@@ -226,7 +226,7 @@ function ComparePage() {
           </div>
         )}
 
-        {!loading && resolvedParticipants.length >= 2 && (
+        {!loading && resolvedParticipants.length >= 2 && resolvedComparison && (
           <>
             <CompareSummarySection
               participants={resolvedParticipants}

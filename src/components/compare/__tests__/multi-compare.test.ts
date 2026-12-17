@@ -101,6 +101,27 @@ afterEach(() => {
 });
 
 describe('Multi-channel comparison and folder benchmark UI', () => {
+  it('renders two axes for a legacy pair and shares the axis for relative growth', async () => {
+    navigationState.params = new URLSearchParams('a=9&b=4');
+    const first = buildChannelMetrics({ id: 9, title: 'Первый' });
+    const second = buildChannelMetrics({ id: 4, title: 'Второй' });
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => ({
+      ok: true,
+      json: async () => url === '/api/channels'
+        ? [first, second]
+        : { a: buildStats(first), b: buildStats(second), period: '7d' },
+    })));
+
+    const { container } = render(React.createElement(ComparePageWrapper));
+    const relative = await screen.findByRole('button', { name: 'Относительный рост (%)' });
+    const chart = () => container.querySelector('.recharts-wrapper');
+    expect(chart()?.querySelectorAll('.recharts-line')).toHaveLength(2);
+    expect(chart()?.querySelectorAll('.recharts-yAxis')).toHaveLength(2);
+    fireEvent.click(relative);
+    expect(chart()?.querySelectorAll('.recharts-yAxis')).toHaveLength(1);
+    expect(chart()?.querySelectorAll('.recharts-line')).toHaveLength(2);
+  });
+
   it('supports adding up to 4 channels, folder benchmark mode, KPI leader highlighting, shared advertisers, and chart scale toggle', async () => {
     const ch1 = buildChannelMetrics({
       id: 1,

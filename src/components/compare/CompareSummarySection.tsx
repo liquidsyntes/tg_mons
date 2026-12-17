@@ -7,7 +7,6 @@ import type {
   MultiChannelComparisonResult,
   TagBenchmarkProfileResult,
 } from '@/lib/compare';
-import type { ChannelMetrics } from '@/lib/types';
 import { formatNumber } from '@/lib/utils';
 import { getParticipantStyle } from './compareTheme';
 
@@ -70,34 +69,22 @@ function formatKpiCellValue(row: CompareKpiRow, value: number | null | undefined
 }
 
 export interface CompareSummarySectionProps {
-  channelA?: ChannelMetrics;
-  channelB?: ChannelMetrics;
-  participants?: ReadonlyArray<CompareParticipantStats>;
-  comparison?: MultiChannelComparisonResult | null;
+  participants: ReadonlyArray<CompareParticipantStats>;
+  comparison: MultiChannelComparisonResult;
   benchmarkProfile?: TagBenchmarkProfileResult | null;
 }
 
 export function CompareSummarySection({
-  channelA,
-  channelB,
-  participants: explicitParticipants,
+  participants,
   comparison,
   benchmarkProfile,
 }: CompareSummarySectionProps) {
-  const participants: ReadonlyArray<CompareParticipantStats> = explicitParticipants && explicitParticipants.length > 0
-    ? explicitParticipants
-    : channelA && channelB
-      ? [
-          { channel: channelA, membersHistory: [], postsDistribution: [] },
-          { channel: channelB, membersHistory: [], postsDistribution: [] },
-        ]
-      : [];
-
   if (participants.length === 0) return null;
 
-  const isLegacyPair = participants.length === 2 && !participants.some((p) => p.channel.isBenchmark);
+  const isChannelPair = participants.length === 2 && !participants.some((p) => p.channel.isBenchmark);
   const chA = participants[0]?.channel;
   const chB = participants[1]?.channel;
+  const { kpiRows, sharedAdvertisers, citationMatrix } = comparison;
   const participantTitleById = new Map(participants.map((p) => [p.channel.id, p.channel.title]));
 
   const gridColsClass =
@@ -107,13 +94,9 @@ export function CompareSummarySection({
         ? 'sm:grid-cols-3'
         : 'sm:grid-cols-2 lg:grid-cols-4';
 
-  const kpiRows = comparison?.kpiRows ?? [];
-  const sharedAdvertisers = comparison?.sharedAdvertisers ?? [];
-  const citationMatrix = comparison?.citationMatrix ?? [];
-
   return (
     <>
-      {!!comparison?.coverageWarnings?.length && (
+      {!!comparison.coverageWarnings?.length && (
         <details className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-3.5 text-xs text-amber-200 space-y-1.5">
           <summary className="cursor-pointer font-semibold text-amber-300">
             Ограничения сравнения
@@ -167,7 +150,7 @@ export function CompareSummarySection({
         })}
       </div>
 
-      {isLegacyPair && chA && chB && (
+      {isChannelPair && chA && chB && (
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
           <CompareMetricCard
             label="Δ 24ч"
@@ -306,115 +289,113 @@ export function CompareSummarySection({
         </div>
       )}
 
-      {comparison && (
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
-          <div className="bg-surface border border-border rounded-2xl p-5 space-y-3">
-            <div className="flex items-center justify-between gap-2">
-              <h3 className="text-base font-bold text-white flex items-center gap-2">
-                <Megaphone className="w-4 h-4 text-accent" />
-                Общие рекламодатели
-              </h3>
-              <span className="text-xs text-slate-400">за 30 дней</span>
-            </div>
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
+        <div className="bg-surface border border-border rounded-2xl p-5 space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <h3 className="text-base font-bold text-white flex items-center gap-2">
+              <Megaphone className="w-4 h-4 text-accent" />
+              Общие рекламодатели
+            </h3>
+            <span className="text-xs text-slate-400">за 30 дней</span>
+          </div>
 
-            {sharedAdvertisers.length > 0 ? (
-              <div className="space-y-2">
-                {sharedAdvertisers.slice(0, 10).map((adv) => (
-                  <div
-                    key={adv.username}
-                    className="rounded-xl border border-border/60 bg-slate-900/50 px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs"
-                  >
-                    <div className="space-y-0.5">
-                      <Link
-                        href={`/posts?onlyAds=true&advertiser=${encodeURIComponent(adv.username)}`}
-                        className="font-mono font-semibold text-accent hover:underline"
-                      >
-                        @{adv.username}
-                      </Link>
-                      <div className="text-[11px] text-slate-400">
-                        {adv.channelIds
-                          .map((cid) => `${participantTitleById.get(cid) ?? `#${cid}`}: ${adv.placementsByChannel[cid] ?? 0}`)
-                          .join(' · ')}
-                      </div>
-                    </div>
-                    <div className="flex items-center gap-2 font-mono text-[11px]">
-                      <span className="rounded bg-slate-800 px-2 py-0.5 text-slate-200">
-                        {adv.channelsCount} кан.
-                      </span>
-                      <span className="rounded bg-orange-500/15 px-2 py-0.5 text-orange-300">
-                        {adv.totalPlacements} разм.
-                      </span>
+          {sharedAdvertisers.length > 0 ? (
+            <div className="space-y-2">
+              {sharedAdvertisers.slice(0, 10).map((adv) => (
+                <div
+                  key={adv.username}
+                  className="rounded-xl border border-border/60 bg-slate-900/50 px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs"
+                >
+                  <div className="space-y-0.5">
+                    <Link
+                      href={`/posts?onlyAds=true&advertiser=${encodeURIComponent(adv.username)}`}
+                      className="font-mono font-semibold text-accent hover:underline"
+                    >
+                      @{adv.username}
+                    </Link>
+                    <div className="text-[11px] text-slate-400">
+                      {adv.channelIds
+                        .map((cid) => `${participantTitleById.get(cid) ?? `#${cid}`}: ${adv.placementsByChannel[cid] ?? 0}`)
+                        .join(' · ')}
                     </div>
                   </div>
-                ))}
-              </div>
-            ) : (
-              <p className="text-xs text-slate-500">
-                Общие рекламодатели среди выбранных каналов за последние 30 дней не обнаружены.
-              </p>
-            )}
-          </div>
-
-          <div className="bg-surface border border-border rounded-2xl p-5 space-y-3">
-            <div className="flex items-center justify-between gap-2">
-              <h3 className="text-base font-bold text-white flex items-center gap-2">
-                <Network className="w-4 h-4 text-accent" />
-                Матрица взаимных упоминаний
-              </h3>
-              <span className="text-xs text-slate-400">за 30 дней</span>
+                  <div className="flex items-center gap-2 font-mono text-[11px]">
+                    <span className="rounded bg-slate-800 px-2 py-0.5 text-slate-200">
+                      {adv.channelsCount} кан.
+                    </span>
+                    <span className="rounded bg-orange-500/15 px-2 py-0.5 text-orange-300">
+                      {adv.totalPlacements} разм.
+                    </span>
+                  </div>
+                </div>
+              ))}
             </div>
-
-            {citationMatrix.length >= 2 ? (
-              <div className="overflow-x-auto">
-                <table className="w-full text-xs border-collapse">
-                  <thead>
-                    <tr className="border-b border-border text-slate-400">
-                      <th className="py-1.5 pr-3 text-left font-medium">Откуда \ Куда</th>
-                      {citationMatrix.map((col) => (
-                        <th key={col.sourceChannelId} className="py-1.5 px-2 text-center font-medium max-w-[110px] truncate">
-                          {col.sourceTitle}
-                        </th>
-                      ))}
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-border/40">
-                    {citationMatrix.map((row) => (
-                      <tr key={row.sourceChannelId}>
-                        <td className="py-2 pr-3 text-slate-300 font-medium max-w-[140px] truncate">
-                          {row.sourceTitle}
-                        </td>
-                        {citationMatrix.map((col) => {
-                          const isSelf = row.sourceChannelId === col.sourceChannelId;
-                          const count = row.countsByTargetId[col.sourceChannelId] ?? 0;
-                          return (
-                            <td
-                              key={col.sourceChannelId}
-                              className={`py-2 px-2 text-center font-mono ${
-                                isSelf
-                                  ? 'text-slate-600'
-                                  : count > 0
-                                    ? 'text-sky-300 font-bold'
-                                    : 'text-slate-500'
-                              }`}
-                            >
-                              {isSelf ? '-' : count}
-                            </td>
-                          );
-                        })}
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            ) : (
-              <div className="text-xs text-slate-500 flex items-center gap-2">
-                <GitCompareArrows className="w-4 h-4 text-slate-600" />
-                <span>Для матрицы взаимных упоминаний выберите минимум 2 реальных канала.</span>
-              </div>
-            )}
-          </div>
+          ) : (
+            <p className="text-xs text-slate-500">
+              Общие рекламодатели среди выбранных каналов за последние 30 дней не обнаружены.
+            </p>
+          )}
         </div>
-      )}
+
+        <div className="bg-surface border border-border rounded-2xl p-5 space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <h3 className="text-base font-bold text-white flex items-center gap-2">
+              <Network className="w-4 h-4 text-accent" />
+              Матрица взаимных упоминаний
+            </h3>
+            <span className="text-xs text-slate-400">за 30 дней</span>
+          </div>
+
+          {citationMatrix.length >= 2 ? (
+            <div className="overflow-x-auto">
+              <table className="w-full text-xs border-collapse">
+                <thead>
+                  <tr className="border-b border-border text-slate-400">
+                    <th className="py-1.5 pr-3 text-left font-medium">Откуда \ Куда</th>
+                    {citationMatrix.map((col) => (
+                      <th key={col.sourceChannelId} className="py-1.5 px-2 text-center font-medium max-w-[110px] truncate">
+                        {col.sourceTitle}
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-border/40">
+                  {citationMatrix.map((row) => (
+                    <tr key={row.sourceChannelId}>
+                      <td className="py-2 pr-3 text-slate-300 font-medium max-w-[140px] truncate">
+                        {row.sourceTitle}
+                      </td>
+                      {citationMatrix.map((col) => {
+                        const isSelf = row.sourceChannelId === col.sourceChannelId;
+                        const count = row.countsByTargetId[col.sourceChannelId] ?? 0;
+                        return (
+                          <td
+                            key={col.sourceChannelId}
+                            className={`py-2 px-2 text-center font-mono ${
+                              isSelf
+                                ? 'text-slate-600'
+                                : count > 0
+                                  ? 'text-sky-300 font-bold'
+                                  : 'text-slate-500'
+                            }`}
+                          >
+                            {isSelf ? '-' : count}
+                          </td>
+                        );
+                      })}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : (
+            <div className="text-xs text-slate-500 flex items-center gap-2">
+              <GitCompareArrows className="w-4 h-4 text-slate-600" />
+              <span>Для матрицы взаимных упоминаний выберите минимум 2 реальных канала.</span>
+            </div>
+          )}
+        </div>
+      </div>
     </>
   );
 }

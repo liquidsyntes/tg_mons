@@ -62,35 +62,25 @@ export function CompareTopBar({ period, onPeriodChange }: CompareTopBarProps) {
 
 export interface CompareChannelSelectorsProps {
   channels: ReadonlyArray<ChannelMetrics>;
-  selectedIds?: ReadonlyArray<string>;
-  onSelectIds?: (ids: string[]) => void;
+  selectedIds: ReadonlyArray<string>;
+  onSelectIds: (ids: string[]) => void;
   useBenchmark?: boolean;
   onToggleBenchmark?: (enabled: boolean) => void;
   benchmarkTag?: string;
   onBenchmarkTagChange?: (tag: string) => void;
-  // Обратная совместимость со старым контрактом
-  selectedA?: string;
-  selectedB?: string;
-  onSelectA?: (channelId: string) => void;
-  onSelectB?: (channelId: string) => void;
   onCompare: () => void;
 }
 
 export function CompareChannelSelectors({
   channels,
-  selectedIds,
+  selectedIds: ids,
   onSelectIds,
   useBenchmark = false,
   onToggleBenchmark,
   benchmarkTag = '',
   onBenchmarkTagChange,
-  selectedA = '',
-  selectedB = '',
-  onSelectA,
-  onSelectB,
   onCompare,
 }: CompareChannelSelectorsProps) {
-  const ids = selectedIds ? [...selectedIds] : [selectedA, selectedB];
   const minSlots = useBenchmark ? 1 : 2;
   const availableTags = Array.from(
     new Set(channels.flatMap((ch) => (Array.isArray(ch.tags) ? ch.tags : [])).filter(Boolean))
@@ -103,23 +93,18 @@ export function CompareChannelSelectors({
   const canCompare = uniqueValid && hasValidBenchmark && validIds.length >= 1 && totalParticipants >= 2;
 
   const updateSlot = (index: number, value: string) => {
-    if (onSelectIds) {
-      const next = [...ids];
-      next[index] = value;
-      onSelectIds(next);
-      return;
-    }
-    if (index === 0) onSelectA?.(value);
-    if (index === 1) onSelectB?.(value);
+    const next = [...ids];
+    next[index] = value;
+    onSelectIds(next);
   };
 
   const addSlot = () => {
-    if (!onSelectIds || ids.length >= MAX_COMPARE_SLOTS) return;
+    if (ids.length >= MAX_COMPARE_SLOTS) return;
     onSelectIds([...ids, '']);
   };
 
   const removeSlot = (index: number) => {
-    if (!onSelectIds || ids.length <= minSlots) return;
+    if (ids.length <= minSlots) return;
     onSelectIds(ids.filter((_, i) => i !== index));
   };
 
@@ -127,7 +112,7 @@ export function CompareChannelSelectors({
     <div className="bg-surface border border-border rounded-2xl p-5 space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-2">
-          {onSelectIds && ids.length < MAX_COMPARE_SLOTS && (
+          {ids.length < MAX_COMPARE_SLOTS && (
             <button
               type="button"
               onClick={addSlot}
@@ -180,7 +165,7 @@ export function CompareChannelSelectors({
                   <span className={`w-2 h-2 rounded-full ${style.dotBg}`} />
                   <span>{style.slotLabel}</span>
                 </label>
-                {onSelectIds && ids.length > minSlots && (
+                {ids.length > minSlots && (
                   <button
                     type="button"
                     aria-label={`Удалить ${style.slotLabel}`}
