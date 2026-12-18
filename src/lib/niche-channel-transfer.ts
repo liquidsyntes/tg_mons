@@ -267,7 +267,7 @@ export async function transferChannelsBetweenNiches(
           nicheId: sourceNicheId,
           targetChannelId: { in: uniqueChannelIds },
         },
-        data: { targetChannelId: null },
+        data: { targetChannelId: null, revision: { increment: 1 } },
       });
     }
   });

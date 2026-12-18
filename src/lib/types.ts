@@ -1143,7 +1143,15 @@ export interface PostDraftReferenceItem {
   };
 }
 
+export type PostDraftBrief = Partial<Record<
+  'topic' | 'goal' | 'audience' | 'thesis' | 'angle' | 'tone' | 'desiredLength'
+  | 'requiredFacts' | 'constraints' | 'additionalInstructions',
+  string
+>>;
+
 export interface PostDraftItem {
+  brief: PostDraftBrief;
+  revision: number;
   id: number;
   userId: number;
   nicheId?: number;

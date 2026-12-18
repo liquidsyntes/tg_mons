@@ -13,6 +13,8 @@ afterEach(() => {
 function makeDraft(overrides: Partial<PostDraftItem> = {}): PostDraftItem {
   return {
     id: 1,
+    revision: 1,
+    brief: {},
     userId: 5,
     targetChannelId: 1,
     targetChannelTitle: 'Мой канал',
@@ -109,7 +111,7 @@ describe('ContentPlanBoard', () => {
   });
 
   it('groups drafts across 4 columns and triggers slot, inline save, status, studio and delete callbacks', async () => {
-    const onUpdateDraft = vi.fn().mockResolvedValue(undefined);
+    const onUpdateDraft = vi.fn().mockResolvedValue(2);
     const onDeleteDraft = vi.fn().mockResolvedValue(undefined);
     const onOpenStudio = vi.fn();
 
@@ -152,7 +154,7 @@ describe('ContentPlanBoard', () => {
     // Assign best slot for draft 11
     fireEvent.click(screen.getByRole('button', { name: 'Поставить в лучший слот: Чт, 18:00' }));
     await waitFor(() =>
-      expect(onUpdateDraft).toHaveBeenCalledWith(11, { plannedFor: '2026-11-19T15:00:00.000Z' }),
+      expect(onUpdateDraft).toHaveBeenCalledWith(11, { expectedRevision: 1, plannedFor: '2026-11-19T15:00:00.000Z' }),
     );
 
     // Edit and save draft text for draft 11
@@ -160,13 +162,13 @@ describe('ContentPlanBoard', () => {
     fireEvent.change(textareas[0], { target: { value: 'Новый черновик поста' } });
     fireEvent.click(screen.getByRole('button', { name: 'Сохранить' }));
     await waitFor(() =>
-      expect(onUpdateDraft).toHaveBeenCalledWith(11, { draftText: 'Новый черновик поста' }),
+      expect(onUpdateDraft).toHaveBeenCalledWith(11, { expectedRevision: 1, draftText: 'Новый черновик поста' }),
     );
 
     // Change status of draft 11
     const selects = screen.getAllByLabelText('Статус карточки');
     fireEvent.change(selects[0], { target: { value: 'in_progress' } });
-    await waitFor(() => expect(onUpdateDraft).toHaveBeenCalledWith(11, { status: 'in_progress' }));
+    await waitFor(() => expect(onUpdateDraft).toHaveBeenCalledWith(11, { expectedRevision: 1, status: 'in_progress' }));
 
     // Open draft in Studio
     const studioButtons = screen.getAllByRole('button', { name: 'Открыть в Студии' });
@@ -177,6 +179,23 @@ describe('ContentPlanBoard', () => {
     const deleteButtons = screen.getAllByRole('button', { name: 'Удалить черновик' });
     fireEvent.click(deleteButtons[0]);
     await waitFor(() => expect(onDeleteDraft).toHaveBeenCalledWith(11));
+  });
+
+  it('keeps local input and its base revision across refresh and conflict', async () => {
+    const onUpdateDraft = vi.fn().mockRejectedValue(new Error('Другая редакция'));
+    const props = {
+      recommendations, onUpdateDraft, onDeleteDraft: vi.fn(),
+      onOpenStudio: vi.fn(), onCreateFromScratch: vi.fn(),
+    };
+    const { rerender } = render(React.createElement(ContentPlanBoard, { ...props, drafts: [makeDraft()] }));
+    fireEvent.change(screen.getByLabelText('Текст черновика'), { target: { value: 'Мой ввод' } });
+    rerender(React.createElement(ContentPlanBoard, {
+      ...props, drafts: [makeDraft({ revision: 2, draftText: 'Новый текст' })],
+    }));
+    fireEvent.click(screen.getByRole('button', { name: 'Сохранить' }));
+    expect(await screen.findByText('Другая редакция')).toBeDefined();
+    expect(onUpdateDraft).toHaveBeenCalledWith(1, { expectedRevision: 1, draftText: 'Мой ввод' });
+    expect(screen.getByDisplayValue('Мой ввод')).toBeDefined();
   });
 
   it('sends saved draft preview to Telegram bot from board card button', async () => {

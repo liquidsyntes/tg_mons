@@ -300,7 +300,7 @@ describe('niche-channel-transfer', () => {
     });
     expect(mocks.postDraftUpdateMany).toHaveBeenCalledWith({
       where: { userId: 7, nicheId: 1, targetChannelId: { in: [10, 20] } },
-      data: { targetChannelId: null },
+      data: { targetChannelId: null, revision: { increment: 1 } },
     });
   });
 });

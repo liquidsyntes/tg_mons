@@ -380,6 +380,7 @@ export default function PostsPage() {
       const updated = data.draft;
       setDrafts(current => current.map(item => (item.id === draftId ? updated : item)));
       await loadPlanData();
+      return updated.revision;
     },
     [loadPlanData],
   );

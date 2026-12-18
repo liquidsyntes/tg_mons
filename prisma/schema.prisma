@@ -201,6 +201,8 @@ model PostDraft {
   plannedFor          DateTime?            @map("planned_for")
   note                String?
   targetFormat        String               @default("text") @map("target_format")
+  brief               Json                 @default("{}")
+  revision            Int                  @default(1)
   variantsJson        String?              @map("variants_json")
   sourceAnalysisId    Int?                 @map("source_analysis_id")
   publishedPostId     Int?                 @map("published_post_id")

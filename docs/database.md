@@ -508,10 +508,15 @@ erDiagram
 ### 5b. `PostDraft` (`post_drafts`) и `PostDraftReference` (`post_draft_references`)
 Черновики Студии автора для «Моего канала» с поддержкой создания постов с нуля (0 референсов) или по 1-5 референсным публикациям (`PostDraftReference`), хранением вариантов хуков/CTA (`variants_json`), выбором формата/лимита (`text` 4096 / `media` 1024), заметки, планового слота и привязки фактической публикации (`published_post_id`) для замеров 24ч/48ч. Миграция: `20261202213000_post_drafts`.
 
+Миграция `20261218110000_draft_brief_revision` добавляет бриф и номер редакции с теми же значениями по умолчанию для существующих строк. Ручная конвертация не нужна. PATCH блокирует строку владельца в активной нише через `SELECT ... FOR UPDATE` до проверки номера, объединения полей брифа и записи связей в одной транзакции. Сброс целевого канала при переносе между нишами также увеличивает редакцию. Поля и лимиты описаны в [API](api-reference.md).
+
 | Поле `PostDraft` | Тип Prisma | SQL колонка | Nullable | По умолчанию | Описание |
 |---|---|---|---|---|---|
 | `id` | `Int` | `id` | Нет | `autoincrement()` | Первичный ключ |
 | `userId` | `Int` | `user_id` | Нет | - | Владелец черновика (`User.id`, `onDelete: Cascade`) |
+| `nicheId` | `Int` | `niche_id` | Нет | - | Ниша владельца (`UserNiche.id`, `onDelete: Cascade`) |
+| `brief` | `Json` | `brief` | Нет | `{}` | Редакционный бриф в JSONB |
+| `revision` | `Int` | `revision` | Нет | `1` | Номер текущей редакции |
 | `targetChannelId` | `Int` | `target_channel_id` | Да | - | Целевой канал (`Channel.id`, `onDelete: SetNull`, `PostDraftTargetChannel`) |
 | `title` | `String` | `title` | Да | - | Рабочий заголовок карточки |
 | `draftText` | `String` | `draft_text` | Нет | `""` | Текст черновика в Telegram HTML (до 8000 симв. в API) |
@@ -528,9 +533,9 @@ erDiagram
 
 - **Таблица `PostDraftReference` (`post_draft_references`)**: `id` (PK), `draftId` (`draft_id`, `onDelete: Cascade`), `postId` (`post_id`, `onDelete: Cascade`, связь `DraftReference`), `position` (`Int`, default `0`), `createdAt` (`created_at`).
 - **Индексы и ограничения:**
-  - `PostDraft`: `@@index([userId, status])`, `@@index([userId, updatedAt])`, `@@index([publishedPostId])`;
+  - `PostDraft`: `@@index([nicheId, status])`, `@@index([nicheId, updatedAt])`, `@@index([userId, status])`, `@@index([userId, updatedAt])`, `@@index([publishedPostId])`;
   - `PostDraftReference`: `@@unique([draftId, postId])`, `@@index([postId])`.
-- **Связи `PostDraft`:** `user` (`Cascade`), `targetChannel` (`Channel?`, `SetNull`), `publishedPost` (`Post?`, `SetNull`), `references` (`PostDraftReference[]`, `Cascade`).
+- **Связи `PostDraft`:** `userNiche` (`Cascade`), `user` (`Cascade`), `targetChannel` (`Channel?`, `SetNull`), `publishedPost` (`Post?`, `SetNull`), `references` (`PostDraftReference[]`, `Cascade`).
 
 ---
 

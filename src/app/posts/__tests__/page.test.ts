@@ -177,6 +177,8 @@ describe('global post filters', () => {
                 note: 'Раскрыть подробнее',
                 targetFormat: 'text',
                 variants: null,
+                revision: 4,
+                brief: {},
                 sourceAnalysisId: null,
                 publishedPostId: null,
                 publicationLinkedAt: null,
@@ -248,6 +250,8 @@ describe('global post filters', () => {
               note: 'Раскрыть подробнее',
               targetFormat: 'text',
               variants: null,
+              revision: 5,
+              brief: {},
               sourceAnalysisId: null,
               publishedPostId: null,
               publicationLinkedAt: null,
@@ -292,6 +296,7 @@ describe('global post filters', () => {
           ([url, init]) =>
             url === '/api/posts/drafts/1' &&
             (init as RequestInit | undefined)?.method === 'PATCH' &&
+            String((init as RequestInit | undefined)?.body).includes('"expectedRevision":4') &&
             String((init as RequestInit | undefined)?.body).includes('"status":"in_progress"'),
         ),
       ).toBe(true),

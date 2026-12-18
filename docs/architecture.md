@@ -211,7 +211,7 @@ flowchart TB
     subgraph PersonalWorkspace["Персональное пространство пользователя (изоляция по userId)"]
         UC["UserChannel (список каналов, isMine, isFavorite, niche, tags, customAdPriceUah, customCpmUah)"]
         USP["UserSavedPost (лёгкие закладки 1:1 к Post)"]
-        PD["PostDraft + PostDraftReference (черновики Студии, 0..5 референсов, publishedPostId)"]
+        PD["PostDraft + PostDraftReference (черновики Студии, brief, revision, 0..5 референсов, publishedPostId)"]
         ADP["AdPlacement (рекламные закупки, бюджет и фактические вступления)"]
         AIR["AiReport (личная история отчётов, включая post_analysis; persona скрыт от USER)"]
         AR["AlertRule + AlertRuleFire + AlertRulePostFire (личные правила уведомлений)"]
@@ -250,7 +250,7 @@ flowchart TB
 | `UserChannel` | `user_channels` | Персональные подписки пользователя на каналы (`isMine`, `isFavorite`, `niche`, `tags`, `customAdPriceUah`, `customCpmUah`, `isActive`); unique `(userId, channelId)` |
 | `UserDismissedEvent` | `user_dismissed_events` | Персонально скрытые пользователем карточки событий; unique `(userId, eventId)` |
 | `UserSavedPost` | `user_saved_posts` | Персональные лёгкие закладки `1:1` к `Post` с заметкой и обратной совместимостью привязки `publishedPostId`; unique `(userId, postId)` |
-| `PostDraft` | `post_drafts` | Черновики Студии контент-плана для «Моего канала» (`title`, `draftText`, `targetFormat`, `variantsJson`, `plannedFor`, `status`, `publishedPostId`) |
+| `PostDraft` | `post_drafts` | Черновики Студии контент-плана для «Моего канала» (`title`, `draftText`, `brief`, `revision`, `targetFormat`, `variantsJson`, `plannedFor`, `status`, `publishedPostId`) |
 | `PostDraftReference` | `post_draft_references` | M:N связь `PostDraft` с `0..5` референсными постами; unique `(draftId, postId)` |
 | `Channel` | `channels` | Общий пул Telegram-каналов: идентификаторы, тип, ниша, статус и ошибки сбора |
 | `Snapshot` | `snapshots` | История численности аудитории |

@@ -67,6 +67,8 @@ export function PostStudioModal() {
   const isOpen = studioSession !== null;
 
   const [draftId, setDraftId] = useState<number | null>(null);
+  const [revision, setRevision] = useState<number | null>(null);
+  const savedReferences = useRef<number[]>([]);
   const [title, setTitle] = useState('');
   const [topic, setTopic] = useState('');
   const [angle, setAngle] = useState('');
@@ -100,6 +102,11 @@ export function PostStudioModal() {
   const [linkInputOpen, setLinkInputOpen] = useState(false);
   const [linkUrlInput, setLinkUrlInput] = useState('https://');
 
+  const errorRef = useRef<HTMLParagraphElement>(null);
+  useEffect(() => {
+    if (error) errorRef.current?.focus();
+  }, [error]);
+
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
 
   useEffect(() => {
@@ -116,14 +123,16 @@ export function PostStudioModal() {
       const d = studioSession.draft;
       setDraftId(d.id);
       setTitle(d.title ?? '');
-      setTopic('');
-      setAngle('');
+      setTopic(d.brief.topic ?? '');
+      setAngle(d.brief.angle ?? '');
+      setRevision(d.revision);
       setDraftText(d.draftText ?? '');
       setStatus(d.status);
       setTargetFormat(d.targetFormat);
       setPlannedForLocal(toDatetimeLocalValue(d.plannedFor));
       setNote(d.note ?? '');
-      setReferencePostIds(d.references.map(r => r.postId));
+      savedReferences.current = d.references.map(r => r.postId);
+      setReferencePostIds(savedReferences.current);
       setReferenceDetails(
         d.references.map(r => ({
           id: r.postId,
@@ -136,6 +145,7 @@ export function PostStudioModal() {
     } else {
       const refs = studioSession.referencePostIds ?? [];
       setDraftId(null);
+      setRevision(null);
       setTitle(studioSession.initialTitle ?? '');
       setTopic(studioSession.initialTopic ?? '');
       setAngle('');
@@ -408,7 +418,9 @@ export function PostStudioModal() {
         targetFormat,
         plannedFor: plannedIso,
         note: note.trim() || null,
-        referencePostIds,
+        brief: { topic, angle },
+        ...(draftId !== null ? { expectedRevision: revision } : {}),
+        ...(draftId === null || referencePostIds !== savedReferences.current ? { referencePostIds } : {}),
         ...(variants ? { variants } : {}),
         ...(draftId === null && sourceAnalysisId ? { sourceAnalysisId } : {}),
       };
@@ -429,6 +441,8 @@ export function PostStudioModal() {
       }
 
       setDraftId(data.draft.id);
+      setRevision(data.draft.revision);
+      savedReferences.current = referencePostIds;
       setSaveNotice('Черновик сохранён в контент-план');
       if (typeof window !== 'undefined') {
         window.dispatchEvent(new CustomEvent('tgmon:draft-saved', { detail: data.draft }));
@@ -1057,7 +1071,7 @@ export function PostStudioModal() {
                 </p>
               )}
               {error && (
-                <p role="alert" className="rounded-lg border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-300">
+                <p role="alert" ref={errorRef} tabIndex={-1} className="rounded-lg border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-300">
                   <span>{error}</span>
                   {(previewErrorCode === 'telegram_not_linked' ||
                     previewErrorCode === 'non_private_chat') && (

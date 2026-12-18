@@ -14,7 +14,8 @@ import {
   MAX_DRAFT_NOTE_LENGTH,
   MAX_DRAFT_TEXT_LENGTH,
   MAX_DRAFT_TITLE_LENGTH,
-  POST_DRAFT_INCLUDE,
+  parseDraftBrief,
+  postDraftInclude,
   isValidTargetFormat,
   normalizeDraftVariantsInput,
   parsePlannedForDate,
@@ -68,7 +69,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
         ...(rawStatus !== null ? { status: rawStatus } : {}),
       },
       orderBy: [{ updatedAt: 'desc' }, { id: 'desc' }],
-      include: POST_DRAFT_INCLUDE,
+      include: postDraftInclude(auth.userId, nicheId),
     });
 
     const now = new Date();
@@ -131,6 +132,9 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
   } catch {
     return NextResponse.json({ error: 'Некорректный JSON' }, { status: 400 });
   }
+
+  const brief = parseDraftBrief(body.brief);
+  if (!brief.valid) return NextResponse.json({ error: brief.error }, { status: 400 });
 
   let title: string | null = null;
   if (body.title !== undefined && body.title !== null) {
@@ -268,11 +272,20 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
       targetChannelId = myChannel?.id ?? null;
     }
 
+    if (sourceAnalysisId !== null) {
+      const analysis = await prisma.aiReport.findFirst({
+        where: { id: sourceAnalysisId, type: 'post_analysis', userId: auth.userId, nicheId: nicheCtx.nicheId },
+        select: { id: true },
+      });
+      if (!analysis) return NextResponse.json({ error: 'Разбор не найден' }, { status: 404 });
+    }
+
     const created = await prisma.postDraft.create({
       data: {
         userId: auth.userId,
         nicheId: nicheCtx.nicheId,
         targetChannelId,
+        brief: brief.value,
         title,
         draftText,
         status,
@@ -291,7 +304,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
               }
             : undefined,
       },
-      include: POST_DRAFT_INCLUDE,
+      include: postDraftInclude(auth.userId, nicheCtx.nicheId),
     });
 
     metricsCache.invalidate();

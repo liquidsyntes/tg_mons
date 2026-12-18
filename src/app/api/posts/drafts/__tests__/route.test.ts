@@ -3,6 +3,7 @@ import { NextRequest } from 'next/server';
 
 const mockVerifyBearerToken = vi.hoisted(() => vi.fn());
 const mockFindManyDrafts = vi.hoisted(() => vi.fn());
+const mockFindAnalysis = vi.hoisted(() => vi.fn());
 const mockCreateDraft = vi.hoisted(() => vi.fn());
 const mockFindManyPosts = vi.hoisted(() => vi.fn());
 const mockFindFirstSnapshot = vi.hoisted(() => vi.fn());
@@ -45,6 +46,7 @@ vi.mock('@/lib/my-channel-voice', () => ({
 
 vi.mock('@/lib/prisma', () => ({
   prisma: {
+    aiReport: { findFirst: mockFindAnalysis },
     postDraft: {
       findMany: mockFindManyDrafts,
       create: mockCreateDraft,
@@ -67,6 +69,8 @@ import { GET, POST } from '../route';
 function makeDraftRow(overrides: Record<string, unknown> = {}) {
   return {
     id: 11,
+    revision: 1,
+    brief: {},
     userId: 5,
     targetChannelId: 3,
     targetChannel: { id: 3, title: 'Мой канал', username: 'mych' },
@@ -163,6 +167,7 @@ describe('/api/posts/drafts', () => {
     expect(mockLoadMyChannelVoiceProfile).toHaveBeenCalledWith(5, expect.any(Date), undefined, 1);
     const data = await res.json();
     expect(data.drafts).toHaveLength(1);
+    expect(data.drafts[0]).toMatchObject({ revision: 1, brief: {} });
     expect(data.drafts[0].variants).toEqual({ hooks: ['Хук 1'], ctas: ['CTA 1'] });
     expect(data.drafts[0].references[0].post.messageId).toBe('901');
 
@@ -201,6 +206,40 @@ describe('/api/posts/drafts', () => {
       }),
     );
   });
+
+  function create(body: unknown) {
+    return POST(new NextRequest('http://localhost/api/posts/drafts', {
+      method: 'POST', body: JSON.stringify(body),
+    }));
+  }
+
+  it('accepts a full brief at the limits and checks the analysis owner and niche', async () => {
+    const brief = {
+      topic: 'x'.repeat(600), goal: 'x'.repeat(600), audience: 'x'.repeat(600),
+      angle: 'x'.repeat(300), thesis: 'x'.repeat(1000), tone: 'x'.repeat(300),
+      desiredLength: 'x'.repeat(100), requiredFacts: 'x'.repeat(2000),
+      constraints: 'x'.repeat(1000), additionalInstructions: 'x'.repeat(1000),
+    };
+    mockFindAnalysis.mockResolvedValueOnce(null).mockResolvedValueOnce({ id: 23 });
+    expect((await create({ brief, sourceAnalysisId: 23 })).status).toBe(404);
+    expect(mockFindAnalysis.mock.calls[0][0].where).toEqual({ id: 23, type: 'post_analysis', userId: 5, nicheId: 1 });
+    expect(mockCreateDraft).not.toHaveBeenCalled();
+    mockCreateDraft.mockResolvedValue(makeDraftRow({ brief, sourceAnalysisId: 23 }));
+    const res = await create({ brief, sourceAnalysisId: 23 });
+    expect(res.status).toBe(201);
+    expect(mockCreateDraft.mock.calls[0][0].data).toMatchObject({ brief, sourceAnalysisId: 23 });
+    expect((await res.json()).draft).toMatchObject({ brief, revision: 1 });
+    for (const [key, value] of Object.entries(brief)) {
+      expect((await create({ brief: { [key]: value + 'x' } })).status).toBe(400);
+    }
+  });
+
+  it.each(['text', [], { topic: false }, { angle: [] }, { targetFormat: 'media' }, { constructor: 'x' }].map(brief => ({ brief })))(
+    'rejects invalid brief %j', async ({ brief }) => {
+      expect((await create({ brief })).status).toBe(400);
+      expect(mockCreateDraft).not.toHaveBeenCalled();
+    },
+  );
 
   it('POST rejects >5 referencePostIds with 400', async () => {
     const req = new NextRequest('http://localhost/api/posts/drafts', {

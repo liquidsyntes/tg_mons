@@ -4,6 +4,7 @@ import { normalizeContentPlanStatus } from './metrics/content-plan';
 import { PERFORMANCE_HOURS, selectPerformanceSample } from './metrics/publication-performance';
 import type { PublicationResult } from './publication-results';
 import type {
+  PostDraftBrief,
   PostDraftItem,
   PostDraftTargetFormat,
   PostDraftVariants,
@@ -14,7 +15,49 @@ export const MAX_DRAFT_TEXT_LENGTH = 8000;
 export const MAX_DRAFT_NOTE_LENGTH = 500;
 export const MAX_DRAFT_REFERENCES = 5;
 
-export const POST_DRAFT_INCLUDE = {
+const BRIEF_LIMITS: Record<keyof PostDraftBrief, number> = {
+  topic: 600, goal: 600, audience: 600, thesis: 1000, angle: 300, tone: 300,
+  desiredLength: 100, requiredFacts: 2000, constraints: 1000, additionalInstructions: 1000,
+};
+
+function isBriefField(key: string): key is keyof PostDraftBrief {
+  return Object.hasOwn(BRIEF_LIMITS, key);
+}
+
+export function parseDraftBrief(
+  raw: unknown,
+  current: PostDraftBrief = {},
+): { valid: true; value: PostDraftBrief } | { valid: false; error: string } {
+  if (raw === null || raw === undefined) return { valid: true, value: {} };
+  if (typeof raw !== 'object' || Array.isArray(raw)) {
+    return { valid: false, error: 'Некорректный формат брифа' };
+  }
+  const value = { ...current };
+  const entries: [string, unknown][] = Object.entries(raw);
+  for (const [key, field] of entries) {
+    if (!isBriefField(key) || (field !== null && typeof field !== 'string')) {
+      return { valid: false, error: 'Некорректное поле брифа' };
+    }
+    const text = field?.trim();
+    if (!text) {
+      delete value[key];
+      continue;
+    }
+    if (text.length > BRIEF_LIMITS[key] || text.includes('\0')) {
+      return { valid: false, error: `Недопустимое значение ${key}. Лимит: ${BRIEF_LIMITS[key]} символов` };
+    }
+    value[key] = text;
+  }
+  return { valid: true, value };
+}
+
+export function readDraftBrief(raw: Prisma.JsonValue): PostDraftBrief {
+  const brief = parseDraftBrief(raw);
+  if (!brief.valid) throw new Error('Повреждён бриф черновика');
+  return brief.value;
+}
+
+const POST_DRAFT_INCLUDE = {
   targetChannel: {
     select: {
       id: true,
@@ -47,17 +90,32 @@ export const POST_DRAFT_INCLUDE = {
   },
 } satisfies Prisma.PostDraftInclude;
 
+export function postDraftInclude(userId: number, nicheId: number) {
+  return {
+    ...POST_DRAFT_INCLUDE,
+    references: {
+      ...POST_DRAFT_INCLUDE.references,
+      where: {
+        post: {
+          deletedAt: null,
+          channel: { isActive: true, userChannels: { some: { userId, nicheId, isActive: true } } },
+        },
+      },
+    },
+  } satisfies Prisma.PostDraftInclude;
+}
+
 export type PostDraftRecord = Prisma.PostDraftGetPayload<{
   include: typeof POST_DRAFT_INCLUDE;
 }>;
 
 export function parsePositiveIntId(raw: unknown): number | null {
   if (typeof raw === 'number') {
-    return Number.isSafeInteger(raw) && raw > 0 ? raw : null;
+    return Number.isSafeInteger(raw) && raw > 0 && raw <= 2147483647 ? raw : null;
   }
   if (typeof raw === 'string' && /^[1-9]\d*$/.test(raw.trim())) {
     const parsed = Number(raw.trim());
-    return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : null;
+    return parsePositiveIntId(parsed);
   }
   return null;
 }
@@ -175,10 +233,11 @@ export async function verifyReferencePostsAccess(
   userId: number,
   postIds: number[],
   nicheId: number | null = null,
+  db: Prisma.TransactionClient = prisma,
 ): Promise<{ ok: true } | { ok: false; status: 403 | 404; error: string }> {
   if (postIds.length === 0) return { ok: true };
 
-  const posts = await prisma.post.findMany({
+  const posts = await db.post.findMany({
     where: {
       id: { in: postIds },
       deletedAt: null,
@@ -199,7 +258,7 @@ export async function verifyReferencePostsAccess(
   }
 
   const channelIds = [...new Set(posts.map(p => p.channelId))];
-  const subscriptions = await prisma.userChannel.findMany({
+  const subscriptions = await db.userChannel.findMany({
     where: {
       userId,
       ...(nicheId !== null ? { nicheId } : {}),
@@ -280,6 +339,8 @@ export function serializePostDraft(
 ): PostDraftItem {
   return {
     id: row.id,
+    brief: readDraftBrief(row.brief),
+    revision: row.revision,
     userId: row.userId,
     ...(typeof row.nicheId === 'number' ? { nicheId: row.nicheId } : {}),
     targetChannelId: row.targetChannelId,

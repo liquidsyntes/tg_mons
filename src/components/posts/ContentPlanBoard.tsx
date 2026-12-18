@@ -33,6 +33,7 @@ import { PublicationCoverage } from './PublicationCoverage';
 import { PublicationResultCard } from './PublicationResultCard';
 
 export interface ContentPlanBoardPatchPayload {
+  expectedRevision: number;
   publishedPostId?: number | null;
   status?: ContentPlanStatus;
   plannedFor?: string | null;
@@ -47,7 +48,7 @@ export interface ContentPlanBoardProps {
   recommendations: ContentPlanRecommendations | null;
   recommendationsLoading?: boolean;
   voiceProfile?: MyChannelVoiceSummary | null;
-  onUpdateDraft: (draftId: number, patch: ContentPlanBoardPatchPayload) => Promise<void>;
+  onUpdateDraft: (draftId: number, patch: ContentPlanBoardPatchPayload) => Promise<number>;
   onDeleteDraft: (draftId: number) => Promise<void>;
   onOpenStudio: (draft: PostDraftItem) => void;
   onCreateFromScratch: () => void;
@@ -70,41 +71,40 @@ export function ContentPlanBoard({
   onOpenStudio,
   onCreateFromScratch,
 }: ContentPlanBoardProps) {
-  const [textByDraftId, setTextByDraftId] = useState<Record<number, string>>({});
+  const [edits, setEdits] = useState<Record<number, { text: string; revision: number }>>({});
   const [savingDraftId, setSavingDraftId] = useState<number | null>(null);
   const [previewingDraftId, setPreviewingDraftId] = useState<number | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [previewNotice, setPreviewNotice] = useState<string | null>(null);
-  const prevServerTextRef = useRef<Record<number, string>>({});
 
+  const errorRef = useRef<HTMLParagraphElement>(null);
   useEffect(() => {
-    setTextByDraftId(prev => {
-      const next: Record<number, string> = {};
-      const nextServerMap: Record<number, string> = {};
-      for (const draft of drafts) {
-        const serverText = draft.draftText ?? '';
-        nextServerMap[draft.id] = serverText;
-        const prevServer = prevServerTextRef.current[draft.id];
-        next[draft.id] = !(draft.id in prev) || prevServer !== serverText ? serverText : prev[draft.id];
-      }
-      prevServerTextRef.current = nextServerMap;
-      return next;
-    });
-  }, [drafts]);
+    if (actionError) errorRef.current?.focus();
+  }, [actionError]);
 
   const columns = useMemo(() => groupSavedPostsByStatus(drafts), [drafts]);
   const bestAvailableSlot = recommendations?.slots[0] ?? null;
   const guidance = recommendations?.formatGuidance ?? null;
 
   async function runDraftUpdate(
-    draftId: number,
-    patch: ContentPlanBoardPatchPayload,
+    draft: PostDraftItem,
+    patch: Omit<ContentPlanBoardPatchPayload, 'expectedRevision'>,
     propagate = false,
   ) {
+    const draftId = draft.id;
+    const expectedRevision = edits[draftId]?.revision ?? draft.revision;
     setSavingDraftId(draftId);
     setActionError(null);
     try {
-      await onUpdateDraft(draftId, patch);
+      const revision = await onUpdateDraft(draftId, { ...patch, expectedRevision });
+      setEdits(current => {
+        const edit = current[draftId];
+        if (!edit || edit.revision !== expectedRevision) return current;
+        const next = { ...current };
+        if (edit.text === patch.draftText) delete next[draftId];
+        else next[draftId] = { ...edit, revision };
+        return next;
+      });
     } catch (error) {
       setActionError(
         error instanceof Error ? error.message : 'Не удалось обновить черновик контент-плана',
@@ -220,6 +220,8 @@ export function ContentPlanBoard({
       {actionError && (
         <p
           role="alert"
+          ref={errorRef}
+          tabIndex={-1}
           className="rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-300"
         >
           {actionError}
@@ -249,7 +251,7 @@ export function ContentPlanBoard({
           </button>
         </div>
       ) : (
-        <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-4">
           {ALL_CONTENT_PLAN_STATUSES.map(status => {
             const columnDrafts = columns[status];
             return (
@@ -275,7 +277,7 @@ export function ContentPlanBoard({
                   <div className="space-y-3">
                     {columnDrafts.map(draft => {
                       const currentStatus = normalizeContentPlanStatus(draft.status);
-                      const textValue = textByDraftId[draft.id] ?? draft.draftText ?? '';
+                      const textValue = edits[draft.id]?.text ?? draft.draftText ?? '';
                       const isDirtyDraft = textValue.trim() !== (draft.draftText ?? '').trim();
                       const plannedLabel = formatPlannedSlotDateTime(draft.plannedFor);
                       const isBusy = savingDraftId === draft.id;
@@ -290,7 +292,7 @@ export function ContentPlanBoard({
                           <PublicationResultCard
                             result={draft.publicationResult}
                             disabled={isBusy}
-                            onLink={id => runDraftUpdate(draft.id, { publishedPostId: id }, true)}
+                            onLink={id => runDraftUpdate(draft, { publishedPostId: id }, true)}
                           />
 
                           <div className="flex items-start justify-between gap-2">
@@ -370,7 +372,7 @@ export function ContentPlanBoard({
                                   type="button"
                                   disabled={isBusy}
                                   onClick={() =>
-                                    void runDraftUpdate(draft.id, { draftText: textValue })
+                                    void runDraftUpdate(draft, { draftText: textValue })
                                   }
                                   className="inline-flex items-center gap-1 rounded-lg bg-accent px-2 py-0.5 text-[11px] font-semibold text-slate-950 hover:opacity-90 disabled:opacity-50"
                                 >
@@ -384,12 +386,15 @@ export function ContentPlanBoard({
                               maxLength={8000}
                               aria-label="Текст черновика"
                               value={textValue}
-                              onChange={event =>
-                                setTextByDraftId(current => ({
-                                  ...current,
-                                  [draft.id]: event.target.value,
-                                }))
-                              }
+                              onChange={event => {
+                                const text = event.target.value;
+                                setEdits(current => {
+                                  const next = { ...current };
+                                  if (text === draft.draftText && !isBusy) delete next[draft.id];
+                                  else next[draft.id] = { text, revision: current[draft.id]?.revision ?? draft.revision };
+                                  return next;
+                                });
+                              }}
                               placeholder="Нажмите «Открыть в Студии» или введите текст..."
                               className="w-full rounded-lg border border-border bg-slate-900 px-2 py-1.5 text-xs text-white placeholder:text-slate-500 focus:border-accent focus:outline-none"
                             />
@@ -405,7 +410,7 @@ export function ContentPlanBoard({
                                 <button
                                   type="button"
                                   disabled={isBusy}
-                                  onClick={() => void runDraftUpdate(draft.id, { plannedFor: null })}
+                                  onClick={() => void runDraftUpdate(draft, { plannedFor: null })}
                                   title="Сбросить слот"
                                   aria-label="Сбросить слот"
                                   className="text-emerald-300 hover:text-white disabled:opacity-50"
@@ -420,7 +425,7 @@ export function ContentPlanBoard({
                                   type="button"
                                   disabled={isBusy}
                                   onClick={() =>
-                                    void runDraftUpdate(draft.id, {
+                                    void runDraftUpdate(draft, {
                                       plannedFor: bestAvailableSlot.dateTime,
                                     })
                                   }
@@ -461,7 +466,7 @@ export function ContentPlanBoard({
                                   disabled={isBusy}
                                   value={currentStatus}
                                   onChange={event =>
-                                    void runDraftUpdate(draft.id, {
+                                    void runDraftUpdate(draft, {
                                       status: event.target.value as ContentPlanStatus,
                                     })
                                   }

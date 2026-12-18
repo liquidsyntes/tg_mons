@@ -1,5 +1,6 @@
 /** @vitest-environment jsdom */
 import React from 'react';
+import type { StudioSessionState } from '../PostSelectionContext';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 
@@ -7,12 +8,7 @@ const mockAiRequest = vi.hoisted(() => vi.fn());
 const mockDownloadMarkdown = vi.hoisted(() => vi.fn());
 const mockCloseStudio = vi.hoisted(() => vi.fn());
 const mockSelectionState = vi.hoisted(() => ({
-  studioSession: null as {
-    referencePostIds?: number[];
-    initialTitle?: string;
-    initialDraftText?: string;
-    initialTopic?: string;
-  } | null,
+  studioSession: null as StudioSessionState | null,
   selectedPosts: [] as Array<{
     id: number;
     channelId: number;
@@ -191,6 +187,38 @@ describe('PostStudioModal', () => {
     } finally {
       window.removeEventListener('tgmon:draft-saved', listener);
     }
+  });
+
+  it('opens the saved brief and keeps edits on conflict using the last successful revision', async () => {
+    const draft = {
+      id: 4, revision: 2, brief: { topic: 'Тема', angle: 'Кейс', goal: 'Цель' }, userId: 1,
+      targetChannelId: null, targetChannelTitle: null, targetChannelUsername: null,
+      title: null, draftText: 'Текст', status: 'idea', plannedFor: null, note: null,
+      targetFormat: 'text', variants: null, sourceAnalysisId: null, publishedPostId: null,
+      publicationLinkedAt: null, createdAt: '', updatedAt: '', references: [],
+    } satisfies NonNullable<StudioSessionState['draft']>;
+    mockSelectionState.studioSession = { draft };
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(Response.json({}))
+      .mockResolvedValueOnce(Response.json({ draft: { ...draft, revision: 3 } }))
+      .mockResolvedValueOnce(Response.json({ error: 'Конфликт редакций' }, { status: 409 }));
+    vi.stubGlobal('fetch', fetchMock);
+    render(<PostStudioModal />);
+    expect(screen.getByDisplayValue('Тема')).toBeDefined();
+    fireEvent.change(screen.getByDisplayValue('Кейс'), { target: { value: 'Интервью' } });
+    const save = screen.getByRole('button', { name: 'Сохранить изменения' });
+    fireEvent.click(save);
+    await screen.findByText('Черновик сохранён в контент-план');
+    expect(JSON.parse(fetchMock.mock.calls[1][1].body)).toMatchObject({
+      expectedRevision: 2, brief: { topic: 'Тема', angle: 'Интервью' },
+    });
+    fireEvent.change(screen.getByLabelText('Текст черновика Telegram'), { target: { value: 'Свой текст' } });
+    fireEvent.click(save);
+    await screen.findByText('Конфликт редакций');
+    expect(JSON.parse(fetchMock.mock.calls[2][1].body)).toMatchObject({ expectedRevision: 3 });
+    expect(screen.getByDisplayValue('Свой текст')).toBeDefined();
+    expect(screen.getByDisplayValue('Интервью')).toBeDefined();
+    expect(mockCloseStudio).not.toHaveBeenCalled();
   });
 
   it('exports draft to Markdown and sends preview to personal Telegram bot or links to settings', async () => {

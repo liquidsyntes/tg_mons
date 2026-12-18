@@ -3,6 +3,7 @@ import { NextRequest } from 'next/server';
 
 const mockVerifyBearerToken = vi.hoisted(() => vi.fn());
 const mockResolveRequestNiche = vi.hoisted(() => vi.fn());
+const mockLockDraft = vi.hoisted(() => vi.fn());
 const mockDraftFindFirst = vi.hoisted(() => vi.fn());
 const mockDraftUpdate = vi.hoisted(() => vi.fn());
 const mockDraftDeleteMany = vi.hoisted(() => vi.fn());
@@ -43,6 +44,8 @@ vi.mock('@/lib/prisma', () => ({
     },
     $transaction: async (fn: (tx: unknown) => Promise<unknown>) =>
       fn({
+        $queryRaw: mockLockDraft,
+        userChannel: { findMany: mockUserChannelFindMany },
         post: {
           findFirst: mockPostFindFirst,
           findMany: mockPostFindMany,
@@ -57,11 +60,13 @@ vi.mock('@/lib/prisma', () => ({
   },
 }));
 
-import { DELETE, PATCH } from '../route';
+import { DELETE, GET, PATCH } from '../route';
 
 function makeUpdatedDraft(overrides: Record<string, unknown> = {}) {
   return {
     id: 15,
+    revision: 2,
+    brief: {},
     userId: 5,
     targetChannelId: 3,
     targetChannel: { id: 3, title: 'Мой канал', username: 'mych' },
@@ -85,9 +90,72 @@ function makeUpdatedDraft(overrides: Record<string, unknown> = {}) {
 describe('/api/posts/drafts/[id]', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mockLockDraft.mockResolvedValue([{ revision: 1, brief: {} }]);
     mockVerifyBearerToken.mockResolvedValue({ authorized: true, userId: 5 });
     mockResolveRequestNiche.mockResolvedValue({ userId: 5, nicheId: 2, niche: { id: 2 } });
     mockLoadDraftPublicationResults.mockResolvedValue(new Map());
+  });
+
+  const params = { params: Promise.resolve({ id: '15' }) };
+  const url = 'http://localhost/api/posts/drafts/15';
+  function patch(body: unknown) {
+    return PATCH(new NextRequest(url, { method: 'PATCH', body: JSON.stringify(body) }), params);
+  }
+
+  it('GET returns only one scoped draft and its publication result', async () => {
+    const row = makeUpdatedDraft({ brief: { topic: 'Тема' } });
+    mockDraftFindFirst.mockResolvedValue(row);
+    const res = await GET(new NextRequest(url), params);
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ draft: expect.objectContaining({ brief: row.brief, revision: 2 }) });
+    expect(mockDraftFindFirst).toHaveBeenCalledWith(expect.objectContaining({
+      where: { id: 15, userId: 5, nicheId: 2 },
+    }));
+    expect(mockLoadDraftPublicationResults).toHaveBeenCalledWith(5, [row], 2);
+  });
+
+  it('GET rejects invalid IDs, master sessions and missing or inaccessible drafts', async () => {
+    const req = new NextRequest(url);
+    expect((await GET(req, { params: Promise.resolve({ id: '2147483648' }) })).status).toBe(400);
+    mockVerifyBearerToken.mockResolvedValueOnce({ authorized: true, userId: null });
+    expect((await GET(req, params)).status).toBe(403);
+    mockResolveRequestNiche.mockResolvedValueOnce({ nicheId: null });
+    expect((await GET(req, params)).status).toBe(404);
+    expect(mockDraftFindFirst).not.toHaveBeenCalled();
+    mockDraftFindFirst.mockResolvedValue(null);
+    expect((await GET(req, params)).status).toBe(404);
+  });
+
+  it.each([null, '1', 0, -1, 1.1, 2147483648])('rejects expectedRevision %j', async expectedRevision => {
+    expect((await patch({ expectedRevision, draftText: 'x' })).status).toBe(400);
+    expect(mockLockDraft).not.toHaveBeenCalled();
+  });
+
+  it('rejects a stale edit before touching references, checkpoints or cache', async () => {
+    const res = await patch({ expectedRevision: 2, referencePostIds: [44], publishedPostId: 123 });
+    expect(res.status).toBe(409);
+    expect(mockPostFindFirst).not.toHaveBeenCalled();
+    expect(mockCheckpointCreateMany).not.toHaveBeenCalled();
+    expect(mockDraftUpdate).not.toHaveBeenCalled();
+    expect(mockCacheInvalidate).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [{ topic: ' Новая ', angle: null, goal: ' ' }, { topic: 'Новая', tone: 'Спокойный' }],
+    [null, {}],
+    [{}, { topic: 'Тема', tone: 'Спокойный', goal: 'Цель', angle: 'Угол' }],
+  ])('merges or clears brief %j and increments revision', async (brief, result) => {
+    mockLockDraft.mockResolvedValue([{ revision: 1, brief: { topic: 'Тема', tone: 'Спокойный', goal: 'Цель', angle: 'Угол' } }]);
+    mockDraftUpdate.mockResolvedValue(makeUpdatedDraft({ brief: result }));
+    const res = await patch({ brief, expectedRevision: 1 });
+    expect(res.status).toBe(200);
+    expect(mockDraftUpdate.mock.calls[0][0].data).toEqual({ brief: result, revision: { increment: 1 } });
+    expect((await res.json()).draft).toMatchObject({ revision: 2, brief: result });
+  });
+
+  it('rejects malformed brief updates without writing', async () => {
+    expect((await patch({ brief: { goal: 10 } })).status).toBe(400);
+    expect(mockDraftUpdate).not.toHaveBeenCalled();
   });
 
   it('PATCH rejects invalid draft ID with 400', async () => {
@@ -101,7 +169,7 @@ describe('/api/posts/drafts/[id]', () => {
   });
 
   it('PATCH returns 404 if draft belongs to another user or does not exist', async () => {
-    mockDraftFindFirst.mockResolvedValue(null);
+    mockLockDraft.mockResolvedValue([]);
     const req = new NextRequest('http://localhost/api/posts/drafts/99', {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
@@ -112,7 +180,6 @@ describe('/api/posts/drafts/[id]', () => {
   });
 
   it('PATCH links publishedPostId, preserves peer checkpoints and sets status to published', async () => {
-    mockDraftFindFirst.mockResolvedValue({ id: 15 });
     mockPostFindFirst.mockResolvedValue({
       id: 700,
       channelId: 3,
@@ -154,7 +221,6 @@ describe('/api/posts/drafts/[id]', () => {
   });
 
   it('PATCH returns 403 when publishedPostId is not in user My Channel', async () => {
-    mockDraftFindFirst.mockResolvedValue({ id: 15 });
     mockPostFindFirst.mockResolvedValue(null);
 
     const req = new NextRequest('http://localhost/api/posts/drafts/15', {
@@ -167,7 +233,6 @@ describe('/api/posts/drafts/[id]', () => {
   });
 
   it('PATCH replaces references when referencePostIds passed', async () => {
-    mockDraftFindFirst.mockResolvedValue({ id: 15 });
     mockPostFindMany.mockResolvedValue([{ id: 42, channelId: 9, channel: { isActive: true } }]);
     mockUserChannelFindMany.mockResolvedValue([{ channelId: 9 }]);
     mockDraftUpdate.mockResolvedValue(makeUpdatedDraft());
