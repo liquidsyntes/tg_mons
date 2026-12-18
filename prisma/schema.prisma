@@ -215,6 +215,7 @@ model PostDraft {
   targetChannel Channel?             @relation("PostDraftTargetChannel", fields: [targetChannelId], references: [id], onDelete: SetNull)
   publishedPost Post?                @relation("DraftPublication", fields: [publishedPostId], references: [id], onDelete: SetNull)
   references    PostDraftReference[]
+  versions      PostDraftVersion[]
 
   @@index([nicheId, status])
   @@index([nicheId, updatedAt])
@@ -222,6 +223,33 @@ model PostDraft {
   @@index([userId, updatedAt])
   @@index([publishedPostId])
   @@map("post_drafts")
+}
+
+enum PostDraftVersionReason {
+  initial
+  manual
+  checkpoint
+  ai_generation
+  ai_edit
+  before_restore
+  restore
+}
+
+model PostDraftVersion {
+  id           Int                    @id @default(autoincrement())
+  draftId      Int                    @map("draft_id")
+  number       Int
+  reason       PostDraftVersionReason
+  title        String?
+  draftText    String                 @map("draft_text")
+  brief        Json
+  targetFormat String                 @map("target_format")
+  createdAt    DateTime               @default(now()) @map("created_at")
+
+  draft PostDraft @relation(fields: [draftId], references: [id], onDelete: Cascade)
+
+  @@unique([draftId, number])
+  @@map("post_draft_versions")
 }
 
 model PostDraftReference {

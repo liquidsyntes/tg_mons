@@ -1149,6 +1149,16 @@ export type PostDraftBrief = Partial<Record<
   string
 >>;
 
+export type DraftSaveReason = 'manual' | 'autosave' | 'ai_generation' | 'ai_edit';
+export type DraftContent = Pick<PostDraftItem, 'title' | 'draftText' | 'brief' | 'targetFormat'>;
+
+export interface DraftVersion extends DraftContent {
+  id: number;
+  number: number;
+  reason: import('@prisma/client').PostDraftVersionReason;
+  createdAt: string;
+}
+
 export interface PostDraftItem {
   brief: PostDraftBrief;
   revision: number;

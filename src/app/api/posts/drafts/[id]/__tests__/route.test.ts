@@ -4,6 +4,8 @@ import { NextRequest } from 'next/server';
 const mockVerifyBearerToken = vi.hoisted(() => vi.fn());
 const mockResolveRequestNiche = vi.hoisted(() => vi.fn());
 const mockLockDraft = vi.hoisted(() => vi.fn());
+const latestVersion = vi.hoisted(() => vi.fn());
+const createVersions = vi.hoisted(() => vi.fn());
 const mockDraftFindFirst = vi.hoisted(() => vi.fn());
 const mockDraftUpdate = vi.hoisted(() => vi.fn());
 const mockDraftDeleteMany = vi.hoisted(() => vi.fn());
@@ -45,6 +47,7 @@ vi.mock('@/lib/prisma', () => ({
     $transaction: async (fn: (tx: unknown) => Promise<unknown>) =>
       fn({
         $queryRaw: mockLockDraft,
+        postDraftVersion: { findFirst: latestVersion, createMany: createVersions },
         userChannel: { findMany: mockUserChannelFindMany },
         post: {
           findFirst: mockPostFindFirst,
@@ -90,7 +93,8 @@ function makeUpdatedDraft(overrides: Record<string, unknown> = {}) {
 describe('/api/posts/drafts/[id]', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    mockLockDraft.mockResolvedValue([{ revision: 1, brief: {} }]);
+    mockLockDraft.mockResolvedValue([makeUpdatedDraft({ revision: 1 })]);
+    latestVersion.mockResolvedValue(null);
     mockVerifyBearerToken.mockResolvedValue({ authorized: true, userId: 5 });
     mockResolveRequestNiche.mockResolvedValue({ userId: 5, nicheId: 2, niche: { id: 2 } });
     mockLoadDraftPublicationResults.mockResolvedValue(new Map());
@@ -145,12 +149,33 @@ describe('/api/posts/drafts/[id]', () => {
     [null, {}],
     [{}, { topic: 'Тема', tone: 'Спокойный', goal: 'Цель', angle: 'Угол' }],
   ])('merges or clears brief %j and increments revision', async (brief, result) => {
-    mockLockDraft.mockResolvedValue([{ revision: 1, brief: { topic: 'Тема', tone: 'Спокойный', goal: 'Цель', angle: 'Угол' } }]);
+    mockLockDraft.mockResolvedValue([makeUpdatedDraft({ revision: 1, brief: { topic: 'Тема', tone: 'Спокойный', goal: 'Цель', angle: 'Угол' } })]);
     mockDraftUpdate.mockResolvedValue(makeUpdatedDraft({ brief: result }));
     const res = await patch({ brief, expectedRevision: 1 });
     expect(res.status).toBe(200);
     expect(mockDraftUpdate.mock.calls[0][0].data).toEqual({ brief: result, revision: { increment: 1 } });
     expect((await res.json()).draft).toMatchObject({ revision: 2, brief: result });
+  });
+
+  it('records the board edit and its original once, without storing publication data', async () => {
+    mockDraftUpdate.mockResolvedValue(makeUpdatedDraft({ draftText: 'B' }));
+    expect((await patch({ expectedRevision: 1, draftText: 'B' })).status).toBe(200);
+    const fields = { draftId: 15, brief: {}, title: 'Обновлено', targetFormat: 'media' };
+    expect(createVersions).toHaveBeenCalledWith({ data: [
+      { ...fields, number: 1, draftText: 'Готовый текст', reason: 'initial' },
+      { ...fields, number: 2, draftText: 'B', reason: 'manual' },
+    ] });
+    latestVersion.mockResolvedValue({ ...fields, number: 2, draftText: 'B' });
+    mockLockDraft.mockResolvedValue([makeUpdatedDraft({ draftText: 'B' })]);
+    await patch({ expectedRevision: 2, draftText: 'B' });
+    expect(createVersions).toHaveBeenCalledTimes(1);
+  });
+
+  it('rejects reserved version reasons and skips snapshots for plan-only edits', async () => {
+    expect((await patch({ versionReason: 'restore' })).status).toBe(400);
+    mockDraftUpdate.mockResolvedValue(makeUpdatedDraft());
+    expect((await patch({ status: 'ready', note: 'Note' })).status).toBe(200);
+    expect(latestVersion).not.toHaveBeenCalled();
   });
 
   it('rejects malformed brief updates without writing', async () => {

@@ -10,6 +10,7 @@ import {
   Download,
   Eye,
   FileCode2,
+  History,
   Link2,
   Loader2,
   Plus,
@@ -35,6 +36,8 @@ import { HelpPopover } from '@/components/help/HelpPopover';
 import type {
   ContentPlanRecommendations,
   ContentPlanStatus,
+  DraftSaveReason,
+  PostDraftBrief,
   MyChannelVoiceSummary,
   PostDraftItem,
   PostDraftTargetFormat,
@@ -44,6 +47,7 @@ import type {
   PostStudioTransformAiResult,
 } from '@/lib/types';
 import { usePostSelection } from './PostSelectionContext';
+import { DraftHistory } from './DraftHistory';
 import { TelegramHtmlPreview } from './TelegramHtmlPreview';
 
 const TRANSFORM_BUTTONS: ReadonlyArray<{ action: PostStudioTransformAction; label: string }> = [
@@ -68,6 +72,8 @@ export function PostStudioModal() {
 
   const [draftId, setDraftId] = useState<number | null>(null);
   const [revision, setRevision] = useState<number | null>(null);
+  const [savedBrief, setSavedBrief] = useState<PostDraftBrief>({});
+  const [versionReason, setVersionReason] = useState<DraftSaveReason>('manual');
   const savedReferences = useRef<number[]>([]);
   const [title, setTitle] = useState('');
   const [topic, setTopic] = useState('');
@@ -87,7 +93,7 @@ export function PostStudioModal() {
   const [voiceProfile, setVoiceProfile] = useState<MyChannelVoiceSummary | null>(null);
   const [recommendations, setRecommendations] = useState<ContentPlanRecommendations | null>(null);
 
-  const [activeTab, setActiveTab] = useState<'editor' | 'preview'>('editor');
+  const [activeTab, setActiveTab] = useState<'editor' | 'preview' | 'history'>('editor');
   const [generatingAi, setGeneratingAi] = useState(false);
   const [transformingAction, setTransformingAction] = useState<PostStudioTransformAction | null>(null);
   const [aiStatusNote, setAiStatusNote] = useState<string | null>(null);
@@ -111,6 +117,8 @@ export function PostStudioModal() {
 
   useEffect(() => {
     if (!studioSession) return;
+    setVersionReason('manual');
+    setSavedBrief(studioSession.draft?.brief ?? {});
     setError(null);
     setPreviewErrorCode(null);
     setSaveNotice(null);
@@ -259,6 +267,7 @@ export function PostStudioModal() {
       if (!title.trim()) {
         setTitle(data.result.title);
       }
+      setVersionReason('ai_generation');
       setDraftText(data.result.draftText);
       setVariants({
         hooks: data.result.hooks,
@@ -304,6 +313,7 @@ export function PostStudioModal() {
       if (!response.ok || !data?.result) {
         throw new Error(data?.error || 'Не удалось выполнить правку');
       }
+      setVersionReason('ai_edit');
       setDraftText(data.result.draftText);
       setVariants(prev => ({
         hooks: data.result?.hooks.length ? data.result.hooks : prev?.hooks ?? [],
@@ -325,6 +335,7 @@ export function PostStudioModal() {
   function applyHook(hookText: string) {
     const cleanHook = hookText.trim();
     if (!cleanHook) return;
+    setVersionReason('ai_edit');
     if (!draftText.trim()) {
       setDraftText(cleanHook);
       return;
@@ -340,6 +351,7 @@ export function PostStudioModal() {
   function appendCta(ctaText: string) {
     const cleanCta = ctaText.trim();
     if (!cleanCta) return;
+    setVersionReason('ai_edit');
     setDraftText(prev => (prev.trim() ? `${prev.trimEnd()}\n\n${cleanCta}` : cleanCta));
   }
 
@@ -419,6 +431,7 @@ export function PostStudioModal() {
         plannedFor: plannedIso,
         note: note.trim() || null,
         brief: { topic, angle },
+        versionReason,
         ...(draftId !== null ? { expectedRevision: revision } : {}),
         ...(draftId === null || referencePostIds !== savedReferences.current ? { referencePostIds } : {}),
         ...(variants ? { variants } : {}),
@@ -442,6 +455,8 @@ export function PostStudioModal() {
 
       setDraftId(data.draft.id);
       setRevision(data.draft.revision);
+      setSavedBrief(data.draft.brief);
+      setVersionReason('manual');
       savedReferences.current = referencePostIds;
       setSaveNotice('Черновик сохранён в контент-план');
       if (typeof window !== 'undefined') {
@@ -452,6 +467,21 @@ export function PostStudioModal() {
     } finally {
       setSaving(false);
     }
+  }
+
+  function applyVersion(draft: PostDraftItem, message: string) {
+    setRevision(draft.revision);
+    setSavedBrief(draft.brief);
+    setTitle(draft.title ?? '');
+    setDraftText(draft.draftText);
+    setTopic(draft.brief.topic ?? '');
+    setAngle(draft.brief.angle ?? '');
+    setTargetFormat(draft.targetFormat);
+    setVersionReason('manual');
+    setActiveTab('editor');
+    setError(null);
+    setAiStatusNote(null);
+    setSaveNotice(message);
   }
 
   async function handleDelete() {
@@ -506,6 +536,7 @@ export function PostStudioModal() {
           </div>
           <button
             type="button"
+            disabled={saving}
             onClick={closeStudio}
             aria-label="Закрыть студию"
             className="rounded-lg border border-border p-1.5 text-slate-400 hover:text-white"
@@ -515,7 +546,7 @@ export function PostStudioModal() {
         </div>
 
         {/* Body: two panes */}
-        <div className="flex-1 overflow-y-auto p-4 sm:p-6">
+        <fieldset disabled={saving} className="min-w-0 flex-1 overflow-y-auto p-4 sm:p-6">
           <div className="grid gap-5 lg:grid-cols-12">
             {/* Left Pane: Context, Voice & AI Generator */}
             <div className="space-y-4 lg:col-span-5">
@@ -709,6 +740,7 @@ export function PostStudioModal() {
                                 type="button"
                                 onClick={() => {
                                   if (alt.title) setTitle(alt.title);
+                                  setVersionReason('ai_generation');
                                   setDraftText(alt.draftText);
                                 }}
                                 className="text-[11px] font-semibold text-accent hover:underline shrink-0"
@@ -783,7 +815,7 @@ export function PostStudioModal() {
 
               {/* Editor / Preview Switch & Formatting Toolbar */}
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="inline-flex rounded-lg border border-border bg-slate-950 p-0.5 text-xs">
+                <div className="inline-flex flex-wrap rounded-lg border border-border bg-slate-950 p-0.5 text-xs">
                   <button
                     type="button"
                     onClick={() => setActiveTab('editor')}
@@ -808,6 +840,17 @@ export function PostStudioModal() {
                     <Eye className="w-3.5 h-3.5" />
                     Превью Telegram
                   </button>
+                  {draftId !== null && (
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab('history')}
+                      aria-pressed={activeTab === 'history'}
+                      className="inline-flex items-center gap-1 rounded px-2.5 py-1 text-slate-300 hover:text-white aria-pressed:bg-slate-800 aria-pressed:text-white"
+                    >
+                      <History className="h-3.5 w-3.5" />
+                      История
+                    </button>
+                  )}
                 </div>
 
                 {activeTab === 'editor' && (
@@ -908,8 +951,17 @@ export function PostStudioModal() {
                 </div>
               )}
 
-              {/* Textarea OR Telegram Preview */}
-              {activeTab === 'editor' ? (
+              {activeTab === 'history' && draftId !== null && revision !== null ? (
+                <DraftHistory
+                  key={draftId}
+                  draftId={draftId}
+                  revision={revision}
+                  current={{ title, draftText, targetFormat, brief: { ...savedBrief, topic, angle } }}
+                  busy={saving || deleting || generatingAi || transformingAction !== null}
+                  onBusy={setSaving}
+                  onSaved={applyVersion}
+                />
+              ) : activeTab === 'editor' ? (
                 <textarea
                   ref={textareaRef}
                   rows={12}
@@ -1087,7 +1139,7 @@ export function PostStudioModal() {
               )}
             </div>
           </div>
-        </div>
+        </fieldset>
 
         {/* Footer */}
         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border px-4 py-3 sm:px-6 bg-slate-950/60">
@@ -1141,6 +1193,7 @@ export function PostStudioModal() {
           <div className="flex items-center gap-2">
             <button
               type="button"
+              disabled={saving}
               onClick={closeStudio}
               className="rounded-xl border border-border px-4 py-1.5 text-xs text-slate-300 hover:text-white"
             >

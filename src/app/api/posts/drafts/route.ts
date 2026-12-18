@@ -1,5 +1,7 @@
+import type { DraftContent } from '@/lib/types';
 import { NextRequest, NextResponse } from 'next/server';
 import { verifyBearerToken } from '@/lib/auth';
+import { draftContent, initialVersion, isDraftSaveReason } from '@/lib/post-draft-versions';
 import { prisma } from '@/lib/prisma';
 import { logger } from '@/lib/logger';
 import { metricsCache } from '@/lib/cache';
@@ -131,6 +133,22 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     body = parsed as Record<string, unknown>;
   } catch {
     return NextResponse.json({ error: 'Некорректный JSON' }, { status: 400 });
+  }
+
+  const { versionReason = 'manual', copyFrom } = body;
+  if (!isDraftSaveReason(versionReason)) {
+    return NextResponse.json({ error: 'Некорректная причина сохранения' }, { status: 400 });
+  }
+  let source: { draftId: number; id: number } | undefined;
+  if (copyFrom !== undefined) {
+    const draftId = copyFrom && typeof copyFrom === 'object' && 'draftId' in copyFrom
+      ? parsePositiveIntId(copyFrom.draftId) : null;
+    const id = copyFrom && typeof copyFrom === 'object' && 'versionId' in copyFrom
+      ? parsePositiveIntId(copyFrom.versionId) : null;
+    if (!draftId || !id || Object.keys(body).length !== 1) {
+      return NextResponse.json({ error: 'Некорректный источник копии' }, { status: 400 });
+    }
+    source = { draftId, id };
   }
 
   const brief = parseDraftBrief(body.brief);
@@ -280,18 +298,24 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
       if (!analysis) return NextResponse.json({ error: 'Разбор не найден' }, { status: 404 });
     }
 
+    let content: DraftContent = { title, draftText, targetFormat, brief: brief.value };
+    if (source) {
+      const version = await prisma.postDraftVersion.findFirst({
+        where: { ...source, draft: { userId: auth.userId, nicheId: nicheCtx.nicheId } },
+      });
+      if (!version) return NextResponse.json({ error: 'Версия не найдена' }, { status: 404 });
+      content = draftContent(version);
+    }
     const created = await prisma.postDraft.create({
       data: {
         userId: auth.userId,
         nicheId: nicheCtx.nicheId,
         targetChannelId,
-        brief: brief.value,
-        title,
-        draftText,
+        ...content,
+        versions: initialVersion(content, versionReason),
         status,
         plannedFor,
         note,
-        targetFormat,
         variantsJson,
         sourceAnalysisId,
         references:

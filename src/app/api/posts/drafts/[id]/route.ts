@@ -1,6 +1,7 @@
 import type { Prisma } from '@prisma/client';
 import { NextRequest, NextResponse } from 'next/server';
-import { verifyBearerToken } from '@/lib/auth';
+import { draftContent, isDraftSaveReason, recordDraftVersions } from '@/lib/post-draft-versions';
+import { draftContext, draftNotFound, lockDraft, parseContentPatch } from './shared';
 import { prisma } from '@/lib/prisma';
 import { logger } from '@/lib/logger';
 import { metricsCache } from '@/lib/cache';
@@ -9,12 +10,7 @@ import { loadDraftPublicationResults } from '@/lib/publication-results';
 import { resolveRequestNiche } from '@/lib/user-niches';
 import {
   MAX_DRAFT_NOTE_LENGTH,
-  MAX_DRAFT_TEXT_LENGTH,
-  MAX_DRAFT_TITLE_LENGTH,
-  parseDraftBrief,
   postDraftInclude,
-  readDraftBrief,
-  isValidTargetFormat,
   normalizeDraftVariantsInput,
   parsePlannedForDate,
   parsePositiveIntId,
@@ -25,31 +21,6 @@ import {
 } from '@/lib/post-drafts';
 
 export const dynamic = 'force-dynamic';
-
-function draftNotFound(): NextResponse {
-  return NextResponse.json({ error: 'Черновик не найден' }, { status: 404 });
-}
-
-async function draftContext(
-  request: NextRequest,
-  params: Promise<{ id: string }>,
-): Promise<NextResponse | { userId: number; draftId: number }> {
-  const auth = await verifyBearerToken(request);
-  if (!auth.authorized) return auth.response;
-  if (auth.userId === null) {
-    return NextResponse.json(
-      { error: 'Черновики студии доступны только для пользовательской учётной записи' },
-      { status: 403 },
-    );
-  }
-
-  const { id } = await params;
-  const draftId = parsePositiveIntId(id);
-  if (draftId === null) {
-    return NextResponse.json({ error: 'Некорректный ID черновика' }, { status: 400 });
-  }
-  return { userId: auth.userId, draftId };
-}
 
 export async function GET(
   request: NextRequest,
@@ -94,7 +65,10 @@ export async function PATCH(
     return NextResponse.json({ error: 'Некорректный JSON' }, { status: 400 });
   }
 
-  const { expectedRevision } = body;
+  const { expectedRevision, versionReason = 'manual' } = body;
+  if (!isDraftSaveReason(versionReason)) {
+    return NextResponse.json({ error: 'Некорректная причина сохранения' }, { status: 400 });
+  }
   if (
     expectedRevision !== undefined &&
     (typeof expectedRevision !== 'number' || parsePositiveIntId(expectedRevision) === null)
@@ -103,34 +77,6 @@ export async function PATCH(
   }
 
   const updateData: Prisma.PostDraftUpdateInput = { revision: { increment: 1 } };
-
-  if (body.title !== undefined) {
-    if (body.title !== null && typeof body.title !== 'string') {
-      return NextResponse.json({ error: 'Некорректный заголовок черновика' }, { status: 400 });
-    }
-    const trimmed = typeof body.title === 'string' ? body.title.trim() : '';
-    if (trimmed.length > MAX_DRAFT_TITLE_LENGTH) {
-      return NextResponse.json(
-        { error: `Заголовок не должен превышать ${MAX_DRAFT_TITLE_LENGTH} символов` },
-        { status: 400 },
-      );
-    }
-    updateData.title = trimmed.length > 0 ? trimmed : null;
-  }
-
-  if (body.draftText !== undefined) {
-    if (body.draftText !== null && typeof body.draftText !== 'string') {
-      return NextResponse.json({ error: 'Некорректный текст черновика' }, { status: 400 });
-    }
-    const text = typeof body.draftText === 'string' ? body.draftText.trim() : '';
-    if (text.length > MAX_DRAFT_TEXT_LENGTH) {
-      return NextResponse.json(
-        { error: `Текст черновика не должен превышать ${MAX_DRAFT_TEXT_LENGTH} символов` },
-        { status: 400 },
-      );
-    }
-    updateData.draftText = text;
-  }
 
   if (body.status !== undefined) {
     if (!isValidContentPlanStatus(body.status)) {
@@ -159,13 +105,6 @@ export async function PATCH(
       );
     }
     updateData.note = trimmedNote.length > 0 ? trimmedNote : null;
-  }
-
-  if (body.targetFormat !== undefined) {
-    if (!isValidTargetFormat(body.targetFormat)) {
-      return NextResponse.json({ error: 'Некорректный формат поста (text | media)' }, { status: 400 });
-    }
-    updateData.targetFormat = body.targetFormat;
   }
 
   if (body.variants !== undefined) {
@@ -199,24 +138,13 @@ export async function PATCH(
     const nicheId = nicheCtx.nicheId;
 
     const updated = await prisma.$transaction(async tx => {
-      // Блокируем до чтения брифа и любых побочных записей, включая legacy PATCH.
-      const [existing] = await tx.$queryRaw<{ revision: number; brief: Prisma.JsonValue }[]>`
-        SELECT revision, brief FROM post_drafts
-        WHERE id = ${draftId} AND user_id = ${userId} AND niche_id = ${nicheId}
-        FOR UPDATE
-      `;
-      if (!existing) return draftNotFound();
-      if (expectedRevision !== undefined && existing.revision !== expectedRevision) {
-        return NextResponse.json({
-          error: 'Черновик уже изменён. Скопируйте свой текст и откройте актуальную версию перед сохранением.',
-        }, { status: 409 });
-      }
+      const scope = { id: draftId, userId, nicheId };
+      const existing = await lockDraft(tx, scope, expectedRevision);
+      if (existing instanceof NextResponse) return existing;
 
-      if (body.brief !== undefined) {
-        const brief = parseDraftBrief(body.brief, readDraftBrief(existing.brief));
-        if (!brief.valid) return NextResponse.json({ error: brief.error }, { status: 400 });
-        updateData.brief = brief.value;
-      }
+      const content = parseContentPatch(body, existing.brief);
+      if (content instanceof NextResponse) return content;
+      Object.assign(updateData, content);
 
       if (nextReferenceIds !== null) {
         const refAccess = await verifyReferencePostsAccess(userId, nextReferenceIds, nicheId, tx);
@@ -253,11 +181,15 @@ export async function PATCH(
         };
       }
 
-      return tx.postDraft.update({
-        where: { id: draftId, userId, nicheId },
+      const draft = await tx.postDraft.update({
+        where: scope,
         data: updateData,
         include: postDraftInclude(userId, nicheId),
       });
+      if (Object.keys(content).length) {
+        await recordDraftVersions(tx, draftId, draftContent(existing), draftContent(draft), versionReason);
+      }
+      return draft;
     });
 
     if (updated instanceof NextResponse) return updated;

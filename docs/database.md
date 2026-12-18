@@ -41,6 +41,7 @@ erDiagram
     Post ||--o{ PostPerformanceCheckpoint : "контрольные точки"
     Post |o--o{ UserSavedPost : "фактическая публикация SetNull"
     Post |o--o{ PostDraft : "фактическая публикация SetNull"
+    PostDraft ||--o{ PostDraftVersion : "история версий (Cascade)"
     PostDraft ||--o{ PostDraftReference : "референсы черновика (Cascade)"
     Post ||--o{ PostDraftReference : "упомянут как референс (Cascade)"
     User ||--o{ PostDraft : "черновики студии (Cascade)"
@@ -531,11 +532,13 @@ erDiagram
 | `createdAt` | `DateTime` | `created_at` | Нет | `now()` | Время создания черновика |
 | `updatedAt` | `DateTime` | `updated_at` | Нет | `now()` / `@updatedAt` | Время последнего обновления черновика |
 
+- **Таблица `PostDraftVersion` (`post_draft_versions`)** хранит до 50 снимков на черновик. Поля: `id` (PK), `draftId` (`draft_id`, FK Cascade), `number` (с 1), `createdAt` (`created_at`), `reason` (enum `PostDraftVersionReason`), `title` (nullable), `draftText` (`draft_text`, Telegram HTML), `brief` (JSONB) и `targetFormat` (`target_format`). Доступ определяется через родительский `PostDraft`. Данные каналов, чатов, референсов и замеров в снимок не входят.
+- Уникальный B-tree `@@unique([draftId, number])` обслуживает и чтение истории по убыванию номера. После блокировки строки `post_drafts` проверяется `revision`, новый номер вычисляется от последнего снимка. Номера сохраняются при удалении старых снимков. Одна запись может добавить несколько версий либо ни одной. Для старых карточек история начинается перед первой заменой без массового заполнения. См. [контракт истории](api-reference.md#история-черновика).
 - **Таблица `PostDraftReference` (`post_draft_references`)**: `id` (PK), `draftId` (`draft_id`, `onDelete: Cascade`), `postId` (`post_id`, `onDelete: Cascade`, связь `DraftReference`), `position` (`Int`, default `0`), `createdAt` (`created_at`).
 - **Индексы и ограничения:**
   - `PostDraft`: `@@index([nicheId, status])`, `@@index([nicheId, updatedAt])`, `@@index([userId, status])`, `@@index([userId, updatedAt])`, `@@index([publishedPostId])`;
   - `PostDraftReference`: `@@unique([draftId, postId])`, `@@index([postId])`.
-- **Связи `PostDraft`:** `userNiche` (`Cascade`), `user` (`Cascade`), `targetChannel` (`Channel?`, `SetNull`), `publishedPost` (`Post?`, `SetNull`), `references` (`PostDraftReference[]`, `Cascade`).
+- **Связи `PostDraft`:** `userNiche` (`Cascade`), `user` (`Cascade`), `targetChannel` (`Channel?`, `SetNull`), `publishedPost` (`Post?`, `SetNull`), `references` (`PostDraftReference[]`, `Cascade`), `versions` (`PostDraftVersion[]`, `Cascade`).
 
 ---
 
@@ -793,6 +796,7 @@ flowchart TD
     DelPost -.->|"onDelete: SetNull"| P3["ad_placements (post_id -> NULL), user_saved_posts / post_drafts (published_post_id -> NULL)"]
 
     DelUser["DELETE User"] --> U1["user_channels, ai_reports, alert_rules, user_dismissed_events, user_saved_posts, post_drafts, ad_placements"]
+    DelDraft["DELETE PostDraft"] --> D1["post_draft_versions, post_draft_references"]
     DelUser --> U2["invite_codes (createdBy -> Cascade, usedBy -> SetNull)"]
 
     DelEvent["DELETE Event (или слияние дублей)"] --> E1["event_mentions, user_dismissed_events"]
@@ -820,7 +824,9 @@ flowchart TD
 ## Миграции и версионирование схемы
 
 Файлы миграций расположены в каталоге `prisma/migrations/`.
-- На **10 декабря 2026 года** в проекте **40 миграций**. Последние миграции в порядке от новых к более ранним:
+- На **18 декабря 2026 года** в проекте **42 миграции**. Последние миграции в порядке от новых к более ранним:
+  - `20261218162000_post_draft_versions` добавляет таблицу версий, enum причин, индекс и каскадную связь с черновиком.
+  - `20261218110000_draft_brief_revision` добавляет бриф и номер рабочей редакции черновика.
   - `20261210210000_index_mentions` добавляет индексы `mentions(source_post_id)` и `mentions(target_tg_id, created_at)`. PostgreSQL может блокировать запись в `mentions` на время построения индексов.
   - `20261204080000_multi_niche_workspaces` добавляет рабочие пространства ниш.
   - `20261202213000_post_drafts` - таблицы `post_drafts` и `post_draft_references` для Студии автора (с переносом активных карточек контент-плана из `user_saved_posts`);

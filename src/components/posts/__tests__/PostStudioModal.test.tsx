@@ -184,6 +184,7 @@ describe('PostStudioModal', () => {
         expect(screen.getByText('Черновик сохранён в контент-план')).toBeDefined(),
       );
       expect(savedEvents).toHaveLength(1);
+      expect(JSON.parse(fetchMock.mock.calls.at(-1)?.[1].body).versionReason).toBe('ai_edit');
     } finally {
       window.removeEventListener('tgmon:draft-saved', listener);
     }
@@ -219,6 +220,85 @@ describe('PostStudioModal', () => {
     expect(screen.getByDisplayValue('Свой текст')).toBeDefined();
     expect(screen.getByDisplayValue('Интервью')).toBeDefined();
     expect(mockCloseStudio).not.toHaveBeenCalled();
+  });
+
+  it('loads history on demand, compares safely, copies and restores without losing local input on conflict', async () => {
+    const draft = {
+      id: 4, revision: 2, brief: { topic: 'Тема', goal: 'Цель' }, userId: 1,
+      targetChannelId: null, targetChannelTitle: null, targetChannelUsername: null,
+      title: 'B', draftText: 'B', status: 'ready', plannedFor: null, note: 'Заметка',
+      targetFormat: 'text', variants: null, sourceAnalysisId: null, publishedPostId: null,
+      publicationLinkedAt: null, createdAt: '', updatedAt: '', references: [],
+    } satisfies NonNullable<StudioSessionState['draft']>;
+    mockSelectionState.studioSession = { draft };
+    const version = {
+      id: 8, number: 1, createdAt: '2026-12-01T10:00:00Z', reason: 'initial',
+      title: 'A', brief: { topic: 'Было' }, targetFormat: 'media',
+      draftText: '<b>A</b><a href="javascript:alert(1)">ссылка</a>',
+    };
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(Response.json({}))
+      .mockResolvedValueOnce(Response.json({ limit: 50, revision: 2, versions: [version] }))
+      .mockResolvedValueOnce(Response.json({ draft: { ...draft, id: 9 } }))
+      .mockResolvedValueOnce(Response.json({ error: 'Конфликт редакций' }, { status: 409 }))
+      .mockResolvedValueOnce(Response.json({ draft: {
+        ...draft, draftText: version.draftText, title: 'A', brief: version.brief, revision: 3,
+      } }));
+    vi.stubGlobal('fetch', fetchMock);
+    const confirm = vi.fn().mockReturnValueOnce(false).mockReturnValue(true);
+    vi.stubGlobal('confirm', confirm);
+    render(<PostStudioModal />);
+    fireEvent.change(screen.getByLabelText('Текст черновика Telegram'), { target: { value: 'Локальный B' } });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByText('История'));
+    expect(screen.getByText(/Загружаем историю/)).toBeDefined();
+    await screen.findByText(/Хранятся последние 50 версий/);
+    expect(screen.getByLabelText('Версия для сравнения').textContent).toContain('Исходная версия');
+    const previews = screen.getAllByLabelText('Превью текста Telegram');
+    expect(previews[0].textContent).toBe('Локальный B');
+    expect(previews[1].querySelector('strong')?.textContent).toBe('A');
+    expect(previews[1].querySelector('a')).toBeNull();
+    const restore = screen.getByText('Восстановить версию');
+    fireEvent.click(restore);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    fireEvent.click(screen.getByText('Создать копию как идею'));
+    await screen.findByText(/Копия добавлена/);
+    expect(JSON.parse(fetchMock.mock.calls[2][1].body)).toEqual({ copyFrom: { draftId: 4, versionId: 8 } });
+    fireEvent.click(restore);
+    await screen.findByText('Конфликт редакций');
+    expect(fetchMock.mock.calls[3][0]).toBe('/api/posts/drafts/4/versions/8/restore');
+    expect(JSON.parse(fetchMock.mock.calls[3][1].body)).toMatchObject({
+      expectedRevision: 2, working: { draftText: 'Локальный B', brief: { goal: 'Цель' } },
+    });
+    expect(screen.getAllByLabelText('Превью текста Telegram')[0].textContent).toBe('Локальный B');
+    fireEvent.click(restore);
+    await screen.findByText('Восстановлена версия №1');
+    expect(screen.getByDisplayValue(version.draftText)).toBeDefined();
+    expect(screen.getByDisplayValue('Было')).toBeDefined();
+    expect(screen.getByDisplayValue('Заметка')).toBeDefined();
+  });
+
+  it('keeps writing available with empty history and retries a failed load before checkpointing', async () => {
+    mockSelectionState.studioSession = { referencePostIds: [], initialDraftText: 'A' };
+    const draft = { id: 5, revision: 1, brief: {}, title: null, draftText: 'A', targetFormat: 'text' };
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(Response.json({}))
+      .mockResolvedValueOnce(Response.json({ draft }))
+      .mockResolvedValueOnce(Response.json({ error: 'Нет связи' }, { status: 500 }))
+      .mockResolvedValueOnce(Response.json({ limit: 50, revision: 1, versions: [] }))
+      .mockResolvedValueOnce(Response.json({ draft: { ...draft, revision: 2 } }));
+    vi.stubGlobal('fetch', fetchMock);
+    render(<PostStudioModal />);
+    fireEvent.click(screen.getByText('Сохранить черновик'));
+    fireEvent.click(await screen.findByText('История'));
+    fireEvent.click(await screen.findByText('Обновить историю'));
+    await screen.findByText(/История пока пуста/);
+    fireEvent.click(screen.getByText('Зафиксировать версию'));
+    await screen.findByText('Версия сохранена');
+    expect(fetchMock.mock.calls[4][0]).toBe('/api/posts/drafts/5/versions');
+    expect(JSON.parse(fetchMock.mock.calls[4][1].body)).toMatchObject({ expectedRevision: 1, working: { draftText: 'A' } });
+    fireEvent.change(screen.getByLabelText('Текст черновика Telegram'), { target: { value: 'B' } });
+    expect(screen.getByDisplayValue('B')).toBeDefined();
   });
 
   it('exports draft to Markdown and sends preview to personal Telegram bot or links to settings', async () => {
