@@ -1,7 +1,7 @@
 import type { DraftContent, PostDraftBrief } from '@/lib/types';
 import { TelegramHtmlPreview } from './TelegramHtmlPreview';
 
-const briefLabels: Record<keyof PostDraftBrief, string> = {
+export const briefLabels: Record<keyof PostDraftBrief, string> = {
   topic: 'Тема', goal: 'Цель', audience: 'Аудитория', thesis: 'Тезис', angle: 'Угол',
   tone: 'Тон', desiredLength: 'Объём', requiredFacts: 'Факты', constraints: 'Ограничения',
   additionalInstructions: 'Пожелания',

@@ -84,7 +84,7 @@ export default function PostsPage() {
   const [advertiserUsername, setAdvertiserUsername] = useState('');
   const [advertiserDays, setAdvertiserDays] = useState<7 | 30>(30);
   const [onlyViral, setOnlyViral] = useState(false);
-  const { openStudioForDraft, openStudioFromScratch, openStudioWithSelection } = usePostSelection();
+  const { openStudioForDraft, openStudioFromScratch, openStudioWithBrief } = usePostSelection();
   const [onlySaved, setOnlySaved] = useState(false);
   const [viewMode, setViewMode] = useState<'list' | 'board'>('list');
   const [drafts, setDrafts] = useState<PostDraftItem[]>([]);
@@ -692,7 +692,10 @@ export default function PostsPage() {
                       </button>
                       <button
                         type="button"
-                        onClick={() => openStudioWithSelection([post.id])}
+                        onClick={() => openStudioWithBrief({
+                          referencePostIds: [post.id],
+                          materials: [{ id: post.id, channelTitle: post.channel.title, excerpt: (post.text ?? '').slice(0, 140) }],
+                        })}
                         aria-label={`В Студию по публикации #${post.id}`}
                         className="inline-flex items-center gap-1 rounded-xl border border-accent/40 bg-accent/10 px-2.5 py-1.5 text-xs font-medium text-accent hover:bg-accent/20"
                       >

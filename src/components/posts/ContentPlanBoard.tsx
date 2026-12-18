@@ -29,6 +29,7 @@ import type {
   PostDraftItem,
   PostDraftTargetFormat,
 } from '@/lib/types';
+import { usePostSelection } from './PostSelectionContext';
 import { PublicationCoverage } from './PublicationCoverage';
 import { PublicationResultCard } from './PublicationResultCard';
 
@@ -71,7 +72,8 @@ export function ContentPlanBoard({
   onOpenStudio,
   onCreateFromScratch,
 }: ContentPlanBoardProps) {
-  const [edits, setEdits] = useState<Record<number, { text: string; revision: number }>>({});
+  const localState = useState<Record<number, { text: string; revision: number }>>({});
+  const [edits, setEdits] = usePostSelection().boardState ?? localState;
   const [savingDraftId, setSavingDraftId] = useState<number | null>(null);
   const [previewingDraftId, setPreviewingDraftId] = useState<number | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -440,7 +442,10 @@ export function ContentPlanBoard({
                             <div className="flex items-center gap-1.5">
                               <button
                                 type="button"
-                                onClick={() => onOpenStudio(draft)}
+                                disabled={isBusy}
+                                onClick={() => onOpenStudio(edits[draft.id]
+                                  ? { ...draft, draftText: textValue, revision: edits[draft.id].revision }
+                                  : draft)}
                                 className="inline-flex items-center justify-center gap-1 rounded-lg border border-accent/50 bg-accent/15 px-2.5 py-1.5 text-[11px] font-semibold text-accent hover:bg-accent/25 shrink-0"
                               >
                                 <Wand2 className="w-3 h-3" />

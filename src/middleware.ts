@@ -65,6 +65,7 @@ export const config = {
     '/events',
     '/settings',
     '/posts',
+    '/studio',
     '/help',
     '/help/:path*',
     '/pending',

@@ -71,7 +71,6 @@ export function PostAnalysisModal() {
   const {
     activeAnalysisPostIds,
     closeAnalysis,
-    openStudioWithSelection,
     openStudioWithBrief,
   } = usePostSelection();
   const [loading, setLoading] = useState(false);
@@ -274,6 +273,9 @@ export function PostAnalysisModal() {
     }
   }
 
+  const materials = anatomy?.posts.map(post => ({
+    id: post.id, channelTitle: post.channel.title, excerpt: (post.text ?? '').slice(0, 140),
+  }));
   const hasTextToAnalyze = Boolean(anatomy?.posts.some((post) => Boolean(post.text?.trim())));
 
   return (
@@ -301,7 +303,7 @@ export function PostAnalysisModal() {
           <div className="flex items-center gap-2">
             <button
               type="button"
-              onClick={() => openStudioWithSelection(activeAnalysisPostIds)}
+              onClick={() => openStudioWithBrief({ referencePostIds: activeAnalysisPostIds, materials })}
               className="inline-flex items-center gap-1.5 rounded-lg border border-accent/50 bg-accent/15 px-3 py-1.5 text-xs font-semibold text-accent hover:bg-accent/25 transition-colors"
             >
               <Wand2 className="w-3.5 h-3.5" />
@@ -802,6 +804,8 @@ export function PostAnalysisModal() {
                                   initialTitle: takeaway.headline,
                                   initialDraftText: buildTakeawayDraftText(takeaway),
                                   initialTopic: takeaway.headline,
+                                  initialThesis: takeaway.hook,
+                                  materials,
                                   referencePostIds:
                                     activeAnalysisPostIds ?? [takeaway.referencePostId],
                                   sourceAnalysisId: savedReportId,

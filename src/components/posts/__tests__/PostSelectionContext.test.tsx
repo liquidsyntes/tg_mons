@@ -3,7 +3,9 @@ import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 
+const push = vi.hoisted(() => vi.fn());
 vi.mock('next/navigation', () => ({
+  useRouter: () => ({ push }),
   usePathname: () => '/posts',
 }));
 
@@ -11,9 +13,6 @@ vi.mock('../PostAnalysisModal', () => ({
   PostAnalysisModal: () => null,
 }));
 
-vi.mock('../PostStudioModal', () => ({
-  PostStudioModal: () => null,
-}));
 
 import {
   MAX_SELECTED_POSTS,
@@ -35,9 +34,10 @@ function makeItem(id: number): PostSelectionItem {
 }
 
 function Harness() {
-  const { selectedPosts, togglePost, isSelected } = usePostSelection();
+  const { selectedPosts, togglePost, isSelected, studioSession } = usePostSelection();
   return (
     <div>
+      <span data-testid="refs">{studioSession?.referencePostIds?.join()}</span>
       <span data-testid="count">{selectedPosts.length}</span>
       {[1, 2, 3, 4, 5, 6].map((id) => (
         <button key={id} type="button" onClick={() => togglePost(makeItem(id))}>
@@ -71,7 +71,9 @@ describe('PostSelectionContext and PostSelectionTray', () => {
 
     expect(screen.getByTestId('count').textContent).toBe('5');
     expect(screen.getByRole('complementary', { name: 'Подборка публикаций для разбора' })).toBeDefined();
-    expect(screen.getByRole('button', { name: 'В студию (5)' })).toBeDefined();
+    fireEvent.click(screen.getByRole('button', { name: 'В студию (5)' }));
+    expect(push).toHaveBeenCalledWith('/studio');
+    expect(screen.getByTestId('refs').textContent).toBe('1,2,3,4,5');
     expect(screen.getByRole('button', { name: 'Разобрать (5)' })).toBeDefined();
 
     // Attempting 6th selection shows limit notice and keeps count at 5.

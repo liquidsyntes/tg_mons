@@ -196,6 +196,8 @@ describe('ContentPlanBoard', () => {
     expect(await screen.findByText('Другая редакция')).toBeDefined();
     expect(onUpdateDraft).toHaveBeenCalledWith(1, { expectedRevision: 1, draftText: 'Мой ввод' });
     expect(screen.getByDisplayValue('Мой ввод')).toBeDefined();
+    fireEvent.click(screen.getByRole('button', { name: 'Открыть в Студии' }));
+    expect(props.onOpenStudio).toHaveBeenCalledWith(expect.objectContaining({ revision: 1, draftText: 'Мой ввод' }));
   });
 
   it('sends saved draft preview to Telegram bot from board card button', async () => {

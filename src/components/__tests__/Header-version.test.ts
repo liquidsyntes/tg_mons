@@ -40,6 +40,7 @@ describe('Header', () => {
     const postsBtn = screen.getByRole('button', { name: 'Публикации' });
     fireEvent.click(postsBtn);
     expect(postsBtn.getAttribute('aria-expanded')).toBe('true');
+    expect(screen.getByRole('menuitem', { name: /Студия/ }).getAttribute('href')).toBe('/studio');
     expect(screen.getByRole('menuitem', { name: /Поиск постов/ }).getAttribute('href')).toBe('/posts');
     expect(screen.getByRole('menuitem', { name: /Контент-план \(Доска\)/ }).getAttribute('href')).toBe('/posts?saved=1&view=board');
     expect(screen.getByRole('menuitem', { name: /Закладки \(Список\)/ }).getAttribute('href')).toBe('/posts?saved=1');
@@ -82,6 +83,7 @@ describe('Header', () => {
     expect(postsBtn.className).toContain('border-accent/30');
     fireEvent.click(postsBtn);
     expect(screen.getByRole('menuitem', { name: /Контент-план \(Доска\)/ }).getAttribute('aria-current')).toBe('page');
+    expect(screen.getByRole('menuitem', { name: /Студия/ }).getAttribute('href')).toBe('/studio');
     expect(screen.getByRole('menuitem', { name: /Поиск постов/ }).getAttribute('aria-current')).toBeNull();
 
     window.history.pushState({}, '', '/compare');

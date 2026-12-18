@@ -38,9 +38,9 @@ vi.mock('../PostSelectionContext', () => ({
   }),
 }));
 
-import { PostStudioModal } from '../PostStudioModal';
+import { StudioEditor } from '../StudioEditor';
 
-describe('PostStudioModal', () => {
+describe('StudioEditor', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mockSelectionState.selectedPosts = [];
@@ -50,11 +50,6 @@ describe('PostStudioModal', () => {
   afterEach(() => {
     cleanup();
     vi.unstubAllGlobals();
-  });
-
-  it('renders nothing when studioSession is null', () => {
-    const { container } = render(<PostStudioModal />);
-    expect(container.innerHTML).toBe('');
   });
 
   it('generates AI draft from scratch, applies hook chip, checks 1024/4096 limits, renders safe AST preview and saves draft', async () => {
@@ -141,7 +136,7 @@ describe('PostStudioModal', () => {
     window.addEventListener('tgmon:draft-saved', listener);
 
     try {
-      render(<PostStudioModal />);
+      render(<StudioEditor session={mockSelectionState.studioSession} personal onSelect={vi.fn()} onCreated={vi.fn()} onDeleted={mockCloseStudio} />);
 
       expect(await screen.findByText(/Профиль голоса «Мой канал B2B»/)).toBeDefined();
       expect(screen.getByText('С нуля (без референса)')).toBeDefined();
@@ -204,14 +199,16 @@ describe('PostStudioModal', () => {
       .mockResolvedValueOnce(Response.json({ draft: { ...draft, revision: 3 } }))
       .mockResolvedValueOnce(Response.json({ error: 'Конфликт редакций' }, { status: 409 }));
     vi.stubGlobal('fetch', fetchMock);
-    render(<PostStudioModal />);
+    render(<StudioEditor session={mockSelectionState.studioSession} personal onSelect={vi.fn()} onCreated={vi.fn()} onDeleted={mockCloseStudio} />);
     expect(screen.getByDisplayValue('Тема')).toBeDefined();
+    fireEvent.change(screen.getByLabelText('Аудитория'), { target: { value: 'Авторы' } });
+    fireEvent.change(screen.getByLabelText('Факты'), { target: { value: 'Проверено' } });
     fireEvent.change(screen.getByDisplayValue('Кейс'), { target: { value: 'Интервью' } });
     const save = screen.getByRole('button', { name: 'Сохранить изменения' });
     fireEvent.click(save);
     await screen.findByText('Черновик сохранён в контент-план');
     expect(JSON.parse(fetchMock.mock.calls[1][1].body)).toMatchObject({
-      expectedRevision: 2, brief: { topic: 'Тема', angle: 'Интервью' },
+      expectedRevision: 2, brief: { topic: 'Тема', angle: 'Интервью', goal: 'Цель', audience: 'Авторы', requiredFacts: 'Проверено' },
     });
     fireEvent.change(screen.getByLabelText('Текст черновика Telegram'), { target: { value: 'Свой текст' } });
     fireEvent.click(save);
@@ -247,7 +244,7 @@ describe('PostStudioModal', () => {
     vi.stubGlobal('fetch', fetchMock);
     const confirm = vi.fn().mockReturnValueOnce(false).mockReturnValue(true);
     vi.stubGlobal('confirm', confirm);
-    render(<PostStudioModal />);
+    render(<StudioEditor session={mockSelectionState.studioSession} personal onSelect={vi.fn()} onCreated={vi.fn()} onDeleted={mockCloseStudio} />);
     fireEvent.change(screen.getByLabelText('Текст черновика Telegram'), { target: { value: 'Локальный B' } });
     expect(fetchMock).toHaveBeenCalledTimes(1);
     fireEvent.click(screen.getByText('История'));
@@ -280,7 +277,7 @@ describe('PostStudioModal', () => {
 
   it('keeps writing available with empty history and retries a failed load before checkpointing', async () => {
     mockSelectionState.studioSession = { referencePostIds: [], initialDraftText: 'A' };
-    const draft = { id: 5, revision: 1, brief: {}, title: null, draftText: 'A', targetFormat: 'text' };
+    const draft = { id: 5, revision: 1, brief: {}, status: 'idea', variants: null, plannedFor: null, note: null, title: null, draftText: 'A', targetFormat: 'text' };
     const fetchMock = vi.fn()
       .mockResolvedValueOnce(Response.json({}))
       .mockResolvedValueOnce(Response.json({ draft }))
@@ -288,7 +285,7 @@ describe('PostStudioModal', () => {
       .mockResolvedValueOnce(Response.json({ limit: 50, revision: 1, versions: [] }))
       .mockResolvedValueOnce(Response.json({ draft: { ...draft, revision: 2 } }));
     vi.stubGlobal('fetch', fetchMock);
-    render(<PostStudioModal />);
+    render(<StudioEditor session={mockSelectionState.studioSession} personal onSelect={vi.fn()} onCreated={vi.fn()} onDeleted={mockCloseStudio} />);
     fireEvent.click(screen.getByText('Сохранить черновик'));
     fireEvent.click(await screen.findByText('История'));
     fireEvent.click(await screen.findByText('Обновить историю'));
@@ -334,7 +331,7 @@ describe('PostStudioModal', () => {
     });
     vi.stubGlobal('fetch', fetchMock);
 
-    render(<PostStudioModal />);
+    render(<StudioEditor session={mockSelectionState.studioSession} personal onSelect={vi.fn()} onCreated={vi.fn()} onDeleted={mockCloseStudio} />);
 
     fireEvent.click(screen.getByRole('button', { name: 'Скачать .md' }));
     expect(mockDownloadMarkdown).toHaveBeenCalledWith(

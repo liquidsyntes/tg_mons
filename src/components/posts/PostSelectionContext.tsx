@@ -1,26 +1,32 @@
 'use client';
 
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
-import { usePathname } from 'next/navigation';
+import { usePathname, useRouter } from 'next/navigation';
 import type { PostDraftItem, PostSelectionItem } from '@/lib/types';
 import { PostSelectionTray } from './PostSelectionTray';
 import { PostAnalysisModal } from './PostAnalysisModal';
-import { PostStudioModal } from './PostStudioModal';
 
 export const MAX_SELECTED_POSTS = 5;
 const STORAGE_KEY = 'tgmon:post-selection:v1';
-const SUPPRESSED_PREFIXES = ['/login', '/pending', '/about', '/niches'] as const;
+const SUPPRESSED_PREFIXES = ['/login', '/pending', '/about', '/niches', '/studio'] as const;
+
+type BoardEdits = Record<number, { text: string; revision: number }>;
+type BoardState = [BoardEdits, React.Dispatch<React.SetStateAction<BoardEdits>>];
 
 export interface StudioSessionState {
   draft?: PostDraftItem;
+  unsaved?: boolean;
   referencePostIds?: number[];
+  materials?: Array<{ id: number; channelTitle: string; excerpt: string }>;
   initialTitle?: string;
   initialDraftText?: string;
   initialTopic?: string;
+  initialThesis?: string;
   sourceAnalysisId?: number | null;
 }
 
 export interface PostSelectionContextValue {
+  boardState?: BoardState;
   selectedPosts: PostSelectionItem[];
   maxPosts: number;
   selectionNotice: string | null;
@@ -116,7 +122,9 @@ function readStoredSelection(): PostSelectionItem[] {
 }
 
 export function PostSelectionProvider({ children }: { children: React.ReactNode }) {
+  const router = useRouter();
   const pathname = usePathname() ?? '';
+  const [edits, setEdits] = useState<BoardEdits>({});
   const [selectedPosts, setSelectedPosts] = useState<PostSelectionItem[]>([]);
   const [hydrated, setHydrated] = useState(false);
   const [selectionNotice, setSelectionNotice] = useState<string | null>(null);
@@ -209,6 +217,7 @@ export function PostSelectionProvider({ children }: { children: React.ReactNode 
       setSelectedPosts([]);
       setActiveAnalysisPostIds(null);
       setStudioSession(null);
+      setEdits({});
       try {
         window.sessionStorage.removeItem(STORAGE_KEY);
       } catch {
@@ -233,38 +242,42 @@ export function PostSelectionProvider({ children }: { children: React.ReactNode 
     setActiveAnalysisPostIds(null);
   }, []);
 
+  const navigateToStudio = useCallback((session: StudioSessionState) => {
+    setActiveAnalysisPostIds(null);
+    setStudioSession(session);
+    router.push('/studio');
+  }, [router]);
+
   const openStudioWithSelection = useCallback(
     (postIds?: readonly number[]) => {
       const ids = normalizePostIds(
         postIds ?? selectedPosts.map((item) => item.id),
       );
-      setActiveAnalysisPostIds(null);
-      setStudioSession({ referencePostIds: ids });
+      navigateToStudio({ referencePostIds: ids });
     },
-    [selectedPosts],
+    [navigateToStudio, selectedPosts],
   );
 
   const openStudioFromScratch = useCallback(() => {
-    setActiveAnalysisPostIds(null);
-    setStudioSession({ referencePostIds: [] });
-  }, []);
+    navigateToStudio({ referencePostIds: [] });
+  }, [navigateToStudio]);
 
   const openStudioForDraft = useCallback((draft: PostDraftItem) => {
     setActiveAnalysisPostIds(null);
-    setStudioSession({ draft });
-  }, []);
+    setStudioSession(null);
+    router.push(`/studio?id=${draft.id}`);
+  }, [router]);
 
   const openStudioWithBrief = useCallback(
     (payload: Omit<StudioSessionState, 'draft'>) => {
-      setActiveAnalysisPostIds(null);
-      setStudioSession({
+      navigateToStudio({
         ...payload,
         referencePostIds: payload.referencePostIds
           ? normalizePostIds(payload.referencePostIds)
           : [],
       });
     },
-    [],
+    [navigateToStudio],
   );
 
   const closeStudio = useCallback(() => {
@@ -273,6 +286,7 @@ export function PostSelectionProvider({ children }: { children: React.ReactNode 
 
   const value = useMemo<PostSelectionContextValue>(
     () => ({
+      boardState: [edits, setEdits],
       selectedPosts,
       maxPosts: MAX_SELECTED_POSTS,
       selectionNotice,
@@ -293,6 +307,7 @@ export function PostSelectionProvider({ children }: { children: React.ReactNode 
       closeStudio,
     }),
     [
+      edits,
       selectedPosts,
       selectionNotice,
       isSelected,
@@ -320,7 +335,6 @@ export function PostSelectionProvider({ children }: { children: React.ReactNode 
       {children}
       {!isSuppressedRoute && <PostSelectionTray />}
       {!isSuppressedRoute && <PostAnalysisModal />}
-      {!isSuppressedRoute && <PostStudioModal />}
     </PostSelectionContext.Provider>
   );
 }

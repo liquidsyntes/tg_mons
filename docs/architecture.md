@@ -68,7 +68,7 @@ Web и worker работают отдельными Node.js-процессами
 
 | Слой | Модули и ответственность |
 | --- | --- |
-| UI | `src/app/`, `src/components/`: страницы (включая `/help` и `HelpPopover`), интерактивные таблицы, графики, отчёты, медиакит PDF (`ChannelPdfTemplate.tsx`), сквозной выбор и разбор постов (`PostSelectionContext`, `PostSelectionTray`, `PostAnalysisModal`), двухпанельная Студия поста (`PostStudioModal`, `TelegramHtmlPreview`), канбан-доска черновиков (`ContentPlanBoard.tsx`), креативы Ad Spy (`AdCreativesPanel.tsx`) и инфоповоды (`NewsjackingWidget.tsx`); главная и детализация загружают метрики через API |
+| UI | `src/app/`, `src/components/`: страницы (включая `/help` и `HelpPopover`), интерактивные таблицы, графики, отчёты, медиакит PDF (`ChannelPdfTemplate.tsx`), сквозной выбор и разбор постов (`PostSelectionContext`, `PostSelectionTray`, `PostAnalysisModal`), адаптивная Студия поста на `/studio` (`StudioWorkspace, StudioEditor`, `TelegramHtmlPreview`), канбан-доска черновиков (`ContentPlanBoard.tsx`), креативы Ad Spy (`AdCreativesPanel.tsx`) и инфоповоды (`NewsjackingWidget.tsx`); главная и детализация загружают метрики через API |
 | API | `src/app/api/`: чтение и управление каналами, мульти-сравнение, сделки `ad-placements`, статистика, инфоповоды (`/api/analytics/newsjacking`), AI (`13` маршрутов), явное сохранение `post-analysis` (`/api/reports/post-analysis`), учёт и бюджеты AI (`/api/admin/ai-usage`), события, анализ выбранных постов (`/api/posts/analyze`), закладки (`/api/posts/saved`), черновики Студии и личное превью (`/api/posts/drafts*`), сохранённые изображения постов, удаление отчётов, настройки, алерты, дайджест, health и экспорт |
 | Метрики и Студия | `src/lib/metrics/queries.ts`, `aggregate.ts`, `calculate.ts`, `engagement.ts`, `adShare.ts`, `post-length.ts`, `post-anatomy.ts`, `subscriber-events.ts`, `ad-creatives.ts`, `content-plan.ts`, `newsjacking.ts` + `src/lib/metrics/newsjacking/*`; Студия автора: `post-drafts.ts`, `my-channel-voice.ts`, `telegram-post-limits.ts`, `telegram-preview.ts`, `ai-studio-prompts.ts`, `ai-operations/*`; публичные реэкспорты в `src/lib/metrics.ts`, `src/lib/compare.ts`, `src/lib/channel-pdf-report.ts` |
 | Производные оценки | `ep.ts`, `scoring.ts`, `fraudDetector.ts` + `src/lib/fraud/*`, `src/lib/citations/*`, `adAttribution.ts`, `adReach.ts`, `pricing.ts`, `silenceDetector.ts`, `viralPosts.ts` |
@@ -84,7 +84,7 @@ Web и worker работают отдельными Node.js-процессами
 flowchart TB
     subgraph Presentation["Слой представления (src/app, src/components)"]
         Pages["Страницы App Router (/, /channel/:id, /posts, /compare, /reports, /events, /settings, /help, /login)"]
-        Widgets["Виджеты и студии (ChannelsTable, PostSelectionContext, PostAnalysisModal, PostStudioModal, TelegramHtmlPreview, ContentPlanBoard, AdCreativesPanel, NewsjackingWidget, EventCard)"]
+        Widgets["Виджеты и студии (ChannelsTable, PostSelectionContext, PostAnalysisModal, StudioWorkspace, StudioEditor, TelegramHtmlPreview, ContentPlanBoard, AdCreativesPanel, NewsjackingWidget, EventCard)"]
     end
 
     subgraph Security["Контур безопасности и ролей"]
@@ -433,7 +433,7 @@ flowchart LR
     subgraph ClientUI["Интерфейс пользователя"]
         ChPage["Страница канала (/channel/:id)"]
         Dash["Виджет трендов (/)"]
-        PostsStudio["Поиск, PostAnalysisModal и Студия (/posts)"]
+        PostsStudio["Поиск и PostAnalysisModal (/posts), Студия (/studio)"]
         CompPage["Сравнение (/compare)"]
         RepPage["Архив отчётов (/reports)"]
     end

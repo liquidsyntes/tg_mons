@@ -15,6 +15,9 @@ describe('middleware access boundary', () => {
 
   it('redirects pages and blocks API mutations without credentials', async () => {
     expect(middlewareConfig.matcher).toContain('/niches');
+    expect(middlewareConfig.matcher).toContain('/studio');
+    const studio = await middleware(new NextRequest('http://localhost:4000/studio?id=4'));
+    expect(studio.headers.get('location')).toBe('http://localhost:4000/login');
     expect(middlewareConfig.matcher).toContain('/help');
     expect(middlewareConfig.matcher).toContain('/help/:path*');
 

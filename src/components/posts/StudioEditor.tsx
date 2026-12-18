@@ -46,7 +46,9 @@ import type {
   PostStudioTransformAction,
   PostStudioTransformAiResult,
 } from '@/lib/types';
-import { usePostSelection } from './PostSelectionContext';
+import { usePostSelection, type StudioSessionState } from './PostSelectionContext';
+import { BRIEF_LIMITS } from '@/lib/draft-brief';
+import { briefLabels } from './DraftComparison';
 import { DraftHistory } from './DraftHistory';
 import { TelegramHtmlPreview } from './TelegramHtmlPreview';
 
@@ -66,34 +68,64 @@ function toDatetimeLocalValue(iso: string | null): string {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
 
-export function PostStudioModal() {
-  const { studioSession, closeStudio, selectedPosts } = usePostSelection();
-  const isOpen = studioSession !== null;
+interface EditorProps {
+  session: StudioSessionState;
+  personal: boolean;
+  onSelect: (id: number | null) => void;
+  onCreated: (id: number) => void;
+  onDeleted: () => void;
+}
 
-  const [draftId, setDraftId] = useState<number | null>(null);
-  const [revision, setRevision] = useState<number | null>(null);
-  const [savedBrief, setSavedBrief] = useState<PostDraftBrief>({});
+export function StudioEditor({ session, personal, onSelect, onCreated, onDeleted }: EditorProps) {
+  const { selectedPosts, boardState } = usePostSelection();
+  const { draft } = session;
+  const [drafts, setDrafts] = useState<PostDraftItem[]>([]);
+  const [listError, setListError] = useState(false);
+  const [draftId, setDraftId] = useState(draft?.id ?? null);
+  const [revision, setRevision] = useState(draft?.revision ?? null);
+  const [brief, setBrief] = useState<PostDraftBrief>(draft?.brief ?? {
+    topic: session.initialTopic, thesis: session.initialThesis,
+  });
+  const { topic = '', angle = '' } = brief;
   const [versionReason, setVersionReason] = useState<DraftSaveReason>('manual');
-  const savedReferences = useRef<number[]>([]);
-  const [title, setTitle] = useState('');
-  const [topic, setTopic] = useState('');
-  const [angle, setAngle] = useState('');
-  const [draftText, setDraftText] = useState('');
-  const [status, setStatus] = useState<ContentPlanStatus>('idea');
-  const [targetFormat, setTargetFormat] = useState<PostDraftTargetFormat>('text');
-  const [plannedForLocal, setPlannedForLocal] = useState('');
-  const [note, setNote] = useState('');
-  const [referencePostIds, setReferencePostIds] = useState<number[]>([]);
-  const [referenceDetails, setReferenceDetails] = useState<
-    Array<{ id: number; channelTitle: string; excerpt: string }>
-  >([]);
-  const [sourceAnalysisId, setSourceAnalysisId] = useState<number | null>(null);
-  const [variants, setVariants] = useState<PostDraftVariants | null>(null);
-
+  const savedReferences = useRef(draft?.references.map(r => r.postId) ?? []);
+  const [title, setTitle] = useState(draft?.title ?? session.initialTitle ?? '');
+  const [draftText, setDraftText] = useState(draft?.draftText ?? session.initialDraftText ?? '');
+  const [status, setStatus] = useState<ContentPlanStatus>(draft?.status ?? 'idea');
+  const [targetFormat, setTargetFormat] = useState<PostDraftTargetFormat>(draft?.targetFormat ?? 'text');
+  const [plannedForLocal, setPlannedForLocal] = useState(toDatetimeLocalValue(draft?.plannedFor ?? null));
+  const [note, setNote] = useState(draft?.note ?? '');
+  const [referencePostIds, setReferencePostIds] = useState(session.referencePostIds ?? savedReferences.current);
+  const referenceDetails = referencePostIds.map(id => {
+    const post = draft?.references.find(r => r.postId === id)?.post;
+    const selection = session.materials?.find(p => p.id === id) ?? selectedPosts.find(p => p.id === id);
+    return {
+      id, channelTitle: post?.channelTitle ?? selection?.channelTitle ?? 'Пост',
+      excerpt: post?.text?.slice(0, 140) ?? selection?.excerpt ?? '',
+    };
+  });
+  const sourceAnalysisId = draft?.sourceAnalysisId ?? session.sourceAnalysisId;
+  const [variants, setVariants] = useState<PostDraftVariants | null>(draft?.variants ?? null);
+  const [showMaterials, setShowMaterials] = useState(true);
+  const [showAi, setShowAi] = useState(true);
+  const [split, setSplit] = useState(true);
+  const [activeTab, setActiveTab] = useState<'editor' | 'preview' | 'history' | 'materials' | 'ai'>('editor');
+  const snapshot = JSON.stringify({ title, draftText, brief, targetFormat, status, plannedForLocal, note, referencePostIds, variants });
+  const [saved, setSaved] = useState(session.unsaved || session.initialDraftText ? null : snapshot);
+  const dirty = saved !== snapshot;
+  const mounted = useRef(false);
+  const setEdits = boardState?.[1];
+  function clearBoardEdit(id: number) {
+    setEdits?.(current => {
+      if (!current[id]) return current;
+      const next = { ...current };
+      delete next[id];
+      return next;
+    });
+  }
   const [voiceProfile, setVoiceProfile] = useState<MyChannelVoiceSummary | null>(null);
   const [recommendations, setRecommendations] = useState<ContentPlanRecommendations | null>(null);
 
-  const [activeTab, setActiveTab] = useState<'editor' | 'preview' | 'history'>('editor');
   const [generatingAi, setGeneratingAi] = useState(false);
   const [transformingAction, setTransformingAction] = useState<PostStudioTransformAction | null>(null);
   const [aiStatusNote, setAiStatusNote] = useState<string | null>(null);
@@ -116,98 +148,47 @@ export function PostStudioModal() {
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
 
   useEffect(() => {
-    if (!studioSession) return;
-    setVersionReason('manual');
-    setSavedBrief(studioSession.draft?.brief ?? {});
-    setError(null);
-    setPreviewErrorCode(null);
-    setSaveNotice(null);
-    setPreviewNotice(null);
-    setAiStatusNote(null);
-    setActiveTab('editor');
-    setLinkInputOpen(false);
-
-    if (studioSession.draft) {
-      const d = studioSession.draft;
-      setDraftId(d.id);
-      setTitle(d.title ?? '');
-      setTopic(d.brief.topic ?? '');
-      setAngle(d.brief.angle ?? '');
-      setRevision(d.revision);
-      setDraftText(d.draftText ?? '');
-      setStatus(d.status);
-      setTargetFormat(d.targetFormat);
-      setPlannedForLocal(toDatetimeLocalValue(d.plannedFor));
-      setNote(d.note ?? '');
-      savedReferences.current = d.references.map(r => r.postId);
-      setReferencePostIds(savedReferences.current);
-      setReferenceDetails(
-        d.references.map(r => ({
-          id: r.postId,
-          channelTitle: r.post.channelTitle,
-          excerpt: (r.post.text ?? '').slice(0, 140),
-        })),
-      );
-      setSourceAnalysisId(d.sourceAnalysisId);
-      setVariants(d.variants);
-    } else {
-      const refs = studioSession.referencePostIds ?? [];
-      setDraftId(null);
-      setRevision(null);
-      setTitle(studioSession.initialTitle ?? '');
-      setTopic(studioSession.initialTopic ?? '');
-      setAngle('');
-      setDraftText(studioSession.initialDraftText ?? '');
-      setStatus('idea');
-      setTargetFormat('text');
-      setPlannedForLocal('');
-      setNote('');
-      setReferencePostIds(refs);
-      const fromSelection = refs.map(id => {
-        const match = selectedPosts.find(p => p.id === id);
-        return {
-          id,
-          channelTitle: match?.channelTitle ?? `Пост #${id}`,
-          excerpt: match?.excerpt ?? '',
-        };
-      });
-      setReferenceDetails(fromSelection);
-      setSourceAnalysisId(studioSession.sourceAnalysisId ?? null);
-      setVariants(null);
+    mounted.current = true;
+    function updateList(event: Event) {
+      const item: PostDraftItem = (event as CustomEvent).detail;
+      if (item.id && item.nicheId === draft?.nicheId) setDrafts(prev => [item, ...prev.filter(d => d.id !== item.id)]);
     }
-  }, [studioSession, selectedPosts]);
+    window.addEventListener('tgmon:draft-saved', updateList);
+    return () => {
+      mounted.current = false;
+      window.removeEventListener('tgmon:draft-saved', updateList);
+    };
+  }, [draft?.nicheId]);
 
   useEffect(() => {
-    if (!isOpen) return;
     let cancelled = false;
     void fetch('/api/posts/drafts')
       .then(async res => {
-        if (!res.ok) return null;
+        if (!res.ok) throw new Error();
         return (await res.json()) as {
+          drafts?: PostDraftItem[];
           recommendations?: ContentPlanRecommendations;
           voiceProfile?: MyChannelVoiceSummary | null;
         };
       })
       .then(data => {
-        if (cancelled || !data) return;
+        if (cancelled) return;
+        setDrafts(data.drafts ?? []);
         if (data.recommendations) setRecommendations(data.recommendations);
         if (data.voiceProfile !== undefined) setVoiceProfile(data.voiceProfile);
       })
       .catch(() => {
-        // Non-blocking context hints.
+        if (!cancelled) setListError(true);
       });
     return () => {
       cancelled = true;
     };
-  }, [isOpen]);
+  }, []);
 
   const inspection = useMemo(
     () => inspectTelegramPostText(draftText, targetFormat),
     [draftText, targetFormat],
   );
-
-  if (!isOpen) return null;
-
   const extraSelectedRefs = selectedPosts.filter(p => !referencePostIds.includes(p.id));
 
   function handleWrapSelection(openTag: string, closeTag: string, placeholder?: string) {
@@ -215,6 +196,10 @@ export function PostStudioModal() {
     const start = el ? el.selectionStart : draftText.length;
     const end = el ? el.selectionEnd : draftText.length;
     const wrapped = wrapTextSelectionWithTag(draftText, start, end, openTag, closeTag, placeholder);
+    if (wrapped.nextText.length > 8000) {
+      setError('С разметкой текст превышает 8000 символов.');
+      return;
+    }
     setDraftText(wrapped.nextText);
     requestAnimationFrame(() => {
       if (textareaRef.current) {
@@ -267,6 +252,7 @@ export function PostStudioModal() {
       if (!title.trim()) {
         setTitle(data.result.title);
       }
+      setActiveTab('editor');
       setVersionReason('ai_generation');
       setDraftText(data.result.draftText);
       setVariants({
@@ -313,6 +299,7 @@ export function PostStudioModal() {
       if (!response.ok || !data?.result) {
         throw new Error(data?.error || 'Не удалось выполнить правку');
       }
+      setActiveTab('editor');
       setVersionReason('ai_edit');
       setDraftText(data.result.draftText);
       setVariants(prev => ({
@@ -430,7 +417,7 @@ export function PostStudioModal() {
         targetFormat,
         plannedFor: plannedIso,
         note: note.trim() || null,
-        brief: { topic, angle },
+        brief,
         versionReason,
         ...(draftId !== null ? { expectedRevision: revision } : {}),
         ...(draftId === null || referencePostIds !== savedReferences.current ? { referencePostIds } : {}),
@@ -453,9 +440,12 @@ export function PostStudioModal() {
         throw new Error(data?.error || 'Не удалось сохранить черновик');
       }
 
+      if (!mounted.current) return;
+      if (!draftId) onCreated(data.draft.id);
+      clearBoardEdit(data.draft.id);
       setDraftId(data.draft.id);
       setRevision(data.draft.revision);
-      setSavedBrief(data.draft.brief);
+      setSaved(snapshot);
       setVersionReason('manual');
       savedReferences.current = referencePostIds;
       setSaveNotice('Черновик сохранён в контент-план');
@@ -470,12 +460,17 @@ export function PostStudioModal() {
   }
 
   function applyVersion(draft: PostDraftItem, message: string) {
+    if (!mounted.current) return;
+    clearBoardEdit(draft.id);
     setRevision(draft.revision);
-    setSavedBrief(draft.brief);
+    setBrief(draft.brief);
+    setSaved(JSON.stringify({
+      title: draft.title ?? '', draftText: draft.draftText, brief: draft.brief, targetFormat: draft.targetFormat,
+      status: draft.status, plannedForLocal: toDatetimeLocalValue(draft.plannedFor), note: draft.note ?? '',
+      referencePostIds: savedReferences.current, variants: draft.variants,
+    }));
     setTitle(draft.title ?? '');
     setDraftText(draft.draftText);
-    setTopic(draft.brief.topic ?? '');
-    setAngle(draft.brief.angle ?? '');
     setTargetFormat(draft.targetFormat);
     setVersionReason('manual');
     setActiveTab('editor');
@@ -485,7 +480,7 @@ export function PostStudioModal() {
   }
 
   async function handleDelete() {
-    if (!draftId) return;
+    if (!draftId || !window.confirm('Удалить черновик вместе с историей?')) return;
     setDeleting(true);
     setError(null);
     try {
@@ -497,7 +492,9 @@ export function PostStudioModal() {
       if (typeof window !== 'undefined') {
         window.dispatchEvent(new CustomEvent('tgmon:draft-saved', { detail: { deletedId: draftId } }));
       }
-      closeStudio();
+      if (!mounted.current) return;
+      clearBoardEdit(draftId);
+      onDeleted();
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'Ошибка удаления черновика');
     } finally {
@@ -507,50 +504,116 @@ export function PostStudioModal() {
 
   const limitProgress = Math.min(100, Math.round((inspection.visibleLength / inspection.limit) * 100));
 
-  return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-label="Студия подготовки поста"
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 backdrop-blur-sm p-2 sm:p-4"
-    >
-      <div className="flex max-h-[94vh] w-full max-w-6xl flex-col overflow-hidden rounded-2xl border border-slate-700 bg-slate-900 shadow-2xl">
-        {/* Header */}
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-4 py-3 sm:px-6">
-          <div className="flex flex-wrap items-center gap-2.5">
-            <Wand2 className="w-5 h-5 text-accent" />
-            <h2 className="text-base sm:text-lg font-bold text-white">
-              Студия поста для «Моего канала»
-            </h2>
-            <span className="rounded-lg border border-border bg-slate-950 px-2 py-0.5 text-xs text-slate-300">
-              {referencePostIds.length === 0
-                ? 'С нуля (без референса)'
-                : `По ${referencePostIds.length} реф.`}
-            </span>
-            {voiceProfile && (
-              <span className="rounded-lg border border-accent/35 bg-accent/10 px-2 py-0.5 text-xs text-accent">
-                Канал: {voiceProfile.channelTitle}
-              </span>
-            )}
-            <HelpPopover sectionId="post-studio" />
-          </div>
-          <button
-            type="button"
-            disabled={saving}
-            onClick={closeStudio}
-            aria-label="Закрыть студию"
-            className="rounded-lg border border-border p-1.5 text-slate-400 hover:text-white"
-          >
-            <X className="w-4 h-4" />
-          </button>
-        </div>
+  function selectDraft(next: number | null) {
+    if (!dirty || window.confirm('Перейти без сохранения изменений?')) onSelect(next);
+  }
 
-        {/* Body: two panes */}
-        <fieldset disabled={saving} className="min-w-0 flex-1 overflow-y-auto p-4 sm:p-6">
-          <div className="grid gap-5 lg:grid-cols-12">
-            {/* Left Pane: Context, Voice & AI Generator */}
-            <div className="space-y-4 lg:col-span-5">
-              {/* References block */}
+  const editing = activeTab !== 'preview' && activeTab !== 'history';
+  const panelButton = 'rounded border border-border px-3 py-2 text-xs text-slate-300 hover:text-white aria-pressed:bg-slate-800 aria-pressed:text-accent';
+  return (
+    <section aria-label="Студия подготовки поста" className="space-y-3 [overflow-wrap:anywhere] [&_:focus-visible]:!outline [&_:focus-visible]:!outline-2 [&_:focus-visible]:!outline-accent">
+      <div className="flex flex-wrap items-center gap-2 border-b border-border pb-3">
+        <Wand2 className="h-5 w-5 text-accent" />
+        <h1 className="text-lg font-bold">Студия</h1>
+        <HelpPopover sectionId="post-studio" />
+        <select aria-label="Черновики активной ниши" value={draftId ?? ''} disabled={saving || deleting}
+          onChange={e => selectDraft(Number(e.target.value) || null)}
+          className="min-w-0 max-w-full flex-1 rounded border border-border bg-slate-950 p-2 text-sm sm:max-w-xs">
+          <option value="">Новый пост</option>
+          {drafts.map(item => <option key={item.id} value={item.id}>{item.title || item.draftText.slice(0, 60) || `#${item.id}`}</option>)}
+        </select>
+        <button className={panelButton} disabled={saving || deleting} onClick={() => selectDraft(null)}>С нуля</button>
+        <span role="status" className="mr-auto text-xs text-slate-400">
+          {saving ? 'Сохранение...' : dirty ? 'Есть изменения' : saveNotice || (draftId ? 'Сохранено' : 'Новый черновик')}
+        </span>
+            <button
+              type="button"
+              disabled={!personal || saving || deleting || draftText.length > 8000}
+              onClick={() => void handleSave()}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-accent px-4 py-1.5 text-xs font-bold text-slate-950 hover:opacity-90 disabled:opacity-50"
+            >
+              {saving ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Check className="w-3.5 h-3.5" />}
+              <span>{draftId !== null ? 'Сохранить изменения' : 'Сохранить черновик'}</span>
+            </button>
+
+      </div>
+      {!personal && <p role="alert">Для сохранения и личного превью войдите под персональной учётной записью.</p>}
+      {draftText.length > 8000 && <p role="alert">Сократите текст с разметкой до 8000 символов.</p>}
+      {listError && <p role="alert">Не удалось загрузить список черновиков и рекомендации.</p>}
+              {aiStatusNote && (
+                <p role="status" className="rounded-lg border border-accent/30 bg-accent/10 px-3 py-2 text-xs text-accent">
+                  {aiStatusNote}
+                </p>
+              )}
+              {previewNotice && (
+                <p role="status" className="rounded-lg border border-emerald-500/35 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-300">
+                  {previewNotice}
+                </p>
+              )}
+              {error && (
+                <p role="alert" ref={errorRef} tabIndex={-1} className="rounded-lg border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-300">
+                  <span>{error}</span>
+                  {(previewErrorCode === 'telegram_not_linked' ||
+                    previewErrorCode === 'non_private_chat') && (
+                    <Link
+                      href="/settings"
+                      className="ml-2 font-semibold text-accent underline hover:text-white"
+                    >
+                      Перейти в Настройки
+                    </Link>
+                  )}
+                </p>
+              )}
+
+      <div className="flex flex-wrap items-center gap-1">
+                  <button
+                    type="button"
+                    aria-pressed={activeTab === 'editor'}
+                    onClick={() => setActiveTab('editor')}
+                    className={`inline-flex items-center gap-1 rounded px-2.5 py-1 ${
+                      activeTab === 'editor'
+                        ? 'bg-slate-800 text-white font-semibold'
+                        : 'text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    <FileCode2 className="w-3.5 h-3.5" />
+                    Редактор
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={activeTab === 'preview'}
+                    onClick={() => setActiveTab('preview')}
+                    className={`inline-flex items-center gap-1 rounded px-2.5 py-1 ${
+                      activeTab === 'preview'
+                        ? 'bg-slate-800 text-white font-semibold'
+                        : 'text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    <Eye className="w-3.5 h-3.5" />
+                    Превью Telegram
+                  </button>
+                  {draftId !== null && (
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab('history')}
+                      aria-pressed={activeTab === 'history'}
+                      className="inline-flex items-center gap-1 rounded px-2.5 py-1 text-slate-300 hover:text-white aria-pressed:bg-slate-800 aria-pressed:text-white"
+                    >
+                      <History className="h-3.5 w-3.5" />
+                      История
+                    </button>
+                  )}
+
+        <button className={panelButton + ' lg:hidden'} aria-pressed={activeTab === 'materials'} onClick={() => setActiveTab('materials')}>Материалы и план</button>
+        <button className={panelButton + ' lg:hidden'} aria-pressed={activeTab === 'ai'} onClick={() => setActiveTab('ai')}>AI</button>
+        <button className={panelButton + ' hidden lg:block'} aria-pressed={showMaterials} onClick={() => setShowMaterials(!showMaterials)}>Материалы и план</button>
+        <button className={panelButton + ' hidden lg:block'} aria-pressed={showAi} onClick={() => setShowAi(!showAi)}>AI</button>
+        <button className={panelButton + ' hidden xl:block'} aria-pressed={split} onClick={() => { setActiveTab('editor'); setSplit(!split); }}>Текст и превью</button>
+      </div>
+      <fieldset disabled={saving || deleting} className="flex min-w-0 items-start gap-4">
+        <aside className={`w-full min-w-0 space-y-3 lg:max-h-[calc(100dvh-14rem)] lg:overflow-y-auto lg:pr-2 lg:w-72 lg:shrink-0 ${activeTab === 'materials' ? 'block' : 'hidden'} ${showMaterials ? 'lg:block' : 'lg:hidden'}`}>
+          <details open className="space-y-2">
+            <summary className="cursor-pointer text-sm font-semibold">Материалы · {referencePostIds.length ? referencePostIds.length : <span>С нуля (без референса)</span>}</summary>
               <div className="rounded-xl border border-border bg-slate-950/70 p-3.5 space-y-2.5">
                 <div className="flex items-center justify-between gap-2">
                   <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-300">
@@ -563,14 +626,6 @@ export function PostStudioModal() {
                         const available = 5 - referencePostIds.length;
                         const added = extraSelectedRefs.slice(0, available);
                         setReferencePostIds(prev => [...prev, ...added.map(a => a.id)]);
-                        setReferenceDetails(prev => [
-                          ...prev,
-                          ...added.map(a => ({
-                            id: a.id,
-                            channelTitle: a.channelTitle,
-                            excerpt: a.excerpt,
-                          })),
-                        ]);
                       }}
                       className="inline-flex items-center gap-1 text-[11px] font-medium text-accent hover:underline"
                     >
@@ -595,14 +650,13 @@ export function PostStudioModal() {
                             {ref.channelTitle} · #{ref.id}
                           </div>
                           <p className="line-clamp-2 text-slate-300">
-                            {ref.excerpt || 'Публикация без текста'}
+                            {ref.excerpt || 'Текст недоступен или отсутствует'}
                           </p>
                         </div>
                         <button
                           type="button"
                           onClick={() => {
                             setReferencePostIds(prev => prev.filter(id => id !== ref.id));
-                            setReferenceDetails(prev => prev.filter(item => item.id !== ref.id));
                           }}
                           aria-label={`Открепить референс #${ref.id}`}
                           className="text-slate-400 hover:text-rose-300 shrink-0"
@@ -615,7 +669,82 @@ export function PostStudioModal() {
                 )}
               </div>
 
-              {/* Voice profile card */}
+          </details>
+          <details open className="space-y-2 rounded border border-border bg-slate-950/70 p-3">
+            <summary className="cursor-pointer text-sm font-semibold">Бриф</summary>
+            {(Object.keys(briefLabels) as (keyof PostDraftBrief)[]).map(key => (
+              <label key={key} className="block text-xs text-slate-300">
+                {briefLabels[key]}
+                <textarea rows={BRIEF_LIMITS[key] >= 600 ? 2 : 1} maxLength={BRIEF_LIMITS[key]}
+                  value={brief[key] ?? ''} onChange={e => setBrief({ ...brief, [key]: e.target.value })}
+                  className="mt-1 block w-full rounded border border-border bg-slate-900 px-2 py-1.5 text-white" />
+              </label>
+            ))}
+          </details>
+          <details open className="space-y-2">
+            <summary className="cursor-pointer text-sm font-semibold">Контент-план</summary>
+              <div className="grid gap-3 rounded-xl border border-border bg-slate-950/70 p-3 text-xs">
+                <label className="block min-w-0 space-y-1">
+                  <span className="text-slate-400">Статус в контент-плане</span>
+                  <select
+                    aria-label="Статус черновика в студии"
+                    value={status}
+                    onChange={e => setStatus(e.target.value as ContentPlanStatus)}
+                    className="w-full rounded-lg border border-border bg-slate-900 px-2.5 py-1.5 text-white focus:border-accent focus:outline-none"
+                  >
+                    {ALL_CONTENT_PLAN_STATUSES.map(st => (
+                      <option key={st} value={st}>
+                        {CONTENT_PLAN_STATUS_LABELS[st]}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+
+                <label className="block min-w-0 space-y-1">
+                  <span className="text-slate-400">Плановый слот</span>
+                  <input
+                    type="datetime-local"
+                    aria-label="Плановая дата и время"
+                    value={plannedForLocal}
+                    onChange={e => setPlannedForLocal(e.target.value)}
+                    className="w-full rounded-lg border border-border bg-slate-900 px-2.5 py-1.5 text-white focus:border-accent focus:outline-none"
+                  />
+                </label>
+
+                <label className="block min-w-0 space-y-1">
+                  <span className="text-slate-400">Заметка для себя</span>
+                  <input
+                    type="text"
+                    maxLength={500}
+                    value={note}
+                    onChange={e => setNote(e.target.value)}
+                    placeholder="Напр.: подобрать картинку"
+                    className="w-full rounded-lg border border-border bg-slate-900 px-2.5 py-1.5 text-white placeholder:text-slate-500 focus:border-accent focus:outline-none"
+                  />
+                </label>
+
+                {recommendations && recommendations.slots.length > 0 && (
+                  <div className=" flex flex-wrap items-center gap-1.5 pt-1">
+                    <span className="inline-flex items-center gap-1 text-[11px] text-slate-400">
+                      <Calendar className="w-3 h-3 text-accent" />
+                      Лучшие окна:
+                    </span>
+                    {recommendations.slots.slice(0, 3).map(slot => (
+                      <button
+                        key={slot.dateTime}
+                        type="button"
+                        onClick={() => setPlannedForLocal(toDatetimeLocalValue(slot.dateTime))}
+                        className="rounded-lg border border-accent/35 bg-accent/10 px-2 py-0.5 text-[11px] text-accent hover:bg-accent/20"
+                      >
+                        {slot.label}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+          </details>
+          {!voiceProfile && <p className="text-xs text-slate-400">Голос канала недоступен. Проверьте «Мой канал» и наличие публикаций.</p>}
               {voiceProfile && (
                 <div className="rounded-xl border border-accent/25 bg-accent/5 p-3.5 space-y-1.5 text-xs">
                   <div className="font-semibold text-accent">
@@ -631,55 +760,6 @@ export function PostStudioModal() {
                   ))}
                 </div>
               )}
-
-              {/* AI Draft Generator */}
-              <div className="rounded-xl border border-border bg-slate-950/70 p-3.5 space-y-3">
-                <div className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-white">
-                  <Sparkles className="w-3.5 h-3.5 text-accent" />
-                  <span>AI-генерация черновика</span>
-                </div>
-
-                <label className="block space-y-1">
-                  <span className="text-xs text-slate-300">Тема / тезис или задача автора</span>
-                  <textarea
-                    rows={2}
-                    maxLength={600}
-                    value={topic}
-                    onChange={e => setTopic(e.target.value)}
-                    placeholder="Например: разбор 3 ошибок при запуске рекламы в Telegram на примере референсов"
-                    className="w-full rounded-lg border border-border bg-slate-900 px-2.5 py-1.5 text-xs text-white placeholder:text-slate-500 focus:border-accent focus:outline-none"
-                  />
-                </label>
-
-                <label className="block space-y-1">
-                  <span className="text-xs text-slate-300">Угол подачи (необязательно)</span>
-                  <input
-                    type="text"
-                    maxLength={300}
-                    value={angle}
-                    onChange={e => setAngle(e.target.value)}
-                    placeholder="Кейсовый / чек-лист / развенчание мифа..."
-                    className="w-full rounded-lg border border-border bg-slate-900 px-2.5 py-1.5 text-xs text-white placeholder:text-slate-500 focus:border-accent focus:outline-none"
-                  />
-                </label>
-
-                <button
-                  type="button"
-                  disabled={generatingAi}
-                  onClick={() => void handleGenerateDraft()}
-                  className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-accent px-3.5 py-2 text-xs font-bold text-slate-950 hover:opacity-90 disabled:opacity-50"
-                >
-                  {generatingAi ? (
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                  ) : (
-                    <Sparkles className="w-3.5 h-3.5" />
-                  )}
-                  <span>
-                    {generatingAi ? 'Генерирую черновик...' : 'Сгенерировать черновик AI'}
-                  </span>
-                </button>
-              </div>
-
               {/* Variants: hooks, CTAs, alternatives */}
               {variants && (
                 <div className="rounded-xl border border-border bg-slate-950/70 p-3.5 space-y-3 text-xs">
@@ -767,10 +847,9 @@ export function PostStudioModal() {
                   )}
                 </div>
               )}
-            </div>
 
-            {/* Right Pane: Editor, Toolbar, Limits, Preview & Scheduling */}
-            <div className="space-y-3.5 lg:col-span-7">
+        </aside>
+        <div className={`min-w-0 flex-1 space-y-3 lg:block ${activeTab === 'materials' || activeTab === 'ai' ? 'hidden' : ''}`}>
               <div className="grid gap-3 sm:grid-cols-12">
                 <label className="block space-y-1 sm:col-span-7">
                   <span className="text-xs text-slate-300">Рабочий заголовок карточки</span>
@@ -812,48 +891,8 @@ export function PostStudioModal() {
                   </div>
                 </div>
               </div>
-
-              {/* Editor / Preview Switch & Formatting Toolbar */}
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="inline-flex flex-wrap rounded-lg border border-border bg-slate-950 p-0.5 text-xs">
-                  <button
-                    type="button"
-                    onClick={() => setActiveTab('editor')}
-                    className={`inline-flex items-center gap-1 rounded px-2.5 py-1 ${
-                      activeTab === 'editor'
-                        ? 'bg-slate-800 text-white font-semibold'
-                        : 'text-slate-400 hover:text-white'
-                    }`}
-                  >
-                    <FileCode2 className="w-3.5 h-3.5" />
-                    Редактор
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setActiveTab('preview')}
-                    className={`inline-flex items-center gap-1 rounded px-2.5 py-1 ${
-                      activeTab === 'preview'
-                        ? 'bg-slate-800 text-white font-semibold'
-                        : 'text-slate-400 hover:text-white'
-                    }`}
-                  >
-                    <Eye className="w-3.5 h-3.5" />
-                    Превью Telegram
-                  </button>
-                  {draftId !== null && (
-                    <button
-                      type="button"
-                      onClick={() => setActiveTab('history')}
-                      aria-pressed={activeTab === 'history'}
-                      className="inline-flex items-center gap-1 rounded px-2.5 py-1 text-slate-300 hover:text-white aria-pressed:bg-slate-800 aria-pressed:text-white"
-                    >
-                      <History className="h-3.5 w-3.5" />
-                      История
-                    </button>
-                  )}
-                </div>
-
-                {activeTab === 'editor' && (
+                {editing && (
                   <div className="flex flex-wrap items-center gap-1">
                     <button
                       type="button"
@@ -924,7 +963,7 @@ export function PostStudioModal() {
                 )}
               </div>
 
-              {linkInputOpen && activeTab === 'editor' && (
+              {linkInputOpen && editing && (
                 <div className="flex flex-wrap items-center gap-2 rounded-lg border border-accent/35 bg-slate-950 p-2 text-xs">
                   <input
                     type="url"
@@ -950,18 +989,20 @@ export function PostStudioModal() {
                   </button>
                 </div>
               )}
-
               {activeTab === 'history' && draftId !== null && revision !== null ? (
                 <DraftHistory
                   key={draftId}
                   draftId={draftId}
                   revision={revision}
-                  current={{ title, draftText, targetFormat, brief: { ...savedBrief, topic, angle } }}
+                  current={{ title, draftText, targetFormat, brief }}
                   busy={saving || deleting || generatingAi || transformingAction !== null}
                   onBusy={setSaving}
                   onSaved={applyVersion}
                 />
-              ) : activeTab === 'editor' ? (
+              ) : (
+
+              <div className={split && activeTab !== 'preview' ? 'grid gap-3 xl:grid-cols-2' : ''}>
+                {activeTab !== 'preview' && (
                 <textarea
                   ref={textareaRef}
                   rows={12}
@@ -972,34 +1013,18 @@ export function PostStudioModal() {
                   placeholder="Пишите текст поста здесь (поддерживаются теги <b>, <i>, <blockquote>, <tg-spoiler>, <a href='https://...'>)..."
                   className="w-full rounded-xl border border-border bg-slate-950 p-3.5 text-sm leading-relaxed text-white placeholder:text-slate-500 focus:border-accent focus:outline-none font-sans"
                 />
-              ) : (
+
+                )}
+                <div className={activeTab === 'preview' ? '' : split ? 'hidden xl:block' : 'hidden'}>
                 <TelegramHtmlPreview
                   text={draftText}
                   targetFormat={targetFormat}
                   channelTitle={voiceProfile?.channelTitle ?? null}
                 />
-              )}
 
-              {/* Quick AI transforms */}
-              <div className="flex flex-wrap items-center gap-1.5">
-                <span className="text-[11px] font-medium text-slate-400 mr-1">Быстрые правки AI:</span>
-                {TRANSFORM_BUTTONS.map(btn => {
-                  const isBusy = transformingAction === btn.action;
-                  return (
-                    <button
-                      key={btn.action}
-                      type="button"
-                      disabled={transformingAction !== null || generatingAi}
-                      onClick={() => void handleTransform(btn.action)}
-                      className="inline-flex items-center gap-1 rounded-lg border border-border bg-slate-950 px-2.5 py-1 text-[11px] text-slate-200 hover:border-accent/60 hover:text-white disabled:opacity-50"
-                    >
-                      {isBusy && <Loader2 className="w-3 h-3 animate-spin" />}
-                      <span>{btn.label}</span>
-                    </button>
-                  );
-                })}
+                </div>
               </div>
-
+            )}
               {/* Limits & Validation bar */}
               <div className="rounded-xl border border-border bg-slate-950/70 p-3 space-y-2 text-xs">
                 <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1038,111 +1063,13 @@ export function PostStudioModal() {
                     style={{ width: `${limitProgress}%` }}
                   />
                 </div>
-                {!inspection.isValidHtml && activeTab === 'editor' && (
+                {!inspection.isValidHtml && editing && (
                   <div className="flex items-start gap-1.5 text-[11px] text-amber-300">
                     <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
                     <span>{inspection.issues[0]?.message}</span>
                   </div>
                 )}
               </div>
-
-              {/* Status, Slot & Note */}
-              <div className="grid gap-3 sm:grid-cols-3 rounded-xl border border-border bg-slate-950/70 p-3 text-xs">
-                <label className="block space-y-1">
-                  <span className="text-slate-400">Статус в контент-плане</span>
-                  <select
-                    aria-label="Статус черновика в студии"
-                    value={status}
-                    onChange={e => setStatus(e.target.value as ContentPlanStatus)}
-                    className="w-full rounded-lg border border-border bg-slate-900 px-2.5 py-1.5 text-white focus:border-accent focus:outline-none"
-                  >
-                    {ALL_CONTENT_PLAN_STATUSES.map(st => (
-                      <option key={st} value={st}>
-                        {CONTENT_PLAN_STATUS_LABELS[st]}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-
-                <label className="block space-y-1">
-                  <span className="text-slate-400">Плановый слот</span>
-                  <input
-                    type="datetime-local"
-                    aria-label="Плановая дата и время"
-                    value={plannedForLocal}
-                    onChange={e => setPlannedForLocal(e.target.value)}
-                    className="w-full rounded-lg border border-border bg-slate-900 px-2.5 py-1.5 text-white focus:border-accent focus:outline-none"
-                  />
-                </label>
-
-                <label className="block space-y-1">
-                  <span className="text-slate-400">Заметка для себя</span>
-                  <input
-                    type="text"
-                    maxLength={500}
-                    value={note}
-                    onChange={e => setNote(e.target.value)}
-                    placeholder="Напр.: подобрать картинку"
-                    className="w-full rounded-lg border border-border bg-slate-900 px-2.5 py-1.5 text-white placeholder:text-slate-500 focus:border-accent focus:outline-none"
-                  />
-                </label>
-
-                {recommendations && recommendations.slots.length > 0 && (
-                  <div className="sm:col-span-3 flex flex-wrap items-center gap-1.5 pt-1">
-                    <span className="inline-flex items-center gap-1 text-[11px] text-slate-400">
-                      <Calendar className="w-3 h-3 text-accent" />
-                      Лучшие окна:
-                    </span>
-                    {recommendations.slots.slice(0, 3).map(slot => (
-                      <button
-                        key={slot.dateTime}
-                        type="button"
-                        onClick={() => setPlannedForLocal(toDatetimeLocalValue(slot.dateTime))}
-                        className="rounded-lg border border-accent/35 bg-accent/10 px-2 py-0.5 text-[11px] text-accent hover:bg-accent/20"
-                      >
-                        {slot.label}
-                      </button>
-                    ))}
-                  </div>
-                )}
-              </div>
-
-              {aiStatusNote && (
-                <p role="status" className="rounded-lg border border-accent/30 bg-accent/10 px-3 py-2 text-xs text-accent">
-                  {aiStatusNote}
-                </p>
-              )}
-              {saveNotice && (
-                <p role="status" className="rounded-lg border border-emerald-500/35 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-300">
-                  {saveNotice}
-                </p>
-              )}
-              {previewNotice && (
-                <p role="status" className="rounded-lg border border-emerald-500/35 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-300">
-                  {previewNotice}
-                </p>
-              )}
-              {error && (
-                <p role="alert" ref={errorRef} tabIndex={-1} className="rounded-lg border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-300">
-                  <span>{error}</span>
-                  {(previewErrorCode === 'telegram_not_linked' ||
-                    previewErrorCode === 'non_private_chat') && (
-                    <Link
-                      href="/settings"
-                      onClick={closeStudio}
-                      className="ml-2 font-semibold text-accent underline hover:text-white"
-                    >
-                      Перейти в Настройки
-                    </Link>
-                  )}
-                </p>
-              )}
-            </div>
-          </div>
-        </fieldset>
-
-        {/* Footer */}
-        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border px-4 py-3 sm:px-6 bg-slate-950/60">
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
@@ -1170,7 +1097,7 @@ export function PostStudioModal() {
             </button>
             <button
               type="button"
-              disabled={sendingPreview || saving || deleting}
+              disabled={!personal || sendingPreview || saving || deleting}
               onClick={() => void handleSendTelegramPreview()}
               className="inline-flex items-center gap-1.5 rounded-xl border border-accent/45 bg-accent/10 px-3 py-1.5 text-xs font-semibold text-accent hover:bg-accent/20 disabled:opacity-50"
             >
@@ -1190,27 +1117,48 @@ export function PostStudioModal() {
             )}
           </div>
 
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              disabled={saving}
-              onClick={closeStudio}
-              className="rounded-xl border border-border px-4 py-1.5 text-xs text-slate-300 hover:text-white"
-            >
-              Закрыть
-            </button>
-            <button
-              type="button"
-              disabled={saving || deleting}
-              onClick={() => void handleSave()}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-accent px-4 py-1.5 text-xs font-bold text-slate-950 hover:opacity-90 disabled:opacity-50"
-            >
-              {saving ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Check className="w-3.5 h-3.5" />}
-              <span>{draftId !== null ? 'Сохранить изменения' : 'Сохранить черновик'}</span>
-            </button>
-          </div>
         </div>
-      </div>
-    </div>
+        <aside className={`w-full min-w-0 space-y-3 rounded border border-border bg-slate-950/70 p-3 lg:w-52 lg:shrink-0 ${activeTab === 'ai' ? 'block' : 'hidden'} ${showAi ? 'lg:block' : 'lg:hidden'}`}>
+                <div className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-white">
+                  <Sparkles className="w-3.5 h-3.5 text-accent" />
+                  <span>AI-генерация черновика</span>
+                </div>
+                <button
+                  type="button"
+                  disabled={generatingAi || transformingAction !== null}
+                  onClick={() => void handleGenerateDraft()}
+                  className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-accent px-3.5 py-2 text-xs font-bold text-slate-950 hover:opacity-90 disabled:opacity-50"
+                >
+                  {generatingAi ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Sparkles className="w-3.5 h-3.5" />
+                  )}
+                  <span>
+                    {generatingAi ? 'Генерирую черновик...' : 'Сгенерировать черновик AI'}
+                  </span>
+                </button>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-[11px] font-medium text-slate-400 mr-1">Быстрые правки AI:</span>
+                {TRANSFORM_BUTTONS.map(btn => {
+                  const isBusy = transformingAction === btn.action;
+                  return (
+                    <button
+                      key={btn.action}
+                      type="button"
+                      disabled={transformingAction !== null || generatingAi}
+                      onClick={() => void handleTransform(btn.action)}
+                      className="inline-flex items-center gap-1 rounded-lg border border-border bg-slate-950 px-2.5 py-1 text-[11px] text-slate-200 hover:border-accent/60 hover:text-white disabled:opacity-50"
+                    >
+                      {isBusy && <Loader2 className="w-3 h-3 animate-spin" />}
+                      <span>{btn.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+
+        </aside>
+      </fieldset>
+    </section>
   );
 }

@@ -2,6 +2,9 @@
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { PostSelectionProvider } from '@/components/posts/PostSelectionContext';
+const push = vi.hoisted(() => vi.fn());
+vi.mock('next/navigation', () => ({ useRouter: () => ({ push }), usePathname: () => '/posts' }));
 import PostsPage from '../page';
 
 vi.mock('@/components/Header', () => ({ Header: () => React.createElement('div') }));
@@ -274,8 +277,9 @@ describe('global post filters', () => {
     });
     vi.stubGlobal('fetch', fetchMock);
 
-    render(React.createElement(PostsPage));
-    expect(screen.getByRole('button', { name: 'Новый пост в Студии' })).toBeDefined();
+    render(React.createElement(PostsPage), { wrapper: PostSelectionProvider });
+    fireEvent.click(screen.getByRole('button', { name: 'Новый пост в Студии' }));
+    expect(push).toHaveBeenCalledWith('/studio');
     fireEvent.click(screen.getByRole('button', { name: 'В закладках' }));
     await waitFor(() => expect(screen.getByRole('button', { name: 'Контент-план (Доска)' })).toBeDefined());
 
@@ -493,12 +497,13 @@ describe('global post filters', () => {
     }));
     vi.stubGlobal('fetch', fetchMock);
 
-    render(React.createElement(PostsPage));
+    render(React.createElement(PostsPage), { wrapper: PostSelectionProvider });
     await waitFor(() =>
       expect(screen.getByRole('button', { name: 'Разобрать публикацию #701' })).toBeDefined(),
     );
     expect(screen.getByRole('button', { name: 'Добавить публикацию #701 в подборку' })).toBeDefined();
-    expect(screen.getByRole('button', { name: 'В Студию по публикации #701' })).toBeDefined();
+    fireEvent.click(screen.getByRole('button', { name: 'В Студию по публикации #701' }));
+    expect(push).toHaveBeenCalledWith('/studio');
   });
 
   it('resets niche-scoped filters and reloads search and newsjacking on tgmon:niche-changed', async () => {

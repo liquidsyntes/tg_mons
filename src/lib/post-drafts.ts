@@ -1,3 +1,4 @@
+import { BRIEF_LIMITS } from './draft-brief';
 import type { Prisma } from '@prisma/client';
 import { prisma } from './prisma';
 import { normalizeContentPlanStatus } from './metrics/content-plan';
@@ -14,11 +15,6 @@ export const MAX_DRAFT_TITLE_LENGTH = 200;
 export const MAX_DRAFT_TEXT_LENGTH = 8000;
 export const MAX_DRAFT_NOTE_LENGTH = 500;
 export const MAX_DRAFT_REFERENCES = 5;
-
-const BRIEF_LIMITS: Record<keyof PostDraftBrief, number> = {
-  topic: 600, goal: 600, audience: 600, thesis: 1000, angle: 300, tone: 300,
-  desiredLength: 100, requiredFacts: 2000, constraints: 1000, additionalInstructions: 1000,
-};
 
 function isBriefField(key: string): key is keyof PostDraftBrief {
   return Object.hasOwn(BRIEF_LIMITS, key);

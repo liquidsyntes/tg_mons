@@ -3,7 +3,9 @@ import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 
+const push = vi.hoisted(() => vi.fn());
 vi.mock('next/navigation', () => ({
+  useRouter: () => ({ push }),
   usePathname: () => '/posts',
 }));
 
@@ -31,10 +33,10 @@ import { PostSelectionProvider, usePostSelection } from '../PostSelectionContext
 import type { PostAnatomyResponse } from '@/lib/types';
 
 function Trigger({ postId }: { postId: number }) {
-  const { openAnalysis } = usePostSelection();
+  const { openAnalysis, studioSession } = usePostSelection();
   return (
     <button type="button" onClick={() => openAnalysis([postId])}>
-      open-modal
+      open-modal{studioSession && <span data-testid="entry">{JSON.stringify(studioSession)}</span>}
     </button>
   );
 }
@@ -240,6 +242,12 @@ describe('PostAnalysisModal', () => {
 
     const savedCall = fetchMock.mock.calls.find(([u]) => u === '/api/posts/drafts');
     expect(savedCall).toBeDefined();
+    fireEvent.click(screen.getByRole('button', { name: 'В Студию' }));
+    expect(push).toHaveBeenCalledWith('/studio');
+    expect(JSON.parse(screen.getByTestId('entry').textContent ?? '{}')).toMatchObject({
+      initialTopic: 'Разбор 3 ошибок в заголовке', initialDraftText: expect.stringContaining('2. Пример'),
+      referencePostIds: [10], sourceAnalysisId: expect.any(Number),
+    });
   });
 
   it('provides Studio entry actions in header and per-takeaway cards without overwriting bookmarks', async () => {

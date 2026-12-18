@@ -13,12 +13,11 @@ export function PostSelectionTray() {
     clearSelection,
     dismissNotice,
     activeAnalysisPostIds,
-    studioSession,
     openAnalysis,
     openStudioWithSelection,
   } = usePostSelection();
 
-  if (selectedPosts.length === 0 || activeAnalysisPostIds !== null || studioSession !== null) {
+  if (selectedPosts.length === 0 || activeAnalysisPostIds !== null) {
     return null;
   }
 

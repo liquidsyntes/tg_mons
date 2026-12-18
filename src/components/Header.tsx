@@ -52,6 +52,12 @@ const POSTS_MENU_ITEMS: NavMenuItem[] = [
     icon: Search,
   },
   {
+    href: '/studio',
+    label: 'Студия',
+    description: 'Редактор постов и история черновиков',
+    icon: FileText,
+  },
+  {
     href: '/posts?saved=1&view=board',
     label: 'Контент-план (Доска)',
     description: 'Доска идей, черновики и слоты',
@@ -159,6 +165,7 @@ export function Header({
   const isSettingsActive = pathname === '/settings' || pathname.startsWith('/settings/');
 
   const isPostsHrefActive = (href: string): boolean => {
+    if (href === '/studio') return pathname === '/studio';
     if (!isPostsActive) return false;
     const params = new URLSearchParams(currentSearch);
     const isSaved = params.get('saved') === '1' || params.get('saved') === 'true';
@@ -181,7 +188,7 @@ export function Header({
   const navMenus = [
     {
       key: 'posts', label: 'Публикации', ariaLabel: 'Раздел публикаций', icon: Search,
-      active: isPostsActive, items: POSTS_MENU_ITEMS, isHrefActive: isPostsHrefActive,
+      active: isPostsActive || pathname === '/studio', items: POSTS_MENU_ITEMS, isHrefActive: isPostsHrefActive,
     },
     {
       key: 'analytics', label: 'Аналитика', ariaLabel: 'Раздел аналитики', icon: FileText,
@@ -672,7 +679,7 @@ export function Header({
                     </Link>
                     {[...POSTS_MENU_ITEMS, ...ANALYTICS_MENU_ITEMS].map((item) => {
                       const Icon = item.icon;
-                      const isItemActive = item.href.startsWith('/posts')
+                      const isItemActive = item.href === '/studio' || item.href.startsWith('/posts')
                         ? isPostsHrefActive(item.href)
                         : isAnalyticsHrefActive(item.href);
                       return (
