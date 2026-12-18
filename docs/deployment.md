@@ -369,7 +369,13 @@ curl -i http://localhost:4000/api/health
 
 ## Зависимости и CI
 
-Используйте `npm ci` с зафиксированным lockfile. package.json содержит overrides: next → postcss 8.5.26 и sharp 0.35.4; @prisma/config → deepmerge-ts 8.0.2. Пересматривайте их при обновлении родительских пакетов; наличие override само по себе не подтверждает отсутствие уязвимостей.
+Устанавливайте зависимости через `npm ci` по [lock-файлу](../package-lock.json). В [package.json](../package.json) для `next` закреплены `postcss@8.5.26` и `sharp@0.35.5`, для `@prisma/config` закреплены `deepmerge-ts@8.0.2` и `effect@3.22.1`. Последний заменяет уязвимый `effect@3.21.0`, который требует `@prisma/config@6.19.3`. При обновлении Prisma проверьте, можно ли убрать переопределение. Для проверки используйте `npm audit`, `npm audit --omit=dev`, `npm test -- src/lib/__tests__/prisma-config-compatibility.test.ts` и `npx prisma generate`. CLI Prisma нужен в production-образе worker для `npm run prisma:migrate`.
+
+После изменения зависимостей пересоздайте dev-сервисы с новыми анонимными томами. При долгой сборке лучше сначала выполнить `docker compose -f docker-compose.yml -f docker-compose.dev.yml build web worker`. Перед пересозданием worker проверьте `lastSyncStatus` в `/api/health` и дождитесь окончания активного сбора. Старые тома `/app/node_modules` могут скрыть пакеты из пересобранных образов. Команда также обновляет кэш `/app/.next`, сохраняя запущенную PostgreSQL и её том.
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d --build --no-deps --renew-anon-volumes web worker
+```
 
 CI использует Node 22: Prisma generate, `npx tsc --noEmit`, `npm run lint` (`eslint src`), `npm test` (unit-тесты), затем отдельный job `integration-postgres` с сервисным контейнером `postgres:15` (БД `tgmon_ai87_test`, `npx prisma migrate deploy`, прогон PostgreSQL интеграционных тестов с `RUN_DB_INTEGRATION_TESTS=true` и `--fileParallelism=false`) и финальный job `npm run build`. При ограничениях запуска тестовых процессов можно проверить `npm test -- --maxWorkers=2`; это не меняет набор тестов. Workflow `ci.yml` срабатывает на push `main`/`VPS_Ready`, PR в `main` и вручную; отдельный workflow `.github/workflows/docker-publish.yml` на push `main`, тегах `v*` и ручном запуске собирает и публикует multi-stage `runner` Docker-образы `ghcr.io/liquidsyntes/tg_mons-web` и `ghcr.io/liquidsyntes/tg_mons-worker` в GHCR (без автоматического деплоя на OVH). Совместимость cron и Prisma config проверяется отдельными unit-тестами; результаты нужно получать текущим запуском, а не брать из старых отчётов.
 
