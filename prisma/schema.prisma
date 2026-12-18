@@ -191,6 +191,7 @@ model UserSavedPost {
 }
 
 model PostDraft {
+  creationKey         String?              @map("creation_key") @db.Uuid
   id                  Int                  @id @default(autoincrement())
   userId              Int                  @map("user_id")
   nicheId             Int                  @map("niche_id")
@@ -222,6 +223,7 @@ model PostDraft {
   @@index([userId, status])
   @@index([userId, updatedAt])
   @@index([publishedPostId])
+  @@unique([userId, nicheId, creationKey])
   @@map("post_drafts")
 }
 

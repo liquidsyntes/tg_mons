@@ -176,3 +176,35 @@ it.skipIf(!enabled)('retains the last 50 snapshots independently of autosave rev
     await prisma.user.delete({ where: { id: user.id } });
   }
 });
+
+it.skipIf(!enabled)('replays a concurrent Studio POST only for the same owner and niche', async () => {
+  const user = await prisma.user.create({
+    data: { username: 'retry_' + Date.now(), niches: { create: [{ name: 'First' }, { name: 'Second' }] } },
+    include: { niches: true },
+  });
+  try {
+    verify.mockResolvedValue({ authorized: true, userId: user.id });
+    const creationKey = crypto.randomUUID();
+    const post = (nicheId: number, owner = user.id) => create(new NextRequest('http://localhost/api/posts/drafts', {
+      method: 'POST',
+      headers: { 'X-Niche-Id': String(nicheId), 'X-Studio-User': String(owner) },
+      body: JSON.stringify({ creationKey, draftText: 'Retry', versionReason: 'autosave' }),
+    }));
+    const [a, b] = user.niches;
+    const results = await Promise.all([post(a.id), post(a.id)]);
+    expect(results.map(r => r.status).sort()).toEqual([200, 201]);
+    const ids = await Promise.all(results.map(async r => (await r.json()).draft.id));
+    expect(ids[0]).toBe(ids[1]);
+    const conflict = await PATCH(new NextRequest('http://localhost/api/posts/drafts/' + ids[0], {
+      method: 'PATCH', headers: { 'X-Niche-Id': String(a.id), 'X-Studio-User': String(user.id) },
+      body: JSON.stringify({ expectedRevision: 2, draftText: 'Stale' }),
+    }), { params: Promise.resolve({ id: String(ids[0]) }) });
+    expect(conflict.status).toBe(409);
+    expect((await conflict.json()).draft).toMatchObject({ revision: 1, draftText: 'Retry' });
+    expect((await post(a.id, user.id + 1)).status).toBe(403);
+    expect((await post(b.id)).status).toBe(201);
+    expect(await prisma.postDraft.count({ where: { userId: user.id, creationKey } })).toBe(2);
+  } finally {
+    await prisma.user.delete({ where: { id: user.id } });
+  }
+});

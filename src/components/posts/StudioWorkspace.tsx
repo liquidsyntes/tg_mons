@@ -23,9 +23,11 @@ export function StudioWorkspace({ id }: { id: string | null }) {
 function OpenDraft({ id, personal, reset }: { id: string | null; personal: boolean; reset: () => void }) {
   const router = useRouter();
   const { studioSession, closeStudio, boardState } = usePostSelection();
+  const { activeNicheId } = useNiche();
+  const [initial] = useState(studioSession ?? {});
   const [local] = useState(() => id ? boardState?.[0][Number(id)] : undefined);
   const [session, setSession] = useState<StudioSessionState | null>(
-    id === null ? studioSession ?? {} : null,
+    id === null && !personal ? initial : null,
   );
   const [error, setError] = useState('');
 
@@ -34,22 +36,32 @@ function OpenDraft({ id, personal, reset }: { id: string | null; personal: boole
   }, [closeStudio]);
 
   useEffect(() => {
-    if (id === null) return;
-    if (!/^[1-9]\d*$/.test(id) || !Number.isSafeInteger(Number(id))) {
+    if (!personal && id === null) return;
+    if (id !== null && (!/^[1-9]\d*$/.test(id) || !Number.isSafeInteger(Number(id)))) {
       setError('Черновик недоступен');
       return;
     }
     const controller = new AbortController();
     async function load() {
       try {
-        const response = await fetch(`/api/posts/drafts/${id}`, { signal: controller.signal, cache: 'no-store' });
+        const response = await fetch(id ? `/api/posts/drafts/${id}` : '/api/posts/drafts?scope=studio', {
+          headers: { 'X-Niche-Id': String(activeNicheId) }, signal: controller.signal, cache: 'no-store',
+        });
         if (!response.ok) throw new Error('Черновик недоступен в этой нише');
+        if (!id) {
+          const scope: { userId: number; nicheId: number } = await response.json();
+          if (!scope.userId || scope.nicheId !== activeNicheId) throw new Error();
+          if (!controller.signal.aborted) setSession({ ...initial, scope });
+          return;
+        }
         const { draft }: { draft: PostDraftItem } = await response.json();
+        if (!draft.userId || draft.nicheId !== activeNicheId) throw new Error();
         if (controller.signal.aborted) return;
         // Apply board input only after access is verified, preserving its base revision.
         setSession({
-          draft: local ? { ...draft, draftText: local.text, revision: local.revision } : draft,
-          unsaved: Boolean(local && local.text !== draft.draftText),
+          scope: { userId: draft.userId, nicheId: draft.nicheId },
+          serverDraft: draft,
+          draft: local && local.text !== draft.draftText ? { ...draft, draftText: local.text, revision: local.revision } : draft,
         });
       } catch {
         if (!controller.signal.aborted) setError('Не удалось открыть черновик. Проверьте доступ и подключение.');
@@ -57,7 +69,7 @@ function OpenDraft({ id, personal, reset }: { id: string | null; personal: boole
     }
     void load();
     return () => controller.abort();
-  }, [id, local]);
+  }, [id, local, activeNicheId, initial, personal]);
 
   if (error) return <div role="alert">{error} <Link className="text-accent" href="/studio">К черновикам</Link></div>;
   if (!session) return <p role="status">Загружаем черновик...</p>;
@@ -66,10 +78,13 @@ function OpenDraft({ id, personal, reset }: { id: string | null; personal: boole
       onSelect={next => {
         if (next !== null) router.push(`/studio?id=${next}`);
         else if (id !== null) router.push('/studio');
-        else reset();
+        else {
+          window.history.replaceState(null, '', '/studio');
+          reset();
+        }
       }}
-      onCreated={draftId => router.replace(`/studio?id=${draftId}`)}
-      onDeleted={() => router.replace('/studio')}
+      onCreated={draftId => window.history.replaceState(null, '', `/studio?id=${draftId}`)}
+      onDeleted={() => { router.replace('/studio'); if (!id) reset(); }}
     />
   );
 }

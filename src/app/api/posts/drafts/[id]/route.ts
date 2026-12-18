@@ -137,10 +137,21 @@ export async function PATCH(
     }
     const nicheId = nicheCtx.nicheId;
 
+    if ((request.headers.has('X-Niche-Id') && request.headers.get('X-Niche-Id') !== String(nicheId)) ||
+        (request.headers.has('X-Studio-User') && request.headers.get('X-Studio-User') !== String(userId))) {
+      return NextResponse.json({ error: 'Изменился пользователь или ниша' }, { status: 403 });
+    }
     const updated = await prisma.$transaction(async tx => {
       const scope = { id: draftId, userId, nicheId };
       const existing = await lockDraft(tx, scope, expectedRevision);
-      if (existing instanceof NextResponse) return existing;
+      if (existing instanceof NextResponse) {
+        if (existing.status !== 409 || !request.headers.has('X-Studio-User')) return existing;
+        const current = await tx.postDraft.findFirst({ where: scope, include: postDraftInclude(userId, nicheId) });
+        if (!current) return draftNotFound();
+        return NextResponse.json({
+          error: 'Черновик уже изменён', draft: serializePostDraft(current),
+        }, { status: 409 });
+      }
 
       const content = parseContentPatch(body, existing.brief);
       if (content instanceof NextResponse) return content;

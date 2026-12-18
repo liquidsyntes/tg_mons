@@ -517,6 +517,7 @@ erDiagram
 | `userId` | `Int` | `user_id` | Нет | - | Владелец черновика (`User.id`, `onDelete: Cascade`) |
 | `nicheId` | `Int` | `niche_id` | Нет | - | Ниша владельца (`UserNiche.id`, `onDelete: Cascade`) |
 | `brief` | `Json` | `brief` | Нет | `{}` | Редакционный бриф в JSONB |
+| `creationKey` | `String?` (UUID) | `creation_key` | Да | NULL | Ключ повтора создания в пределах пользователя и ниши |
 | `revision` | `Int` | `revision` | Нет | `1` | Номер текущей редакции |
 | `targetChannelId` | `Int` | `target_channel_id` | Да | - | Целевой канал (`Channel.id`, `onDelete: SetNull`, `PostDraftTargetChannel`) |
 | `title` | `String` | `title` | Да | - | Рабочий заголовок карточки |
@@ -536,7 +537,7 @@ erDiagram
 - Уникальный B-tree `@@unique([draftId, number])` обслуживает и чтение истории по убыванию номера. После блокировки строки `post_drafts` проверяется `revision`, новый номер вычисляется от последнего снимка. Номера сохраняются при удалении старых снимков. Одна запись может добавить несколько версий либо ни одной. Для старых карточек история начинается перед первой заменой без массового заполнения. См. [контракт истории](api-reference.md#история-черновика).
 - **Таблица `PostDraftReference` (`post_draft_references`)**: `id` (PK), `draftId` (`draft_id`, `onDelete: Cascade`), `postId` (`post_id`, `onDelete: Cascade`, связь `DraftReference`), `position` (`Int`, default `0`), `createdAt` (`created_at`).
 - **Индексы и ограничения:**
-  - `PostDraft`: `@@index([nicheId, status])`, `@@index([nicheId, updatedAt])`, `@@index([userId, status])`, `@@index([userId, updatedAt])`, `@@index([publishedPostId])`;
+  - `PostDraft`: `@@unique([userId, nicheId, creationKey])`, `@@index([nicheId, status])`, `@@index([nicheId, updatedAt])`, `@@index([userId, status])`, `@@index([userId, updatedAt])`, `@@index([publishedPostId])`;
   - `PostDraftReference`: `@@unique([draftId, postId])`, `@@index([postId])`.
 - **Связи `PostDraft`:** `userNiche` (`Cascade`), `user` (`Cascade`), `targetChannel` (`Channel?`, `SetNull`), `publishedPost` (`Post?`, `SetNull`), `references` (`PostDraftReference[]`, `Cascade`), `versions` (`PostDraftVersion[]`, `Cascade`).
 
@@ -826,6 +827,7 @@ flowchart TD
 Файлы миграций расположены в каталоге `prisma/migrations/`.
 - На **18 декабря 2026 года** в проекте **42 миграции**. Последние миграции в порядке от новых к более ранним:
   - `20261218162000_post_draft_versions` добавляет таблицу версий, enum причин, индекс и каскадную связь с черновиком.
+  - `20261219001000_draft_creation_key` добавляет nullable UUID и уникальный индекс. Старые карточки и клиенты без ключа сохраняют NULL, заполнение задним числом не требуется. Применить до запуска обновлённого web.
   - `20261218110000_draft_brief_revision` добавляет бриф и номер рабочей редакции черновика.
   - `20261210210000_index_mentions` добавляет индексы `mentions(source_post_id)` и `mentions(target_tg_id, created_at)`. PostgreSQL может блокировать запись в `mentions` на время построения индексов.
   - `20261204080000_multi_niche_workspaces` добавляет рабочие пространства ниш.

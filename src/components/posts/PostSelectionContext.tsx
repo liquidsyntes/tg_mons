@@ -14,8 +14,9 @@ type BoardEdits = Record<number, { text: string; revision: number }>;
 type BoardState = [BoardEdits, React.Dispatch<React.SetStateAction<BoardEdits>>];
 
 export interface StudioSessionState {
+  scope?: { userId: number; nicheId: number };
+  serverDraft?: PostDraftItem;
   draft?: PostDraftItem;
-  unsaved?: boolean;
   referencePostIds?: number[];
   materials?: Array<{ id: number; channelTitle: string; excerpt: string }>;
   initialTitle?: string;

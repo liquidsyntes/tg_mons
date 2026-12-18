@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import {
   AlertTriangle,
@@ -48,7 +48,8 @@ import type {
 } from '@/lib/types';
 import { usePostSelection, type StudioSessionState } from './PostSelectionContext';
 import { BRIEF_LIMITS } from '@/lib/draft-brief';
-import { briefLabels } from './DraftComparison';
+import { backupPrefix, logoutKey, readBackups, type StudioBackup, type StudioFields } from '@/lib/studio-backup';
+import { briefLabels, DraftComparison } from './DraftComparison';
 import { DraftHistory } from './DraftHistory';
 import { TelegramHtmlPreview } from './TelegramHtmlPreview';
 
@@ -66,6 +67,22 @@ function toDatetimeLocalValue(iso: string | null): string {
   if (Number.isNaN(date.getTime())) return '';
   const pad = (n: number) => String(n).padStart(2, '0');
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+function fromDraft(item: PostDraftItem): StudioFields {
+  return {
+    title: item.title ?? '', draftText: item.draftText, brief: item.brief,
+    targetFormat: item.targetFormat, status: item.status, plannedForLocal: toDatetimeLocalValue(item.plannedFor),
+    note: item.note ?? '', referencePostIds: item.references?.map(ref => ref.postId) ?? [],
+  };
+}
+
+function sameInput(input: StudioFields, item: PostDraftItem) {
+  const normalize = (value: StudioFields) => JSON.stringify({
+    ...value, title: value.title.trim(), note: value.note.trim(), draftText: value.draftText.trim(),
+    brief: Object.keys(briefLabels).map(key => value.brief[key as keyof PostDraftBrief]?.trim() || ''),
+  });
+  return normalize(input) === normalize(fromDraft(item));
 }
 
 interface EditorProps {
@@ -104,15 +121,22 @@ export function StudioEditor({ session, personal, onSelect, onCreated, onDeleted
       excerpt: post?.text?.slice(0, 140) ?? selection?.excerpt ?? '',
     };
   });
-  const sourceAnalysisId = draft?.sourceAnalysisId ?? session.sourceAnalysisId;
   const [variants, setVariants] = useState<PostDraftVariants | null>(draft?.variants ?? null);
   const [showMaterials, setShowMaterials] = useState(true);
   const [showAi, setShowAi] = useState(true);
   const [split, setSplit] = useState(true);
   const [activeTab, setActiveTab] = useState<'editor' | 'preview' | 'history' | 'materials' | 'ai'>('editor');
-  const snapshot = JSON.stringify({ title, draftText, brief, targetFormat, status, plannedForLocal, note, referencePostIds, variants });
-  const [saved, setSaved] = useState(session.unsaved || session.initialDraftText ? null : snapshot);
-  const dirty = saved !== snapshot;
+  const fields = useMemo<StudioFields>(() => ({
+    title, draftText, brief, targetFormat, status, plannedForLocal, note, referencePostIds,
+  }), [title, draftText, brief, targetFormat, status, plannedForLocal, note, referencePostIds]);
+  const snapshot = JSON.stringify({ ...fields, variants });
+  const [saved, setSaved] = useState(() => session.serverDraft
+    ? { ...fromDraft(session.serverDraft), variants }
+    : session.initialDraftText ? null : { ...fields, variants });
+  const emptyNew = !draftId && !title.trim() && !draftText.trim() && !note.trim() &&
+    !Object.values(brief).some(value => value?.trim()) && !referencePostIds.length && !plannedForLocal;
+  const dirty = JSON.stringify(saved) !== snapshot && !emptyNew;
+  const canSave = dirty || (!draftId && !emptyNew);
   const mounted = useRef(false);
   const setEdits = boardState?.[1];
   function clearBoardEdit(id: number) {
@@ -151,14 +175,14 @@ export function StudioEditor({ session, personal, onSelect, onCreated, onDeleted
     mounted.current = true;
     function updateList(event: Event) {
       const item: PostDraftItem = (event as CustomEvent).detail;
-      if (item.id && item.nicheId === draft?.nicheId) setDrafts(prev => [item, ...prev.filter(d => d.id !== item.id)]);
+      if (item.id && item.nicheId === (session.scope?.nicheId ?? draft?.nicheId)) setDrafts(prev => [item, ...prev.filter(d => d.id !== item.id)]);
     }
     window.addEventListener('tgmon:draft-saved', updateList);
     return () => {
       mounted.current = false;
       window.removeEventListener('tgmon:draft-saved', updateList);
     };
-  }, [draft?.nicheId]);
+  }, [draft?.nicheId, session.scope]);
 
   useEffect(() => {
     let cancelled = false;
@@ -404,71 +428,229 @@ export function StudioEditor({ session, personal, onSelect, onCreated, onDeleted
     }
   }
 
-  async function handleSave() {
-    setSaving(true);
-    setError(null);
-    setSaveNotice(null);
+  const { scope } = session;
+  const [creationKey, setCreationKey] = useState(() => crypto.randomUUID());
+  const [instance] = useState(() => crypto.randomUUID());
+  const [copies, setCopies] = useState<ReturnType<typeof readBackups>>([]);
+  const [storageFailed, setStorageFailed] = useState(false);
+  const server = useRef(session.serverDraft ?? draft);
+  const [conflict, setConflict] = useState<PostDraftItem | null>(null);
+  const [failed, setFailed] = useState<string | null>(null);
+  const [historyBusy, setHistoryBusy] = useState(false);
+  const [stopped, setStopped] = useState(false);
+  const writing = useRef(false);
+  const backupKey = scope ? backupPrefix(scope, draftId) + instance : '';
+  const previousKey = useRef('');
+  const recovered = useRef<(typeof copies)[number] | null>(null);
+  const [sourceAnalysisId, setSourceAnalysisId] = useState(draft?.sourceAnalysisId ?? session.sourceAnalysisId);
+
+  useEffect(() => {
+    if (!scope) return;
     try {
-      const plannedIso = plannedForLocal ? new Date(plannedForLocal).toISOString() : null;
-      const payload = {
-        title: title.trim() || null,
-        draftText,
-        status,
-        targetFormat,
-        plannedFor: plannedIso,
-        note: note.trim() || null,
-        brief,
-        versionReason,
-        ...(draftId !== null ? { expectedRevision: revision } : {}),
-        ...(draftId === null || referencePostIds !== savedReferences.current ? { referencePostIds } : {}),
-        ...(variants ? { variants } : {}),
-        ...(draftId === null && sourceAnalysisId ? { sourceAnalysisId } : {}),
-      };
+      setCopies(readBackups(scope, draftId).filter(copy => copy.key !== backupKey));
+    } catch {
+      setStorageFailed(true);
+    }
+  }, [scope, draftId, backupKey]);
 
-      const url = draftId ? `/api/posts/drafts/${draftId}` : '/api/posts/drafts';
-      const method = draftId ? 'PATCH' : 'POST';
-      const response = await fetch(url, {
-        method,
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-      });
-      const data = (await response.json().catch(() => null)) as {
-        error?: string;
-        draft?: PostDraftItem;
-      } | null;
-      if (!response.ok || !data?.draft) {
-        throw new Error(data?.error || 'Не удалось сохранить черновик');
+  useLayoutEffect(() => {
+    if (!backupKey || stopped) return;
+    try {
+      if (dirty || saving || conflict) {
+        const backup: StudioBackup = { fields, revision, creationKey, sourceAnalysisId, conflict: !!conflict };
+        localStorage.setItem(backupKey, JSON.stringify(backup));
+      } else {
+        localStorage.removeItem(backupKey);
       }
+      if (previousKey.current && previousKey.current !== backupKey) localStorage.removeItem(previousKey.current);
+      previousKey.current = backupKey;
+      const original = recovered.current;
+      if (original && localStorage.getItem(original.key) === original.raw) localStorage.removeItem(original.key);
+      recovered.current = null;
+      setStorageFailed(false);
+    } catch {
+      setStorageFailed(true);
+    }
+  }, [backupKey, fields, dirty, saving, conflict, revision, creationKey, sourceAnalysisId, stopped]);
 
+  useEffect(() => {
+    const stop = (event?: Event) => {
+      if (event?.type === 'tgmon:niche-changed' && event instanceof CustomEvent && event.detail === scope?.nicheId) return;
+      mounted.current = false;
+      setStopped(true);
+      setCopies([]);
+    };
+    const storage = (event: StorageEvent) => {
+      if (event.key === logoutKey) stop();
+      else if (event.newValue === null) setCopies(prev => prev.filter(copy => copy.key !== event.key));
+    };
+    const online = () => setFailed(null);
+    window.addEventListener('tgmon:niche-changed', stop);
+    window.addEventListener(logoutKey, stop);
+    window.addEventListener('storage', storage);
+    window.addEventListener('online', online);
+    return () => {
+      window.removeEventListener('tgmon:niche-changed', stop);
+      window.removeEventListener(logoutKey, stop);
+      window.removeEventListener('storage', storage);
+      window.removeEventListener('online', online);
+    };
+  }, [scope]);
+
+  useEffect(() => {
+    if (stopped || (!dirty && !saving && !conflict)) return;
+    const warn = (event: BeforeUnloadEvent) => {
       if (!mounted.current) return;
-      if (!draftId) onCreated(data.draft.id);
-      clearBoardEdit(data.draft.id);
-      setDraftId(data.draft.id);
-      setRevision(data.draft.revision);
-      setSaved(snapshot);
-      setVersionReason('manual');
-      savedReferences.current = referencePostIds;
-      setSaveNotice('Черновик сохранён в контент-план');
-      if (typeof window !== 'undefined') {
-        window.dispatchEvent(new CustomEvent('tgmon:draft-saved', { detail: data.draft }));
+      event.preventDefault();
+      event.returnValue = true;
+    };
+    const guard = (event: Event) => {
+      if (!storageFailed || !(event.target instanceof Element)) return;
+      if (event.type === 'submit' && !event.target.matches('form[action="/api/auth/logout"]')) return;
+      if (event.type === 'click' && !event.target.closest('a[href], [aria-label="Все ниши"], [aria-label="Переключение ниши"] button')) return;
+      if (!window.confirm('Локальная копия недоступна. Уйти и потерять несохранённый ввод?')) {
+        event.preventDefault();
+        event.stopPropagation();
       }
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : 'Ошибка сохранения');
-    } finally {
-      setSaving(false);
+    };
+    window.addEventListener('beforeunload', warn);
+    document.addEventListener('click', guard, true);
+    document.addEventListener('submit', guard, true);
+    return () => {
+      window.removeEventListener('beforeunload', warn);
+      document.removeEventListener('click', guard, true);
+      document.removeEventListener('submit', guard, true);
+    };
+  }, [dirty, saving, conflict, stopped, storageFailed]);
+
+  function restoreLocal(copy: (typeof copies)[number]) {
+    if (dirty && !window.confirm('Заменить текущий ввод локальной копией?')) return;
+    const { fields: input, revision: base, creationKey: key, sourceAnalysisId: source } = copy.backup;
+    recovered.current = copy;
+    setCopies(prev => prev.filter(item => item !== copy));
+    setCreationKey(key);
+    setSourceAnalysisId(source);
+    setTitle(input.title);
+    setBrief(input.brief);
+    setDraftText(input.draftText);
+    setNote(input.note);
+    setPlannedForLocal(input.plannedForLocal);
+    setTargetFormat(input.targetFormat);
+    setStatus(input.status);
+    setReferencePostIds(input.referencePostIds);
+    setRevision(base);
+    setFailed(null);
+    setError(null);
+    if (draftId && server.current && (copy.backup.conflict || base !== server.current.revision)) {
+      setConflict(server.current);
     }
   }
 
+  function separateCopy() {
+    server.current = undefined;
+    setDraftId(null);
+    setRevision(null);
+    setCreationKey(crypto.randomUUID());
+    setSaved(null);
+    setStatus('idea');
+    setPlannedForLocal('');
+    setConflict(null);
+    setError(null);
+    setFailed(null);
+    window.history.replaceState(null, '', '/studio');
+  }
+
+  const latest = useRef(snapshot);
+  const deadline = useRef(0);
+  useLayoutEffect(() => {
+    latest.current = snapshot;
+    deadline.current = Date.now() + 2000;
+  }, [snapshot]);
+
+  async function handleSave(automatic = false) {
+    if (!mounted.current || writing.current || historyBusy || deleting || conflict || stopped || !canSave) return;
+    writing.current = true;
+    setSaving(true);
+    setError(null);
+    setSaveNotice(null);
+    const headers = new Headers({ 'Content-Type': 'application/json' });
+    if (scope) {
+      headers.set('X-Niche-Id', String(scope.nicheId));
+      headers.set('X-Studio-User', String(scope.userId));
+    }
+    try {
+      const values = { ...fields, variants };
+      const changes = Object.fromEntries(Object.entries(values).filter(([key, value]) =>
+        !draftId || !saved || JSON.stringify(value) !== JSON.stringify(saved[key as keyof typeof values])));
+      if ('plannedForLocal' in changes) {
+        delete changes.plannedForLocal;
+        changes.plannedFor = plannedForLocal ? new Date(plannedForLocal).toISOString() : null;
+      }
+      const payload = {
+        ...changes,
+        versionReason: automatic && versionReason === 'manual' ? 'autosave' : versionReason,
+        ...(draftId ? { expectedRevision: revision } : { creationKey, sourceAnalysisId }),
+      };
+      const url = draftId ? `/api/posts/drafts/${draftId}` : '/api/posts/drafts';
+      const response = await fetch(url, {
+        method: draftId ? 'PATCH' : 'POST', headers, body: JSON.stringify(payload),
+        signal: AbortSignal.timeout(30000),
+      });
+      const data: { draft?: PostDraftItem; error?: string; replayed?: boolean } = await response.json();
+      if (!mounted.current) return;
+      const item = data.draft;
+      if (!item || (!response.ok && response.status !== 409)) throw new Error(data.error || 'Не удалось сохранить черновик');
+      if ((draftId && draftId !== item.id) ||
+          (scope && (item.userId !== scope.userId || item.nicheId !== scope.nicheId))) {
+        throw new Error('Изменился доступ');
+      }
+      server.current = item;
+      if (response.status === 409) {
+        setConflict(item);
+        return;
+      }
+      if (!draftId) onCreated(item.id);
+      setDraftId(item.id);
+      setRevision(item.revision);
+      if (data.replayed && (item.revision !== 1 || !sameInput(fields, item))) {
+        setConflict(item);
+        return;
+      }
+      clearBoardEdit(item.id);
+      setSaved(values);
+      setFailed(null);
+      if (latest.current === snapshot) {
+        setVersionReason('manual');
+        setSaveNotice(automatic ? 'Сохранено' : 'Черновик сохранён в контент-план');
+      }
+      savedReferences.current = referencePostIds;
+      window.dispatchEvent(new CustomEvent('tgmon:draft-saved', { detail: item }));
+    } catch (reason) {
+      if (!mounted.current) return;
+      setFailed(snapshot);
+      setError(reason instanceof Error && !(reason instanceof TypeError) ? reason.message : 'Нет связи. Повторите сохранение.');
+    } finally {
+      writing.current = false;
+      if (mounted.current) setSaving(false);
+    }
+  }
+
+  const saveLatest = useRef(handleSave);
+  useLayoutEffect(() => { saveLatest.current = handleSave; });
+  useEffect(() => {
+    if (!personal || !dirty || stopped || saving || historyBusy || deleting || conflict || failed === snapshot) return;
+    const timer = window.setTimeout(() => void saveLatest.current(true), Math.max(0, deadline.current - Date.now()));
+    return () => window.clearTimeout(timer);
+  }, [personal, dirty, stopped, saving, historyBusy, deleting, conflict, failed, snapshot]);
+
   function applyVersion(draft: PostDraftItem, message: string) {
     if (!mounted.current) return;
+    server.current = draft;
     clearBoardEdit(draft.id);
     setRevision(draft.revision);
     setBrief(draft.brief);
-    setSaved(JSON.stringify({
-      title: draft.title ?? '', draftText: draft.draftText, brief: draft.brief, targetFormat: draft.targetFormat,
-      status: draft.status, plannedForLocal: toDatetimeLocalValue(draft.plannedFor), note: draft.note ?? '',
-      referencePostIds: savedReferences.current, variants: draft.variants,
-    }));
+    setSaved({ ...fromDraft(draft), referencePostIds: savedReferences.current, variants: draft.variants });
+    setFailed(null);
     setTitle(draft.title ?? '');
     setDraftText(draft.draftText);
     setTargetFormat(draft.targetFormat);
@@ -494,6 +676,9 @@ export function StudioEditor({ session, personal, onSelect, onCreated, onDeleted
       }
       if (!mounted.current) return;
       clearBoardEdit(draftId);
+      if (backupKey) {
+        try { localStorage.removeItem(backupKey); } catch { setStorageFailed(true); }
+      }
       onDeleted();
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'Ошибка удаления черновика');
@@ -505,10 +690,11 @@ export function StudioEditor({ session, personal, onSelect, onCreated, onDeleted
   const limitProgress = Math.min(100, Math.round((inspection.visibleLength / inspection.limit) * 100));
 
   function selectDraft(next: number | null) {
-    if (!dirty || window.confirm('Перейти без сохранения изменений?')) onSelect(next);
+    if ((!dirty && !conflict) || window.confirm('Перейти без сохранения изменений на сервере?')) onSelect(next);
   }
 
   const editing = activeTab !== 'preview' && activeTab !== 'history';
+  if (stopped) return <p role="alert">Сеанс изменился. Откройте Студию заново.</p>;
   const panelButton = 'rounded border border-border px-3 py-2 text-xs text-slate-300 hover:text-white aria-pressed:bg-slate-800 aria-pressed:text-accent';
   return (
     <section aria-label="Студия подготовки поста" className="space-y-3 [overflow-wrap:anywhere] [&_:focus-visible]:!outline [&_:focus-visible]:!outline-2 [&_:focus-visible]:!outline-accent">
@@ -516,19 +702,20 @@ export function StudioEditor({ session, personal, onSelect, onCreated, onDeleted
         <Wand2 className="h-5 w-5 text-accent" />
         <h1 className="text-lg font-bold">Студия</h1>
         <HelpPopover sectionId="post-studio" />
-        <select aria-label="Черновики активной ниши" value={draftId ?? ''} disabled={saving || deleting}
+        <select aria-label="Черновики активной ниши" value={draftId ?? ''} disabled={saving || historyBusy || deleting}
           onChange={e => selectDraft(Number(e.target.value) || null)}
           className="min-w-0 max-w-full flex-1 rounded border border-border bg-slate-950 p-2 text-sm sm:max-w-xs">
           <option value="">Новый пост</option>
           {drafts.map(item => <option key={item.id} value={item.id}>{item.title || item.draftText.slice(0, 60) || `#${item.id}`}</option>)}
         </select>
-        <button className={panelButton} disabled={saving || deleting} onClick={() => selectDraft(null)}>С нуля</button>
+        <button className={panelButton} disabled={saving || historyBusy || deleting} onClick={() => selectDraft(null)}>С нуля</button>
         <span role="status" className="mr-auto text-xs text-slate-400">
-          {saving ? 'Сохранение...' : dirty ? 'Есть изменения' : saveNotice || (draftId ? 'Сохранено' : 'Новый черновик')}
+          {conflict ? 'Конфликт редакций' : saving ? 'Сохранение...' :
+            failed === snapshot ? 'Ошибка сохранения' : dirty ? 'Есть изменения' : saveNotice || (draftId ? 'Сохранено' : 'Новый черновик')}
         </span>
             <button
               type="button"
-              disabled={!personal || saving || deleting || draftText.length > 8000}
+              disabled={!personal || !canSave || saving || historyBusy || !!conflict || deleting || draftText.length > 8000}
               onClick={() => void handleSave()}
               className="inline-flex items-center gap-1.5 rounded-xl bg-accent px-4 py-1.5 text-xs font-bold text-slate-950 hover:opacity-90 disabled:opacity-50"
             >
@@ -537,6 +724,32 @@ export function StudioEditor({ session, personal, onSelect, onCreated, onDeleted
             </button>
 
       </div>
+      {storageFailed && <p role="alert" className="text-amber-300">Локальная копия недоступна. При закрытии страницы можно потерять ввод.</p>}
+      {dirty && backupKey && !storageFailed && <p className="text-xs text-slate-400">Есть локальная копия в этом браузере</p>}
+      {copies.map(copy => (
+        <div key={copy.key} className="rounded border border-border p-3 text-sm">
+          Локальная копия: {copy.backup.fields.title || copy.backup.fields.draftText.slice(0, 60) || 'Без заголовка'}
+          <button className={panelButton} disabled={saving || historyBusy || !!conflict} onClick={() => restoreLocal(copy)}>Восстановить ввод</button>
+        </div>
+      ))}
+      {conflict && (
+        <section className="space-y-3 rounded border border-amber-500/50 p-3 text-sm">
+          <h3>Серверная редакция отличается. Автосохранение остановлено.</h3>
+          <DraftComparison left={{ label: 'Мой вариант', content: fields }} right={{ label: 'На сервере', content: conflict }} />
+          <button className={panelButton} onClick={() => {
+            if (!window.confirm('Заменить свой ввод серверной редакцией?')) return;
+            savedReferences.current = conflict.references.map(ref => ref.postId);
+            setReferencePostIds(savedReferences.current);
+            setStatus(conflict.status);
+            setPlannedForLocal(toDatetimeLocalValue(conflict.plannedFor));
+            setNote(conflict.note ?? '');
+            setVariants(conflict.variants);
+            applyVersion(conflict, 'Открыта серверная редакция');
+            setConflict(null);
+          }}>Открыть серверную версию</button>
+          <button className={panelButton} onClick={separateCopy}>Сохранить свой вариант отдельной копией</button>
+        </section>
+      )}
       {!personal && <p role="alert">Для сохранения и личного превью войдите под персональной учётной записью.</p>}
       {draftText.length > 8000 && <p role="alert">Сократите текст с разметкой до 8000 символов.</p>}
       {listError && <p role="alert">Не удалось загрузить список черновиков и рекомендации.</p>}
@@ -610,7 +823,7 @@ export function StudioEditor({ session, personal, onSelect, onCreated, onDeleted
         <button className={panelButton + ' hidden lg:block'} aria-pressed={showAi} onClick={() => setShowAi(!showAi)}>AI</button>
         <button className={panelButton + ' hidden xl:block'} aria-pressed={split} onClick={() => { setActiveTab('editor'); setSplit(!split); }}>Текст и превью</button>
       </div>
-      <fieldset disabled={saving || deleting} className="flex min-w-0 items-start gap-4">
+      <fieldset disabled={historyBusy || deleting} className="flex min-w-0 items-start gap-4">
         <aside className={`w-full min-w-0 space-y-3 lg:max-h-[calc(100dvh-14rem)] lg:overflow-y-auto lg:pr-2 lg:w-72 lg:shrink-0 ${activeTab === 'materials' ? 'block' : 'hidden'} ${showMaterials ? 'lg:block' : 'lg:hidden'}`}>
           <details open className="space-y-2">
             <summary className="cursor-pointer text-sm font-semibold">Материалы · {referencePostIds.length ? referencePostIds.length : <span>С нуля (без референса)</span>}</summary>
@@ -995,8 +1208,8 @@ export function StudioEditor({ session, personal, onSelect, onCreated, onDeleted
                   draftId={draftId}
                   revision={revision}
                   current={{ title, draftText, targetFormat, brief }}
-                  busy={saving || deleting || generatingAi || transformingAction !== null}
-                  onBusy={setSaving}
+                  busy={saving || historyBusy || !!conflict || deleting || generatingAi || transformingAction !== null}
+                  onBusy={setHistoryBusy}
                   onSaved={applyVersion}
                 />
               ) : (
@@ -1107,7 +1320,7 @@ export function StudioEditor({ session, personal, onSelect, onCreated, onDeleted
             {draftId !== null && (
               <button
                 type="button"
-                disabled={deleting || saving}
+                disabled={deleting || historyBusy || saving || !!conflict}
                 onClick={() => void handleDelete()}
                 className="inline-flex items-center gap-1.5 rounded-xl border border-rose-500/40 bg-rose-500/10 px-3 py-1.5 text-xs text-rose-300 hover:bg-rose-500/20 disabled:opacity-50"
               >

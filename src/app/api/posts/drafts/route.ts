@@ -64,6 +64,10 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
     }
     const nicheId = nicheCtx.nicheId;
 
+    if (request.nextUrl.searchParams.get('scope') === 'studio') {
+      return NextResponse.json({ userId: auth.userId, nicheId });
+    }
+
     const drafts = await prisma.postDraft.findMany({
       where: {
         userId: auth.userId,
@@ -138,6 +142,11 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
   const { versionReason = 'manual', copyFrom } = body;
   if (!isDraftSaveReason(versionReason)) {
     return NextResponse.json({ error: 'Некорректная причина сохранения' }, { status: 400 });
+  }
+  const { creationKey } = body;
+  if (creationKey !== undefined && (typeof creationKey !== 'string' ||
+    !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(creationKey))) {
+    return NextResponse.json({ error: 'Некорректный ключ создания' }, { status: 400 });
   }
   let source: { draftId: number; id: number } | undefined;
   if (copyFrom !== undefined) {
@@ -268,6 +277,12 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
       );
     }
 
+    const { nicheId } = nicheCtx;
+    const userId = auth.userId;
+    if ((request.headers.has('X-Niche-Id') && request.headers.get('X-Niche-Id') !== String(nicheId)) ||
+        (request.headers.has('X-Studio-User') && request.headers.get('X-Studio-User') !== String(userId))) {
+      return NextResponse.json({ error: 'Изменился пользователь или ниша' }, { status: 403 });
+    }
     const refAccess = await verifyReferencePostsAccess(auth.userId, refParsed.ids, nicheCtx.nicheId);
     if (!refAccess.ok) {
       return NextResponse.json({ error: refAccess.error }, { status: refAccess.status });
@@ -310,6 +325,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
       data: {
         userId: auth.userId,
         nicheId: nicheCtx.nicheId,
+        creationKey,
         targetChannelId,
         ...content,
         versions: initialVersion(content, versionReason),
@@ -329,7 +345,16 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
             : undefined,
       },
       include: postDraftInclude(auth.userId, nicheCtx.nicheId),
+    }).catch(async (error: unknown) => {
+      // The unique index arbitrates concurrent retries, including nested creates.
+      if (!creationKey || !(error instanceof Error) || !('code' in error) || error.code !== 'P2002') throw error;
+      const existing = await prisma.postDraft.findFirst({
+        where: { userId, nicheId, creationKey }, include: postDraftInclude(userId, nicheId),
+      });
+      if (!existing) throw error;
+      return NextResponse.json({ draft: serializePostDraft(existing), replayed: true });
     });
+    if (created instanceof NextResponse) return created;
 
     metricsCache.invalidate();
     return NextResponse.json(

@@ -11,6 +11,7 @@ import React, {
 } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
 import type { NichesHubResponse, UserNicheSummary } from '@/lib/types';
+import { clearStudioOnLogout } from '@/lib/studio-backup';
 import { NicheModal } from './NicheModal';
 
 export const NICHE_SESSION_STORAGE_KEY = 'tgmon:niche-id';
@@ -145,7 +146,9 @@ export function NicheProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     installFetchPatch();
+    document.addEventListener('submit', clearStudioOnLogout);
     return () => {
+      document.removeEventListener('submit', clearStudioOnLogout);
       if (typeof window !== 'undefined' && originalFetchRef.current) {
         window.fetch = originalFetchRef.current;
         originalFetchRef.current = null;

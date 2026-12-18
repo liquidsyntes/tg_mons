@@ -21,7 +21,7 @@ afterEach(() => {
 });
 
 function draft(id: number) {
-  return Response.json({ draft: { id, revision: 2, draftText: 'Текст ' + id, references: [], brief: {} } });
+  return Response.json({ draft: { id, userId: 1, nicheId: activeNicheId, revision: 2, draftText: 'Текст ' + id, references: [], brief: {} } });
 }
 
 describe('StudioWorkspace', () => {

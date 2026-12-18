@@ -2,7 +2,8 @@
 import React from 'react';
 import type { StudioSessionState } from '../PostSelectionContext';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { readBackups } from '@/lib/studio-backup';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 
 const mockAiRequest = vi.hoisted(() => vi.fn());
 const mockDownloadMarkdown = vi.hoisted(() => vi.fn());
@@ -49,7 +50,67 @@ describe('StudioEditor', () => {
 
   afterEach(() => {
     cleanup();
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+    localStorage.clear();
     vi.unstubAllGlobals();
+  });
+
+  it('debounces edits, serializes writes and never acknowledges newer input with an old response', async () => {
+    vi.useFakeTimers();
+    const scope = { userId: 5, nicheId: 8 };
+    const pending = Promise.withResolvers<Response>();
+    const item = { ...scope, id: 42, revision: 1, draftText: 'AB', references: [] };
+    const fetcher = vi.fn().mockResolvedValueOnce(Response.json({})).mockReturnValueOnce(pending.promise)
+      .mockResolvedValueOnce(Response.json({ draft: { ...item, revision: 2, draftText: 'ABC' } }));
+    vi.stubGlobal('fetch', fetcher);
+    render(<StudioEditor session={{ scope }} personal onSelect={vi.fn()} onCreated={vi.fn()} onDeleted={vi.fn()} />);
+    const advance = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+    await advance(2100);
+    const change = (value: string) => fireEvent.change(screen.getByLabelText('Текст черновика Telegram'), { target: { value } });
+    change('A');
+    await advance(1500);
+    change('AB');
+    await advance(1999);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    expect(readBackups(scope, null)[0].backup.fields.draftText).toBe('AB');
+    expect(readBackups({ ...scope, userId: 6 }, null)).toEqual([]);
+    expect(readBackups({ ...scope, nicheId: 9 }, null)).toEqual([]);
+    await advance(1);
+    expect(fetcher.mock.calls[1][1].headers.get('X-Niche-Id')).toBe('8');
+    change('ABC');
+    await advance(1200);
+    expect(fetcher).toHaveBeenCalledTimes(2);
+    await act(async () => pending.resolve(Response.json({ draft: item })));
+    expect(screen.queryByText('Сохранено')).toBeNull();
+    expect(readBackups(scope, 42)[0].backup.fields.draftText).toBe('ABC');
+    await advance(800);
+    expect(JSON.parse(fetcher.mock.calls[2][1].body)).toEqual({
+      draftText: 'ABC', expectedRevision: 1, versionReason: 'autosave',
+    });
+    expect(readBackups(scope, 42)).toEqual([]);
+    expect(screen.getByText('Сохранено')).toBeDefined();
+  });
+
+  it('reuses the creation key after a lost response and retains text on 403 and quota failure', async () => {
+    vi.useFakeTimers();
+    const fetcher = vi.fn().mockResolvedValueOnce(Response.json({})).mockRejectedValueOnce(new TypeError())
+      .mockResolvedValueOnce(Response.json({ error: 'Нет доступа' }, { status: 403 }));
+    vi.stubGlobal('fetch', fetcher);
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new DOMException('quota'); });
+    render(<StudioEditor session={{ scope: { userId: 1, nicheId: 2 } }} personal
+      onSelect={vi.fn()} onCreated={vi.fn()} onDeleted={vi.fn()} />);
+    fireEvent.change(screen.getByLabelText('Текст черновика Telegram'), { target: { value: 'Ввод' } });
+    expect(screen.getByText(/Локальная копия недоступна/)).toBeDefined();
+    await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
+    fireEvent(window, new Event('online'));
+    await act(async () => { await vi.advanceTimersByTimeAsync(10); });
+    const key = (i: number) => JSON.parse(fetcher.mock.calls[i][1].body).creationKey;
+    expect(key(1)).toBeTruthy();
+    expect(key(2)).toBe(key(1));
+    expect(screen.getByDisplayValue('Ввод')).toBeDefined();
+    expect(screen.getByText('Нет доступа')).toBeDefined();
+    expect(screen.queryByText('Сохранено')).toBeNull();
   });
 
   it('generates AI draft from scratch, applies hook chip, checks 1024/4096 limits, renders safe AST preview and saves draft', async () => {
@@ -197,7 +258,7 @@ describe('StudioEditor', () => {
     const fetchMock = vi.fn()
       .mockResolvedValueOnce(Response.json({}))
       .mockResolvedValueOnce(Response.json({ draft: { ...draft, revision: 3 } }))
-      .mockResolvedValueOnce(Response.json({ error: 'Конфликт редакций' }, { status: 409 }));
+      .mockResolvedValueOnce(Response.json({ draft: { ...draft, revision: 4, draftText: 'Другой текст' } }, { status: 409 }));
     vi.stubGlobal('fetch', fetchMock);
     render(<StudioEditor session={mockSelectionState.studioSession} personal onSelect={vi.fn()} onCreated={vi.fn()} onDeleted={mockCloseStudio} />);
     expect(screen.getByDisplayValue('Тема')).toBeDefined();
@@ -213,10 +274,20 @@ describe('StudioEditor', () => {
     fireEvent.change(screen.getByLabelText('Текст черновика Telegram'), { target: { value: 'Свой текст' } });
     fireEvent.click(save);
     await screen.findByText('Конфликт редакций');
+    expect(screen.getByText('На сервере')).toBeDefined();
+    expect(screen.getByText('Мой вариант')).toBeDefined();
+    expect(save.hasAttribute('disabled')).toBe(true);
     expect(JSON.parse(fetchMock.mock.calls[2][1].body)).toMatchObject({ expectedRevision: 3 });
     expect(screen.getByDisplayValue('Свой текст')).toBeDefined();
     expect(screen.getByDisplayValue('Интервью')).toBeDefined();
     expect(mockCloseStudio).not.toHaveBeenCalled();
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true);
+    fireEvent.click(screen.getByText('Открыть серверную версию'));
+    expect(screen.getByDisplayValue('Свой текст')).toBeDefined();
+    fireEvent.click(screen.getByText('Открыть серверную версию'));
+    expect(confirm).toHaveBeenCalledTimes(2);
+    expect(screen.getByDisplayValue('Другой текст')).toBeDefined();
+    expect(fetchMock).toHaveBeenCalledTimes(3);
   });
 
   it('loads history on demand, compares safely, copies and restores without losing local input on conflict', async () => {
