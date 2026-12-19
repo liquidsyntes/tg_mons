@@ -1063,12 +1063,23 @@ export interface PostAnalysisSavedPayload {
 
 export type PostDraftTargetFormat = 'text' | 'media';
 
-export type PostStudioTransformAction =
-  | 'shorten'
-  | 'punch_hook'
-  | 'adapt_voice'
-  | 'add_cta'
-  | 'structure_bullets';
+export const STUDIO_ACTIONS = {
+  shorten: 'Сократить', punch_hook: 'Усилить хук', adapt_voice: 'В голос канала',
+  add_cta: 'Добавить CTA', structure_bullets: 'Список / буллиты',
+} as const;
+export type PostStudioTransformAction = keyof typeof STUDIO_ACTIONS;
+
+export const STUDIO_LIMITS = { turns: 4, instruction: 1000, summary: 2000 } as const;
+export interface StudioTurn {
+  instruction: string;
+  summary: string;
+}
+
+export interface StudioContext {
+  brief: PostDraftBrief;
+  dialogue: StudioTurn[];
+  proposal?: string;
+}
 
 export interface PostDraftVariants {
   hooks: string[];
@@ -1185,6 +1196,7 @@ export interface PostDraftItem {
 }
 
 export interface PostStudioDraftAiResult {
+  summary?: string;
   title: string;
   draftText: string;
   hooks: string[];
@@ -1199,11 +1211,18 @@ export interface PostStudioDraftAiResult {
 }
 
 export interface PostStudioTransformAiResult {
-  action: PostStudioTransformAction;
+  action: PostStudioTransformAction | 'custom';
+  channelVoiceNotes?: string[];
   draftText: string;
   summary: string;
   hooks: string[];
   ctas: string[];
+}
+
+export interface StudioAdvice {
+  kind: 'advice';
+  summary: string;
+  channelVoiceNotes: string[];
 }
 
 export type NicheColor = 'cyan' | 'emerald' | 'amber' | 'violet' | 'rose' | 'sky';

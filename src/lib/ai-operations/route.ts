@@ -6,18 +6,12 @@ import { prisma } from '../prisma';
 import { logger } from '../logger';
 import { AiOperationError, canonicalHash, operationContext, reserveOperation } from './store';
 import { parseAnalyzePostIds } from '../metrics/post-anatomy';
-import { isValidTargetFormat, parsePositiveIntId, parseReferencePostIds } from '../post-drafts';
+import { parseStudioInput } from './studio-input';
+import { parsePositiveIntId, parseReferencePostIds } from '../post-drafts';
 import { resolveRequestNiche } from '../user-niches';
 import { AI_DAYS_ERROR, isValidAiDays, parseAiRecordId } from './payload';
 
 const MAX_POST_ACCESS_CHECK = 20;
-const STUDIO_TRANSFORM_ACTIONS = new Set([
-  'shorten',
-  'punch_hook',
-  'adapt_voice',
-  'add_cta',
-  'structure_bullets',
-]);
 
 function validateKindPayload(kind: string, body: Record<string, unknown>): string | null {
   if (kind === 'summary' || kind === 'audience' || kind === 'compare' || kind === 'content-gap') {
@@ -44,27 +38,8 @@ function validateKindPayload(kind: string, body: Record<string, unknown>): strin
   if (kind === 'post-analysis' && parseAnalyzePostIds(body.postIds) === null) {
     return 'Выберите от 1 до 5 публикаций для AI-разбора';
   }
-  if (kind === 'post-draft') {
-    const refs = parseReferencePostIds(body.referencePostIds);
-    if (!refs.valid) return refs.error;
-    const hasTopic = typeof body.topic === 'string' && body.topic.trim().length > 0;
-    if (refs.ids.length === 0 && !hasTopic) {
-      return 'Укажите тему поста или выберите от 1 до 5 референсных постов';
-    }
-    if (body.targetFormat !== undefined && !isValidTargetFormat(body.targetFormat)) {
-      return 'Некорректный формат поста (text | media)';
-    }
-  }
-  if (kind === 'post-transform') {
-    if (typeof body.action !== 'string' || !STUDIO_TRANSFORM_ACTIONS.has(body.action)) {
-      return 'Некорректное действие редактирования';
-    }
-    if (typeof body.draftText !== 'string' || body.draftText.trim().length === 0 || body.draftText.length > 8000) {
-      return 'Добавьте текст черновика (до 8000 символов)';
-    }
-    if (body.targetFormat !== undefined && !isValidTargetFormat(body.targetFormat)) {
-      return 'Некорректный формат поста (text | media)';
-    }
+  if (kind === 'post-draft' || kind === 'post-transform') {
+    return parseStudioInput(kind, body).error ?? null;
   }
   return null;
 }
@@ -169,6 +144,14 @@ export function withAiOperation(kind: string, handler: (request: NextRequest)=>P
         }
         nicheId = nicheCtx.nicheId;
       }
+      const studio = kind === 'post-draft' || kind === 'post-transform';
+      if (studio && (
+        (request.headers.has('X-Studio-User') && request.headers.get('X-Studio-User') !== String(auth.userId)) ||
+        (auth.userId !== null && request.headers.has('X-Niche-Id') && request.headers.get('X-Niche-Id') !== String(nicheId))
+      )) return NextResponse.json({ code: 'studio_scope_changed', error: 'Изменился сеанс Студии. Откройте её заново.' }, { status: 403 });
+      // Keep only the hash and operation status for dialogue. Legacy actions still support response replay.
+      const privateDialogue = studio && (body.dialogue !== undefined || body.proposal !== undefined ||
+        (kind === 'post-transform' && !body.action));
       if (!await checkOperationAccess(auth.userId, body, nicheId)) return NextResponse.json({error:'Нет доступа к исходным данным'}, {status:403});
       const access = auth.userId === null ? [] : await prisma.userChannel.findMany({where:{userId:auth.userId, ...(nicheId !== null ? { nicheId } : {})},select:{channelId:true,isActive:true,isMine:true},orderBy:{channelId:'asc'}});
       const actor = auth.userId!==null ? `user:${auth.userId}` : request.headers.has('authorization') ? 'system:bearer' : 'admin:master';
@@ -179,6 +162,7 @@ export function withAiOperation(kind: string, handler: (request: NextRequest)=>P
       if (!created) {
         if (operation.status==='RUNNING') return NextResponse.json({operationId:operation.id,status:'RUNNING'}, {status:202,headers:{...headers,'Retry-After':'2'}});
         if (operation.status==='UNKNOWN') return NextResponse.json({operationId:operation.id,error:'Исход операции неизвестен. Автоматический повтор не выполняется.'},{status:409,headers});
+        if (privateDialogue) return NextResponse.json({error:'Запрос уже выполнен. Ответ диалога не хранится. Новый запрос может быть платным.'}, {status:410,headers});
         if(operation.response===null) return NextResponse.json({error:'Срок хранения результата истёк. Новая генерация требует нового ключа.'},{status:410,headers});
         return NextResponse.json(operation.response,{status:operation.httpStatus ?? 500,headers});
       }
@@ -189,9 +173,10 @@ export function withAiOperation(kind: string, handler: (request: NextRequest)=>P
         return await operationContext.run({id:operation.id},async()=>{
           const response = await handler(request);
           if(operationContext.getStore()?.reportSaveFailed) response.headers.set('X-AI-Report-Saved','false');
-          const text = await response.clone().text();
-          let result: Prisma.InputJsonValue;
-          try { result=JSON.parse(text) as Prisma.InputJsonValue; } catch { result={error:'Некорректный ответ операции'}; }
+          let result: Prisma.InputJsonValue | undefined;
+          if (!privateDialogue) {
+            try { result = await response.clone().json(); } catch { result = { error: 'Некорректный ответ операции' }; }
+          }
           const uncertain = await prisma.aiProviderCall.count({where:{operationId:operation.id,status:{in:['UNKNOWN','RUNNING']}}});
           const finalized = await prisma.aiOperation.updateMany({where:{id:operation.id,status:'RUNNING'},data:{status:uncertain?'UNKNOWN':response.ok?'SUCCEEDED':'FAILED',httpStatus:response.status,response:result}});
           if(finalized.count!==1) throw new AiOperationError('Исход операции больше не подтверждён. Повторная генерация не запущена.',409);

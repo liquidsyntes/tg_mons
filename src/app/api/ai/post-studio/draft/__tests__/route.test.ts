@@ -164,4 +164,25 @@ describe('POST /api/ai/post-studio/draft', () => {
     const res = await POST(req);
     expect(res.status).toBe(500);
   });
+
+  it.each([2500, 2501, 6000, 6001, 8000])('passes the entire %i-character text, brief and context to the model', async length => {
+    const draftText = 'a'.repeat(length - 6) + '\nФинал';
+    const body = {
+      draftText, brief: { topic: 'Тема', audience: 'Авторы' }, note: 'Секрет',
+      proposal: 'Непринятый вариант', dialogue: [{ instruction: 'Ранее', summary: 'Резюме' }],
+    };
+    mockCallOpenRouter.mockResolvedValue(JSON.stringify({
+      title: 'Заголовок', draftText: 'Текст', summary: 'Предложение', hooks: [], ctas: [],
+      alternatives: [], channelVoiceNotes: ['Стиль'], checklist: [],
+    }));
+    const res = await POST(new NextRequest('http://localhost/api/ai/post-studio/draft', {
+      method: 'POST', body: JSON.stringify(body),
+    }));
+    expect(res.status).toBe(200);
+    const prompt = mockCallOpenRouter.mock.calls[0][0];
+    for (const text of [draftText, 'Авторы', 'Непринятый вариант', 'Ранее', 'Резюме', 'Voice profile mock']) {
+      expect(prompt).toContain(text);
+    }
+    expect(prompt).not.toContain('Секрет');
+  });
 });

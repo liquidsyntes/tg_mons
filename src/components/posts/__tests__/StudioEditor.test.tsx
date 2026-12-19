@@ -90,6 +90,7 @@ describe('StudioEditor', () => {
     });
     expect(readBackups(scope, 42)).toEqual([]);
     expect(screen.getByText('Сохранено')).toBeDefined();
+    expect(mockAiRequest).not.toHaveBeenCalled();
   });
 
   it('reuses the creation key after a lost response and retains text on 403 and quota failure', async () => {
@@ -113,7 +114,7 @@ describe('StudioEditor', () => {
     expect(screen.queryByText('Сохранено')).toBeNull();
   });
 
-  it('generates AI draft from scratch, applies hook chip, checks 1024/4096 limits, renders safe AST preview and saves draft', async () => {
+  it('previews generation without applying it, checks media limits and saves only manual input', async () => {
     mockSelectionState.studioSession = {
       referencePostIds: [],
       initialTopic: 'Как сократить CAC в B2B Telegram',
@@ -206,21 +207,21 @@ describe('StudioEditor', () => {
       fireEvent.click(screen.getByRole('button', { name: 'С медиа · 1024' }));
       expect(screen.getByText('0 / 1024')).toBeDefined();
 
-      // Generate draft via AI
+      fireEvent.click(screen.getByText('Инструменты'));
       fireEvent.click(screen.getByRole('button', { name: 'Сгенерировать черновик AI' }));
       await waitFor(() =>
         expect(mockAiRequest).toHaveBeenCalledWith(
           '/api/ai/post-studio/draft',
-          expect.objectContaining({ method: 'POST' }),
+          expect.objectContaining({ method: 'POST' }), expect.any(Map),
         ),
       );
 
       expect(await screen.findByText('Новый сильный хук в одну строку')).toBeDefined();
 
-      // Apply hook chip
-      fireEvent.click(screen.getByText('Новый сильный хук в одну строку'));
+      expect(screen.getByText(/Стиль · В тоне канала/)).toBeDefined();
       const textarea = screen.getByLabelText('Текст черновика Telegram') as HTMLTextAreaElement;
-      expect(textarea.value).toContain('Новый сильный хук в одну строку');
+      expect(textarea.value).toBe('');
+      expect(screen.queryByDisplayValue('Снижаем CAC в Telegram')).toBeNull();
 
       // Inject unsafe link to test AST safety warning in Preview
       fireEvent.change(textarea, {
@@ -240,10 +241,84 @@ describe('StudioEditor', () => {
         expect(screen.getByText('Черновик сохранён в контент-план')).toBeDefined(),
       );
       expect(savedEvents).toHaveLength(1);
-      expect(JSON.parse(fetchMock.mock.calls.at(-1)?.[1].body).versionReason).toBe('ai_edit');
+      const saved = JSON.parse(fetchMock.mock.calls.at(-1)?.[1].body);
+      expect(saved.versionReason).toBe('manual');
+      expect(JSON.stringify(saved)).not.toContain('Новый сильный хук');
     } finally {
       window.removeEventListener('tgmon:draft-saved', listener);
     }
+  });
+
+  it('keeps two refinements and advice separate from live input and clears the session', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json({})));
+    const scope = { userId: 7, nicheId: 2 };
+    render(<StudioEditor session={{ scope, initialTopic: 'Тема' }} personal onSelect={vi.fn()} onCreated={vi.fn()} onDeleted={vi.fn()} />);
+    const text = screen.getByLabelText('Текст черновика Telegram');
+    fireEvent.change(text, { target: { value: 'Основа' } });
+    fireEvent.change(screen.getByLabelText('Заметка для себя'), { target: { value: 'Личная заметка' } });
+    const ask = async (instruction: string, summary: string, draftText?: string) => {
+      const result = draftText ? { draftText, summary, hooks: [], ctas: [] } : { kind: 'advice', summary, channelVoiceNotes: [] };
+      mockAiRequest.mockResolvedValueOnce(Response.json({ result }));
+      fireEvent.change(screen.getByLabelText(/Задание редактору|Уточнение к предложению/), { target: { value: instruction } });
+      fireEvent.click(screen.getByText(/^(Предложить текст|Уточнить предложение|Получить совет)$/));
+      await screen.findByText(summary);
+      const init = mockAiRequest.mock.calls.at(-1)?.[1];
+      expect(init.headers.get('X-Studio-User')).toBe('7');
+      expect(init.headers.get('X-Niche-Id')).toBe('2');
+      expect(init.body).not.toContain('Личная заметка');
+      return JSON.parse(init.body);
+    };
+    expect(await ask('Перепиши', 'Итог 1', 'Вариант 1')).toEqual({
+      draftText: 'Основа', brief: { topic: 'Тема' }, instruction: 'Перепиши', targetFormat: 'text', dialogue: [], mode: 'edit',
+    });
+    fireEvent.change(text, { target: { value: 'Новая основа' } });
+    expect(await ask('Короче', 'Итог 2', 'Вариант 2')).toMatchObject({ draftText: 'Новая основа', proposal: 'Вариант 1' });
+    expect(await ask('Проще', 'Итог 3', 'Вариант 3')).toMatchObject({
+      proposal: 'Вариант 2', dialogue: [{ instruction: 'Перепиши', summary: 'Итог 1' }, { instruction: 'Короче', summary: 'Итог 2' }],
+    });
+    fireEvent.click(screen.getByText('Инструменты'));
+    fireEvent.click(screen.getByText('Разобрать аргументы'));
+    expect(mockAiRequest).toHaveBeenCalledTimes(3);
+    expect(await ask('Проверь', 'Совет')).toMatchObject({ mode: 'advice', proposal: 'Вариант 3' });
+    expect(screen.getByText('Вариант 3')).toBeDefined();
+    expect(screen.getByDisplayValue('Новая основа')).toBeDefined();
+    expect(JSON.stringify(readBackups(scope, null))).not.toContain('Итог');
+    fireEvent.click(screen.getByText('Очистить диалог'));
+    expect(screen.queryByText('Вариант 3')).toBeNull();
+    expect(await ask('Начни заново', 'С чистого листа', 'Ответ')).toMatchObject({ dialogue: [] });
+    expect(mockAiRequest.mock.calls.at(-1)?.[1].body).not.toContain('proposal');
+  });
+
+  it('discards dialogue on a user switch and cross-tab logout', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockImplementation(async () => Response.json({})));
+    const editor = (userId: number) => <StudioEditor session={{ scope: { userId, nicheId: 8 } }} personal
+      onSelect={vi.fn()} onCreated={vi.fn()} onDeleted={vi.fn()} />;
+    const { rerender } = render(editor(1));
+    fireEvent.change(screen.getByLabelText('Задание редактору'), { target: { value: 'Частный вопрос' } });
+    rerender(editor(2));
+    expect(screen.queryByDisplayValue('Частный вопрос')).toBeNull();
+    fireEvent(window, new StorageEvent('storage', { key: 'tgmon:studio:logout' }));
+    expect(screen.queryByLabelText('Задание редактору')).toBeNull();
+    expect(mockAiRequest).not.toHaveBeenCalled();
+  });
+
+  it.each([429, 500, 504])('keeps input on %i, retries explicitly and ignores late replies after niche change', async status => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json({})));
+    const pending = Promise.withResolvers<Response>();
+    mockAiRequest.mockResolvedValueOnce(Response.json({ error: 'Отказ редактора' }, { status })).mockReturnValueOnce(pending.promise);
+    render(<StudioEditor session={{ initialDraftText: 'Основа', scope: { userId: 1, nicheId: 8 } }} personal
+      onSelect={vi.fn()} onCreated={vi.fn()} onDeleted={vi.fn()} />);
+    fireEvent.click(screen.getByText('Инструменты'));
+    fireEvent.click(screen.getByText('Сократить'));
+    await screen.findByText('Отказ редактора');
+    expect(mockAiRequest).toHaveBeenCalledOnce();
+    expect(screen.getByDisplayValue('Основа')).toBeDefined();
+    fireEvent.click(screen.getByText('Повторить прежний запрос'));
+    expect(mockAiRequest.mock.calls[1][1].body).toBe(mockAiRequest.mock.calls[0][1].body);
+    fireEvent(window, new CustomEvent('tgmon:niche-changed', { detail: 9 }));
+    expect(mockAiRequest.mock.calls[1][1].signal.aborted).toBe(true);
+    await act(async () => pending.resolve(Response.json({ result: { draftText: 'Запоздалый ответ', hooks: [], ctas: [] } })));
+    expect(screen.queryByText('Запоздалый ответ')).toBeNull();
   });
 
   it('opens the saved brief and keeps edits on conflict using the last successful revision', async () => {

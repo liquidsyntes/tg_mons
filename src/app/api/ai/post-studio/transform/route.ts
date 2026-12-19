@@ -4,50 +4,26 @@ import { handleAiRouteError } from '@/lib/ai-reports';
 import {
   buildPostStudioTransformPrompt,
   isPostStudioTransformAiResult,
+  isStudioAdvice,
   parseOpenRouterJson,
   sanitizeEmDashDeep,
 } from '@/lib/ai-studio-prompts';
 import { verifyBearerToken } from '@/lib/auth';
 import { loadMyChannelVoiceProfile } from '@/lib/my-channel-voice';
 import { callOpenRouter, OPENROUTER_EDIT_TIMEOUT_MS } from '@/lib/openrouter';
-import { isValidTargetFormat } from '@/lib/post-drafts';
+import { parseStudioInput } from '@/lib/ai-operations/studio-input';
 import { inspectTelegramPostText } from '@/lib/telegram-post-limits';
 import { resolveRequestNiche } from '@/lib/user-niches';
-import type { PostDraftTargetFormat, PostStudioTransformAction } from '@/lib/types';
 
 export const dynamic = 'force-dynamic';
-
-const ALLOWED_ACTIONS = new Set<PostStudioTransformAction>([
-  'shorten',
-  'punch_hook',
-  'adapt_voice',
-  'add_cta',
-  'structure_bullets',
-]);
 
 async function handlePost(request: NextRequest): Promise<Response> {
   const auth = await verifyBearerToken(request);
   if (!auth.authorized) return auth.response;
 
   try {
-    const body = (await request.json()) as Record<string, unknown>;
-    if (typeof body.action !== 'string' || !ALLOWED_ACTIONS.has(body.action as PostStudioTransformAction)) {
-      return NextResponse.json({ error: 'Некорректное действие редактирования' }, { status: 400 });
-    }
-    const action = body.action as PostStudioTransformAction;
-    const draftText = typeof body.draftText === 'string' ? body.draftText.trim() : '';
-    if (!draftText || draftText.length > 8000) {
-      return NextResponse.json(
-        { error: 'Добавьте текст черновика (до 8000 символов)' },
-        { status: 400 },
-      );
-    }
-
-    const targetFormat: PostDraftTargetFormat = isValidTargetFormat(body.targetFormat)
-      ? body.targetFormat
-      : 'text';
-    const instruction =
-      typeof body.instruction === 'string' ? body.instruction.trim().slice(0, 300) : undefined;
+    const input = parseStudioInput('post-transform', await request.json());
+    if (!('kind' in input) || input.kind !== 'post-transform') return NextResponse.json({ error: input.error }, { status: 400 });
 
     let nicheId: number | null = null;
     if (auth.userId !== null) {
@@ -63,10 +39,7 @@ async function handlePost(request: NextRequest): Promise<Response> {
 
     const voiceProfile = await loadMyChannelVoiceProfile(auth.userId, new Date(), undefined, nicheId);
     const prompt = buildPostStudioTransformPrompt({
-      action,
-      draftText,
-      targetFormat,
-      instruction,
+      ...input,
       voiceProfile,
     });
 
@@ -79,15 +52,19 @@ async function handlePost(request: NextRequest): Promise<Response> {
     }
 
     const sanitized = sanitizeEmDashDeep(parsed);
+    if (input.advice) {
+      if (!isStudioAdvice(sanitized)) return NextResponse.json({ error: 'Некорректный ответ редактора' }, { status: 500 });
+      const { kind, summary, channelVoiceNotes } = sanitized;
+      return NextResponse.json({ result: { kind, summary, channelVoiceNotes } });
+    }
+    const action = input.action ?? 'custom';
     if (!isPostStudioTransformAiResult(sanitized, action)) {
       return NextResponse.json({ error: 'ИИ вернул некорректную структуру ответа' }, { status: 500 });
     }
 
-    const result = {
-      ...sanitized,
-      action,
-    };
-    const inspection = inspectTelegramPostText(result.draftText, targetFormat);
+    const { draftText, summary, hooks, ctas, channelVoiceNotes } = sanitized;
+    const result = { action, draftText, summary, hooks, ctas, channelVoiceNotes };
+    const inspection = inspectTelegramPostText(result.draftText, input.targetFormat);
     return NextResponse.json({
       result,
       inspection,

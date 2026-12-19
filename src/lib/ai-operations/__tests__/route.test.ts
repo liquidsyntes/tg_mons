@@ -170,3 +170,40 @@ it('requires an active niche for user sessions and isolates operation access and
  expect(hashNiche1).not.toBe(hashNiche2);
  expect(mocks.channels).toHaveBeenLastCalledWith(expect.objectContaining({where:{userId:1,nicheId:2}}));
 });
+
+it('rejects invalid Studio inputs and stale editor scopes before reservation', async () => {
+  const handler = vi.fn();
+  const turn = { instruction: 'Вопрос', summary: 'Ответ' };
+  for (const invalid of [
+    { instruction: '  ' }, { instruction: 'x'.repeat(1001) }, { instruction: 42 }, { action: 'constructor' },
+    { mode: 'advice', action: 'shorten' }, { mode: 'other' }, { dialogue: [null] },
+    { dialogue: Array(5).fill(turn) }, { dialogue: [{ ...turn, summary: 'x'.repeat(2001) }] },
+    { dialogue: [{ ...turn, note: 'Не отправлять' }] }, { proposal: 'a'.repeat(8001) },
+    { brief: { note: 'Личное' } }, { draftText: 'x'.repeat(8001) }, { draftId: -1 },
+  ]) {
+    expect((await withAiOperation('post-transform', handler)(request({ instruction: 'Задание', draftText: 'Пост', ...invalid }))).status).toBe(400);
+  }
+  for (const invalid of [{ draftText: 'x'.repeat(8001) }, { topic: 'x'.repeat(601) }, { dialogue: {} }, { brief: { goal: 1 } }]) {
+    expect((await withAiOperation('post-draft', handler)(request({ topic: 'Тема', ...invalid }))).status).toBe(400);
+  }
+  for (const header of ['X-Studio-User', 'X-Niche-Id']) {
+    const req = request({ instruction: 'Задание' });
+    req.headers.set(header, '999');
+    expect((await withAiOperation('post-transform', handler)(req)).status).toBe(403);
+  }
+  expect(mocks.reserve).not.toHaveBeenCalled();
+  expect(handler).not.toHaveBeenCalled();
+});
+
+it('stores no dialogue response and never reruns a completed private operation', async () => {
+  const handler = vi.fn().mockResolvedValue(NextResponse.json({ result: { summary: 'Приватный ответ' } }));
+  const operation = { id: 'op', key: 'abcdefgh', response: null };
+  mocks.reserve.mockResolvedValueOnce({ created: true, operation: { ...operation, status: 'RUNNING' } })
+    .mockResolvedValueOnce({ created: false, operation: { ...operation, status: 'SUCCEEDED' } });
+  const run = withAiOperation('post-transform', handler);
+  const body = { instruction: 'x'.repeat(1000), dialogue: Array(4).fill({ instruction: 'Задание', summary: 'Ответ' }) };
+  expect((await run(request(body))).status).toBe(200);
+  expect(mocks.update.mock.calls[0][0].data.response).toBeUndefined();
+  expect((await run(request(body))).status).toBe(410);
+  expect(handler).toHaveBeenCalledOnce();
+});

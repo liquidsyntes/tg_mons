@@ -11,10 +11,9 @@ import { verifyBearerToken } from '@/lib/auth';
 import { loadPostsAnatomy } from '@/lib/metrics/post-anatomy';
 import { loadMyChannelVoiceProfile } from '@/lib/my-channel-voice';
 import { callOpenRouter, OPENROUTER_LONG_TIMEOUT_MS } from '@/lib/openrouter';
-import { isValidTargetFormat, parseReferencePostIds } from '@/lib/post-drafts';
+import { parseStudioInput } from '@/lib/ai-operations/studio-input';
 import { inspectTelegramPostText } from '@/lib/telegram-post-limits';
 import { resolveRequestNiche } from '@/lib/user-niches';
-import type { PostDraftTargetFormat } from '@/lib/types';
 
 export const dynamic = 'force-dynamic';
 
@@ -23,25 +22,8 @@ async function handlePost(request: NextRequest): Promise<Response> {
   if (!auth.authorized) return auth.response;
 
   try {
-    const body = (await request.json()) as Record<string, unknown>;
-    const refsParsed = parseReferencePostIds(body.referencePostIds);
-    if (!refsParsed.valid) {
-      return NextResponse.json({ error: refsParsed.error }, { status: 400 });
-    }
-
-    const topic = typeof body.topic === 'string' ? body.topic.trim().slice(0, 600) : '';
-    const angle = typeof body.angle === 'string' ? body.angle.trim().slice(0, 300) : undefined;
-    const draftText = typeof body.draftText === 'string' ? body.draftText.trim() : undefined;
-    const targetFormat: PostDraftTargetFormat = isValidTargetFormat(body.targetFormat)
-      ? body.targetFormat
-      : 'text';
-
-    if (refsParsed.ids.length === 0 && !topic) {
-      return NextResponse.json(
-        { error: 'Укажите тему поста или выберите от 1 до 5 референсных постов' },
-        { status: 400 },
-      );
-    }
+    const input = parseStudioInput('post-draft', await request.json());
+    if (!('kind' in input) || input.kind !== 'post-draft') return NextResponse.json({ error: input.error }, { status: 400 });
 
     let nicheId: number | null = null;
     if (auth.userId !== null) {
@@ -56,8 +38,8 @@ async function handlePost(request: NextRequest): Promise<Response> {
     }
 
     const [loadedAnatomy, voiceProfile] = await Promise.all([
-      refsParsed.ids.length > 0
-        ? loadPostsAnatomy(refsParsed.ids, auth.userId, new Date(), nicheId)
+      input.referencePostIds.length > 0
+        ? loadPostsAnatomy(input.referencePostIds, auth.userId, new Date(), nicheId)
         : Promise.resolve(null),
       loadMyChannelVoiceProfile(auth.userId, new Date(), undefined, nicheId),
     ]);
@@ -74,10 +56,7 @@ async function handlePost(request: NextRequest): Promise<Response> {
     const references = loadedAnatomy?.status === 'ok' ? loadedAnatomy.data.posts : [];
 
     const prompt = buildPostStudioDraftPrompt({
-      topic,
-      angle,
-      draftText,
-      targetFormat,
+      ...input,
       references,
       voiceProfile,
     });
@@ -95,7 +74,7 @@ async function handlePost(request: NextRequest): Promise<Response> {
       return NextResponse.json({ error: 'ИИ вернул некорректную структуру ответа' }, { status: 500 });
     }
 
-    const inspection = inspectTelegramPostText(sanitized.draftText, targetFormat);
+    const inspection = inspectTelegramPostText(sanitized.draftText, input.targetFormat);
     return NextResponse.json({
       result: sanitized,
       inspection,

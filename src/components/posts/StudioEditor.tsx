@@ -15,13 +15,12 @@ import {
   Loader2,
   Plus,
   Send,
-  Sparkles,
   Trash2,
   Wand2,
   X,
 } from 'lucide-react';
 import { downloadMarkdown } from '@/lib/ai-markdown';
-import { aiRequest } from '@/lib/ai-request';
+import { StudioDialogue } from './StudioDialogue';
 import {
   ALL_CONTENT_PLAN_STATUSES,
   CONTENT_PLAN_STATUS_LABELS,
@@ -42,9 +41,6 @@ import type {
   PostDraftItem,
   PostDraftTargetFormat,
   PostDraftVariants,
-  PostStudioDraftAiResult,
-  PostStudioTransformAction,
-  PostStudioTransformAiResult,
 } from '@/lib/types';
 import { usePostSelection, type StudioSessionState } from './PostSelectionContext';
 import { BRIEF_LIMITS } from '@/lib/draft-brief';
@@ -52,14 +48,6 @@ import { backupPrefix, logoutKey, readBackups, type StudioBackup, type StudioFie
 import { briefLabels, DraftComparison } from './DraftComparison';
 import { DraftHistory } from './DraftHistory';
 import { TelegramHtmlPreview } from './TelegramHtmlPreview';
-
-const TRANSFORM_BUTTONS: ReadonlyArray<{ action: PostStudioTransformAction; label: string }> = [
-  { action: 'shorten', label: 'Сократить' },
-  { action: 'punch_hook', label: 'Усилить хук' },
-  { action: 'adapt_voice', label: 'В голос канала' },
-  { action: 'add_cta', label: 'Добавить CTA' },
-  { action: 'structure_bullets', label: 'Список / буллиты' },
-];
 
 function toDatetimeLocalValue(iso: string | null): string {
   if (!iso) return '';
@@ -103,7 +91,6 @@ export function StudioEditor({ session, personal, onSelect, onCreated, onDeleted
   const [brief, setBrief] = useState<PostDraftBrief>(draft?.brief ?? {
     topic: session.initialTopic, thesis: session.initialThesis,
   });
-  const { topic = '', angle = '' } = brief;
   const [versionReason, setVersionReason] = useState<DraftSaveReason>('manual');
   const savedReferences = useRef(draft?.references.map(r => r.postId) ?? []);
   const [title, setTitle] = useState(draft?.title ?? session.initialTitle ?? '');
@@ -150,9 +137,6 @@ export function StudioEditor({ session, personal, onSelect, onCreated, onDeleted
   const [voiceProfile, setVoiceProfile] = useState<MyChannelVoiceSummary | null>(null);
   const [recommendations, setRecommendations] = useState<ContentPlanRecommendations | null>(null);
 
-  const [generatingAi, setGeneratingAi] = useState(false);
-  const [transformingAction, setTransformingAction] = useState<PostStudioTransformAction | null>(null);
-  const [aiStatusNote, setAiStatusNote] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [sendingPreview, setSendingPreview] = useState(false);
@@ -242,105 +226,6 @@ export function StudioEditor({ session, personal, onSelect, onCreated, onDeleted
     setError(null);
     handleWrapSelection(`<a href="${trimmed}">`, '</a>', 'текст ссылки');
     setLinkInputOpen(false);
-  }
-
-  async function handleGenerateDraft() {
-    if (referencePostIds.length === 0 && topic.trim().length === 0) {
-      setError('Укажите тему или привяжите хотя бы 1 референсный пост.');
-      return;
-    }
-    setGeneratingAi(true);
-    setError(null);
-    setAiStatusNote(null);
-    try {
-      const response = await aiRequest('/api/ai/post-studio/draft', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          ...(draftId ? { draftId } : {}),
-          referencePostIds,
-          topic: topic.trim(),
-          angle: angle.trim() || undefined,
-          draftText: draftText.trim() || undefined,
-          targetFormat,
-        }),
-      });
-      const data = (await response.json().catch(() => null)) as {
-        error?: string;
-        result?: PostStudioDraftAiResult;
-        voiceProfile?: MyChannelVoiceSummary | null;
-      } | null;
-      if (!response.ok || !data?.result) {
-        throw new Error(data?.error || 'Не удалось сгенерировать черновик');
-      }
-      if (!title.trim()) {
-        setTitle(data.result.title);
-      }
-      setActiveTab('editor');
-      setVersionReason('ai_generation');
-      setDraftText(data.result.draftText);
-      setVariants({
-        hooks: data.result.hooks,
-        ctas: data.result.ctas,
-        alternatives: data.result.alternatives,
-        channelVoiceNotes: data.result.channelVoiceNotes,
-        checklist: data.result.checklist,
-        lastAiKind: 'post-draft',
-        lastUpdatedAt: new Date().toISOString(),
-      });
-      if (data.voiceProfile !== undefined) setVoiceProfile(data.voiceProfile);
-      setAiStatusNote('Черновик и альтернативные заходы сгенерированы.');
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : 'Ошибка AI-генерации');
-    } finally {
-      setGeneratingAi(false);
-    }
-  }
-
-  async function handleTransform(action: PostStudioTransformAction) {
-    if (draftText.trim().length === 0) {
-      setError('Сначала введите или сгенерируйте текст черновика.');
-      return;
-    }
-    setTransformingAction(action);
-    setError(null);
-    setAiStatusNote(null);
-    try {
-      const response = await aiRequest('/api/ai/post-studio/transform', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          ...(draftId ? { draftId } : {}),
-          action,
-          draftText,
-          targetFormat,
-        }),
-      });
-      const data = (await response.json().catch(() => null)) as {
-        error?: string;
-        result?: PostStudioTransformAiResult;
-      } | null;
-      if (!response.ok || !data?.result) {
-        throw new Error(data?.error || 'Не удалось выполнить правку');
-      }
-      setActiveTab('editor');
-      setVersionReason('ai_edit');
-      setDraftText(data.result.draftText);
-      setVariants(prev => ({
-        hooks: data.result?.hooks.length ? data.result.hooks : prev?.hooks ?? [],
-        ctas: data.result?.ctas.length ? data.result.ctas : prev?.ctas ?? [],
-        alternatives: prev?.alternatives,
-        channelVoiceNotes: prev?.channelVoiceNotes,
-        checklist: prev?.checklist,
-        lastAiKind: 'post-transform',
-        lastUpdatedAt: new Date().toISOString(),
-      }));
-      setAiStatusNote(data.result.summary || 'Правка применена.');
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : 'Ошибка AI-редактирования');
-    } finally {
-      setTransformingAction(null);
-    }
   }
 
   function applyHook(hookText: string) {
@@ -657,7 +542,6 @@ export function StudioEditor({ session, personal, onSelect, onCreated, onDeleted
     setVersionReason('manual');
     setActiveTab('editor');
     setError(null);
-    setAiStatusNote(null);
     setSaveNotice(message);
   }
 
@@ -753,11 +637,6 @@ export function StudioEditor({ session, personal, onSelect, onCreated, onDeleted
       {!personal && <p role="alert">Для сохранения и личного превью войдите под персональной учётной записью.</p>}
       {draftText.length > 8000 && <p role="alert">Сократите текст с разметкой до 8000 символов.</p>}
       {listError && <p role="alert">Не удалось загрузить список черновиков и рекомендации.</p>}
-              {aiStatusNote && (
-                <p role="status" className="rounded-lg border border-accent/30 bg-accent/10 px-3 py-2 text-xs text-accent">
-                  {aiStatusNote}
-                </p>
-              )}
               {previewNotice && (
                 <p role="status" className="rounded-lg border border-emerald-500/35 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-300">
                   {previewNotice}
@@ -1208,7 +1087,7 @@ export function StudioEditor({ session, personal, onSelect, onCreated, onDeleted
                   draftId={draftId}
                   revision={revision}
                   current={{ title, draftText, targetFormat, brief }}
-                  busy={saving || historyBusy || !!conflict || deleting || generatingAi || transformingAction !== null}
+                  busy={saving || historyBusy || !!conflict || deleting}
                   onBusy={setHistoryBusy}
                   onSaved={applyVersion}
                 />
@@ -1331,45 +1210,10 @@ export function StudioEditor({ session, personal, onSelect, onCreated, onDeleted
           </div>
 
         </div>
-        <aside className={`w-full min-w-0 space-y-3 rounded border border-border bg-slate-950/70 p-3 lg:w-52 lg:shrink-0 ${activeTab === 'ai' ? 'block' : 'hidden'} ${showAi ? 'lg:block' : 'lg:hidden'}`}>
-                <div className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-white">
-                  <Sparkles className="w-3.5 h-3.5 text-accent" />
-                  <span>AI-генерация черновика</span>
-                </div>
-                <button
-                  type="button"
-                  disabled={generatingAi || transformingAction !== null}
-                  onClick={() => void handleGenerateDraft()}
-                  className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-accent px-3.5 py-2 text-xs font-bold text-slate-950 hover:opacity-90 disabled:opacity-50"
-                >
-                  {generatingAi ? (
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                  ) : (
-                    <Sparkles className="w-3.5 h-3.5" />
-                  )}
-                  <span>
-                    {generatingAi ? 'Генерирую черновик...' : 'Сгенерировать черновик AI'}
-                  </span>
-                </button>
-              <div className="flex flex-wrap items-center gap-1.5">
-                <span className="text-[11px] font-medium text-slate-400 mr-1">Быстрые правки AI:</span>
-                {TRANSFORM_BUTTONS.map(btn => {
-                  const isBusy = transformingAction === btn.action;
-                  return (
-                    <button
-                      key={btn.action}
-                      type="button"
-                      disabled={transformingAction !== null || generatingAi}
-                      onClick={() => void handleTransform(btn.action)}
-                      className="inline-flex items-center gap-1 rounded-lg border border-border bg-slate-950 px-2.5 py-1 text-[11px] text-slate-200 hover:border-accent/60 hover:text-white disabled:opacity-50"
-                    >
-                      {isBusy && <Loader2 className="w-3 h-3 animate-spin" />}
-                      <span>{btn.label}</span>
-                    </button>
-                  );
-                })}
-              </div>
-
+        <aside aria-label="AI-редактор" className={`w-full min-w-0 rounded border border-border bg-slate-950/70 p-3 lg:max-h-[calc(100dvh-14rem)] lg:w-72 lg:shrink-0 lg:overflow-y-auto xl:w-80 ${activeTab === 'ai' ? 'block' : 'hidden'} ${showAi ? 'lg:block' : 'lg:hidden'}`}>
+          <StudioDialogue key={`${scope?.userId}:${scope?.nicheId}:${draft?.id}:${creationKey}`}
+            scope={scope} draftId={draftId} draftText={draftText} brief={brief}
+            targetFormat={targetFormat} referencePostIds={referencePostIds} />
         </aside>
       </fieldset>
     </section>

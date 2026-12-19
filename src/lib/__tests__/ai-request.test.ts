@@ -36,3 +36,21 @@ it('uses distinct idempotency keys across active niches',async()=>{
  expect(keyNiche2).toBeTruthy();
  expect(keyNiche1).not.toBe(keyNiche2);
 });
+
+it('keeps dialogue and retries in editor memory only, including an unknown provider outcome', async () => {
+  const session = new Map();
+  const init = { method: 'POST', body: JSON.stringify({ instruction: 'Личная реплика' }) };
+  const url = '/api/ai/post-studio/transform';
+  const fetcher = vi.spyOn(globalThis, 'fetch').mockRejectedValueOnce(new TypeError('network'))
+    .mockResolvedValueOnce(new Response('{}', { status: 504, headers: { 'X-AI-Operation-State': 'UNKNOWN' } }));
+  await expect(aiRequest(url, init, session)).rejects.toThrow('network');
+  expect(sessionStorage.length).toBe(0);
+  await aiRequest(url, init, session);
+  const keys = fetcher.mock.calls.map(([, options]) => new Headers(options?.headers).get('Idempotency-Key'));
+  expect(keys[0]).toBeTruthy();
+  expect(keys[1]).toBe(keys[0]);
+  vi.spyOn(window, 'confirm').mockReturnValue(false);
+  await expect(aiRequest(url, init, session)).rejects.toThrow('отменена');
+  expect(fetcher).toHaveBeenCalledTimes(2);
+  expect(sessionStorage.length).toBe(0);
+});

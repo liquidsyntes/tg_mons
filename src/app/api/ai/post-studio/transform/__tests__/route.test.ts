@@ -120,4 +120,46 @@ describe('POST /api/ai/post-studio/transform', () => {
     });
     expect((await POST(req)).status).toBe(500);
   });
+
+  it.each([2500, 2501, 6000, 6001, 8000])('passes the entire %i-character text, brief and context to the model', async length => {
+    const draftText = 'a'.repeat(length - 6) + '\nФинал';
+    const body = {
+      draftText, brief: { topic: 'Тема', audience: 'Авторы' }, note: 'Секрет',
+      proposal: 'Непринятый вариант', dialogue: [{ instruction: 'Ранее', summary: 'Резюме' }],
+      instruction: 'Исправь ошибки',
+    };
+    mockCallOpenRouter.mockResolvedValue(JSON.stringify({
+      title: 'Заголовок', draftText: 'Текст', summary: 'Предложение', hooks: [], ctas: [],
+      alternatives: [], channelVoiceNotes: ['Стиль'], checklist: [],
+    }));
+    const res = await POST(new NextRequest('http://localhost/api/ai/post-studio/transform', {
+      method: 'POST', body: JSON.stringify(body),
+    }));
+    expect(res.status).toBe(200);
+    const prompt = mockCallOpenRouter.mock.calls[0][0];
+    for (const text of [draftText, 'Авторы', 'Непринятый вариант', 'Ранее', 'Резюме', 'Voice profile mock']) {
+      expect(prompt).toContain(text);
+    }
+    expect(prompt).not.toContain('Секрет');
+  });
+
+  it('returns advice without inspection or a replacement and rejects a mixed reply', async () => {
+    const result = { kind: 'advice', summary: 'Нужна ссылка на источник', channelVoiceNotes: [] };
+    const ask = () => POST(new NextRequest('http://localhost/api/ai/post-studio/transform', {
+      method: 'POST', body: JSON.stringify({ mode: 'advice', instruction: 'Проверь аргументы', draftText: 'Основа' }),
+    }));
+    mockCallOpenRouter.mockResolvedValueOnce(JSON.stringify(result))
+      .mockResolvedValueOnce(JSON.stringify({ ...result, draftText: 'Подмена' }));
+    expect(await (await ask()).json()).toEqual({ result });
+    expect((await ask()).status).toBe(500);
+  });
+
+  it.each(['shorten', 'punch_hook', 'adapt_voice', 'add_cta', 'structure_bullets'])('preserves %s with optional instructions', async action => {
+    mockCallOpenRouter.mockResolvedValue(JSON.stringify({ action, draftText: 'Текст', summary: 'Правка', hooks: [], ctas: [] }));
+    const res = await POST(new NextRequest('http://localhost/api/ai/post-studio/transform', {
+      method: 'POST', body: JSON.stringify({ action, draftText: 'Основа', instruction: 'Без клише' }),
+    }));
+    expect((await res.json()).result.action).toBe(action);
+    expect(mockCallOpenRouter.mock.calls[0][0]).toContain('Без клише');
+  });
 });
