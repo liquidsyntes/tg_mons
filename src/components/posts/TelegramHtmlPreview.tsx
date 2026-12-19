@@ -117,12 +117,14 @@ export interface TelegramHtmlPreviewProps {
   text: string;
   targetFormat: PostDraftTargetFormat;
   channelTitle?: string | null;
+  showLength?: boolean;
 }
 
 export function TelegramHtmlPreview({
   text,
   targetFormat,
   channelTitle,
+  showLength,
 }: TelegramHtmlPreviewProps) {
   const parsed = useMemo(() => parseTelegramHtmlToAst(text), [text]);
   const inspection = useMemo(
@@ -160,6 +162,11 @@ export function TelegramHtmlPreview({
         </div>
       </div>
 
+      {showLength && <p className={inspection.fitsLimit ? 'text-slate-400' : 'text-amber-300'}>
+        Telegram · {inspection.visibleLength} / {inspection.limit} видимых символов (UTF-16).
+        {!inspection.fitsLimit && ' Для отправки сократите текст.'}
+        {' '}С разметкой · {text.length} / 8000.
+      </p>}
       {!inspection.isValidHtml && (
         <div
           role="alert"

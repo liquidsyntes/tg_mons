@@ -3,11 +3,10 @@ import { withAiOperation } from '@/lib/ai-operations/route';
 import { handleAiRouteError } from '@/lib/ai-reports';
 import {
   buildPostStudioTransformPrompt,
-  isPostStudioTransformAiResult,
-  isStudioAdvice,
   parseOpenRouterJson,
   sanitizeEmDashDeep,
 } from '@/lib/ai-studio-prompts';
+import { isPostStudioTransformAiResult, isStudioAdvice, studioResultError } from '@/lib/studio-results';
 import { verifyBearerToken } from '@/lib/auth';
 import { loadMyChannelVoiceProfile } from '@/lib/my-channel-voice';
 import { callOpenRouter, OPENROUTER_EDIT_TIMEOUT_MS } from '@/lib/openrouter';
@@ -59,7 +58,7 @@ async function handlePost(request: NextRequest): Promise<Response> {
     }
     const action = input.action ?? 'custom';
     if (!isPostStudioTransformAiResult(sanitized, action)) {
-      return NextResponse.json({ error: 'ИИ вернул некорректную структуру ответа' }, { status: 500 });
+      return NextResponse.json({ error: studioResultError(sanitized) }, { status: 500 });
     }
 
     const { draftText, summary, hooks, ctas, channelVoiceNotes } = sanitized;

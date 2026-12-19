@@ -3,10 +3,10 @@ import { withAiOperation } from '@/lib/ai-operations/route';
 import { handleAiRouteError } from '@/lib/ai-reports';
 import {
   buildPostStudioDraftPrompt,
-  isPostStudioDraftAiResult,
   parseOpenRouterJson,
   sanitizeEmDashDeep,
 } from '@/lib/ai-studio-prompts';
+import { isPostStudioDraftAiResult, studioResultError } from '@/lib/studio-results';
 import { verifyBearerToken } from '@/lib/auth';
 import { loadPostsAnatomy } from '@/lib/metrics/post-anatomy';
 import { loadMyChannelVoiceProfile } from '@/lib/my-channel-voice';
@@ -71,7 +71,7 @@ async function handlePost(request: NextRequest): Promise<Response> {
 
     const sanitized = sanitizeEmDashDeep(parsed);
     if (!isPostStudioDraftAiResult(sanitized)) {
-      return NextResponse.json({ error: 'ИИ вернул некорректную структуру ответа' }, { status: 500 });
+      return NextResponse.json({ error: studioResultError(sanitized) }, { status: 500 });
     }
 
     const inspection = inspectTelegramPostText(sanitized.draftText, input.targetFormat);

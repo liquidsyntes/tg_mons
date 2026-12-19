@@ -20,7 +20,7 @@ import {
   X,
 } from 'lucide-react';
 import { downloadMarkdown } from '@/lib/ai-markdown';
-import { StudioDialogue } from './StudioDialogue';
+import { StudioDialogue, type StudioProposal } from './StudioDialogue';
 import {
   ALL_CONTENT_PLAN_STATUSES,
   CONTENT_PLAN_STATUS_LABELS,
@@ -35,7 +35,6 @@ import { HelpPopover } from '@/components/help/HelpPopover';
 import type {
   ContentPlanRecommendations,
   ContentPlanStatus,
-  DraftSaveReason,
   PostDraftBrief,
   MyChannelVoiceSummary,
   PostDraftItem,
@@ -43,6 +42,7 @@ import type {
   PostDraftVariants,
 } from '@/lib/types';
 import { usePostSelection, type StudioSessionState } from './PostSelectionContext';
+import { isStudioVariants } from '@/lib/studio-results';
 import { BRIEF_LIMITS } from '@/lib/draft-brief';
 import { backupPrefix, logoutKey, readBackups, type StudioBackup, type StudioFields } from '@/lib/studio-backup';
 import { briefLabels, DraftComparison } from './DraftComparison';
@@ -91,7 +91,7 @@ export function StudioEditor({ session, personal, onSelect, onCreated, onDeleted
   const [brief, setBrief] = useState<PostDraftBrief>(draft?.brief ?? {
     topic: session.initialTopic, thesis: session.initialThesis,
   });
-  const [versionReason, setVersionReason] = useState<DraftSaveReason>('manual');
+  const [applying, setApplying] = useState(false);
   const savedReferences = useRef(draft?.references.map(r => r.postId) ?? []);
   const [title, setTitle] = useState(draft?.title ?? session.initialTitle ?? '');
   const [draftText, setDraftText] = useState(draft?.draftText ?? session.initialDraftText ?? '');
@@ -226,29 +226,6 @@ export function StudioEditor({ session, personal, onSelect, onCreated, onDeleted
     setError(null);
     handleWrapSelection(`<a href="${trimmed}">`, '</a>', 'текст ссылки');
     setLinkInputOpen(false);
-  }
-
-  function applyHook(hookText: string) {
-    const cleanHook = hookText.trim();
-    if (!cleanHook) return;
-    setVersionReason('ai_edit');
-    if (!draftText.trim()) {
-      setDraftText(cleanHook);
-      return;
-    }
-    const paragraphs = draftText.split(/\n{2,}/);
-    if (paragraphs.length > 1) {
-      setDraftText(`${cleanHook}\n\n${paragraphs.slice(1).join('\n\n')}`);
-    } else {
-      setDraftText(`${cleanHook}\n\n${draftText}`);
-    }
-  }
-
-  function appendCta(ctaText: string) {
-    const cleanCta = ctaText.trim();
-    if (!cleanCta) return;
-    setVersionReason('ai_edit');
-    setDraftText(prev => (prev.trim() ? `${prev.trimEnd()}\n\n${cleanCta}` : cleanCta));
   }
 
   async function handleCopy(mode: 'html' | 'plain') {
@@ -452,10 +429,12 @@ export function StudioEditor({ session, personal, onSelect, onCreated, onDeleted
     deadline.current = Date.now() + 2000;
   }, [snapshot]);
 
-  async function handleSave(automatic = false) {
-    if (!mounted.current || writing.current || historyBusy || deleting || conflict || stopped || !canSave) return;
+  async function handleSave(automatic = false, proposal?: StudioProposal, copy = false) {
+    if (!mounted.current || writing.current || historyBusy || deleting || stopped ||
+        (conflict && !copy) || (!proposal && !canSave)) return false;
     writing.current = true;
     setSaving(true);
+    setApplying(!!proposal);
     setError(null);
     setSaveNotice(null);
     const headers = new Headers({ 'Content-Type': 'application/json' });
@@ -463,60 +442,112 @@ export function StudioEditor({ session, personal, onSelect, onCreated, onDeleted
       headers.set('X-Niche-Id', String(scope.nicheId));
       headers.set('X-Studio-User', String(scope.userId));
     }
-    try {
-      const values = { ...fields, variants };
-      const changes = Object.fromEntries(Object.entries(values).filter(([key, value]) =>
-        !draftId || !saved || JSON.stringify(value) !== JSON.stringify(saved[key as keyof typeof values])));
-      if ('plannedForLocal' in changes) {
-        delete changes.plannedForLocal;
-        changes.plannedFor = plannedForLocal ? new Date(plannedForLocal).toISOString() : null;
-      }
-      const payload = {
-        ...changes,
-        versionReason: automatic && versionReason === 'manual' ? 'autosave' : versionReason,
-        ...(draftId ? { expectedRevision: revision } : { creationKey, sourceAnalysisId }),
-      };
-      const url = draftId ? `/api/posts/drafts/${draftId}` : '/api/posts/drafts';
-      const response = await fetch(url, {
-        method: draftId ? 'PATCH' : 'POST', headers, body: JSON.stringify(payload),
+
+    async function write(id: number | null, payload: object) {
+      const response = await fetch(id ? `/api/posts/drafts/${id}` : '/api/posts/drafts', {
+        method: id ? 'PATCH' : 'POST', headers, body: JSON.stringify(payload),
         signal: AbortSignal.timeout(30000),
       });
       const data: { draft?: PostDraftItem; error?: string; replayed?: boolean } = await response.json();
       if (!mounted.current) return;
       const item = data.draft;
       if (!item || (!response.ok && response.status !== 409)) throw new Error(data.error || 'Не удалось сохранить черновик');
-      if ((draftId && draftId !== item.id) ||
-          (scope && (item.userId !== scope.userId || item.nicheId !== scope.nicheId))) {
+      if ((id && id !== item.id) || (scope && (item.userId !== scope.userId || item.nicheId !== scope.nicheId))) {
         throw new Error('Изменился доступ');
       }
-      server.current = item;
+      if (proposal && (!Number.isSafeInteger(item.id) || item.id < 1 || !Number.isSafeInteger(item.revision) ||
+          item.revision < 1 || typeof item.draftText !== 'string' || !item.brief || !Array.isArray(item.references) ||
+          (item.title !== null && typeof item.title !== 'string') || (item.variants !== null && !isStudioVariants(item.variants)))) {
+        throw new Error('Некорректный ответ при сохранении');
+      }
       if (response.status === 409) {
+        if (copy) throw new Error('Не удалось сохранить отдельную копию');
+        server.current = item;
         setConflict(item);
         return;
       }
-      if (!draftId) onCreated(item.id);
-      setDraftId(item.id);
-      setRevision(item.revision);
-      if (data.replayed && (item.revision !== 1 || !sameInput(fields, item))) {
-        setConflict(item);
-        return;
+      return { item, replayed: data.replayed };
+    }
+
+    try {
+      // Сначала фиксируем именно показанный исходник, даже при принятии до первого автосохранения.
+      let id = draftId;
+      let expectedRevision = revision;
+      const values = { ...fields, variants };
+      if (!copy && (!proposal || dirty || !id)) {
+        const changes = Object.fromEntries(Object.entries(values).filter(([key, value]) =>
+          !id || !saved || JSON.stringify(value) !== JSON.stringify(saved[key as keyof typeof values])));
+        if ('plannedForLocal' in changes) {
+          delete changes.plannedForLocal;
+          changes.plannedFor = plannedForLocal ? new Date(plannedForLocal).toISOString() : null;
+        }
+        const result = await write(id, {
+          ...changes, versionReason: automatic || proposal ? 'autosave' : 'manual',
+          ...(id ? { expectedRevision } : { creationKey, sourceAnalysisId }),
+        });
+        if (!result) return false;
+        const { item, replayed } = result;
+        if (!id) onCreated(item.id);
+        id = item.id;
+        expectedRevision = item.revision;
+        server.current = item;
+        setDraftId(id);
+        setRevision(expectedRevision);
+        if ((replayed && item.revision !== 1) || ((replayed || proposal) && !sameInput(fields, item))) {
+          setConflict(item);
+          return false;
+        }
+        clearBoardEdit(id);
+        setSaved(values);
+        setFailed(null);
+        savedReferences.current = referencePostIds;
+        window.dispatchEvent(new CustomEvent('tgmon:draft-saved', { detail: item }));
+        if (latest.current === snapshot && !proposal) {
+          setSaveNotice(automatic ? 'Сохранено' : 'Черновик сохранён в контент-план');
+        }
       }
-      clearBoardEdit(item.id);
-      setSaved(values);
-      setFailed(null);
-      if (latest.current === snapshot) {
-        setVersionReason('manual');
-        setSaveNotice(automatic ? 'Сохранено' : 'Черновик сохранён в контент-план');
+      if (!proposal) return true;
+      if (!copy && (!id || !expectedRevision || latest.current !== snapshot)) return false;
+      const { title, draftText, reason, variants: nextVariants, base } = proposal;
+      const result = await write(copy ? null : id, {
+        title, draftText, variants: nextVariants, versionReason: reason,
+        ...(copy ? { creationKey: proposal.copyKey, status: 'idea', brief: base.brief,
+          targetFormat: base.targetFormat, referencePostIds: base.referencePostIds } : { expectedRevision }),
+      });
+      if (!result) return false;
+      const { item } = result;
+      if (!item.variants || item.draftText !== draftText.trim() || (item.title ?? '') !== title.trim() ||
+          (copy ? item.id === draftId || item.status !== 'idea' || item.publishedPostId != null
+            : item.revision !== Number(expectedRevision) + 1)) {
+        throw new Error('Сервер не подтвердил предложение. Проверьте сохранённую карточку.');
       }
-      savedReferences.current = referencePostIds;
+      if (copy) {
+        setSaveNotice('Копия добавлена в раздел «Идеи»');
+      } else {
+        server.current = item;
+        setRevision(item.revision);
+        setVariants(item.variants);
+        setTitle(item.title ?? '');
+        setDraftText(item.draftText);
+        setSaved({ ...fields, title: item.title ?? '', draftText: item.draftText, variants: item.variants });
+        setFailed(null);
+        setActiveTab('editor');
+        setSaveNotice('Правка принята. Исходник доступен в истории.');
+      }
       window.dispatchEvent(new CustomEvent('tgmon:draft-saved', { detail: item }));
+      return true;
     } catch (reason) {
-      if (!mounted.current) return;
-      setFailed(snapshot);
-      setError(reason instanceof Error && !(reason instanceof TypeError) ? reason.message : 'Нет связи. Повторите сохранение.');
+      if (mounted.current) {
+        if (!proposal) setFailed(snapshot);
+        setError(reason instanceof Error && !(reason instanceof TypeError) ? reason.message : 'Нет связи. Повторите сохранение.');
+      }
+      return false;
     } finally {
       writing.current = false;
-      if (mounted.current) setSaving(false);
+      if (mounted.current) {
+        setSaving(false);
+        setApplying(false);
+      }
     }
   }
 
@@ -539,7 +570,6 @@ export function StudioEditor({ session, personal, onSelect, onCreated, onDeleted
     setTitle(draft.title ?? '');
     setDraftText(draft.draftText);
     setTargetFormat(draft.targetFormat);
-    setVersionReason('manual');
     setActiveTab('editor');
     setError(null);
     setSaveNotice(message);
@@ -620,7 +650,7 @@ export function StudioEditor({ session, personal, onSelect, onCreated, onDeleted
         <section className="space-y-3 rounded border border-amber-500/50 p-3 text-sm">
           <h3>Серверная редакция отличается. Автосохранение остановлено.</h3>
           <DraftComparison left={{ label: 'Мой вариант', content: fields }} right={{ label: 'На сервере', content: conflict }} />
-          <button className={panelButton} onClick={() => {
+          <button className={panelButton} disabled={applying} onClick={() => {
             if (!window.confirm('Заменить свой ввод серверной редакцией?')) return;
             savedReferences.current = conflict.references.map(ref => ref.postId);
             setReferencePostIds(savedReferences.current);
@@ -631,7 +661,7 @@ export function StudioEditor({ session, personal, onSelect, onCreated, onDeleted
             applyVersion(conflict, 'Открыта серверная редакция');
             setConflict(null);
           }}>Открыть серверную версию</button>
-          <button className={panelButton} onClick={separateCopy}>Сохранить свой вариант отдельной копией</button>
+          <button className={panelButton} disabled={applying} onClick={separateCopy}>Сохранить свой вариант отдельной копией</button>
         </section>
       )}
       {!personal && <p role="alert">Для сохранения и личного превью войдите под персональной учётной записью.</p>}
@@ -702,7 +732,7 @@ export function StudioEditor({ session, personal, onSelect, onCreated, onDeleted
         <button className={panelButton + ' hidden lg:block'} aria-pressed={showAi} onClick={() => setShowAi(!showAi)}>AI</button>
         <button className={panelButton + ' hidden xl:block'} aria-pressed={split} onClick={() => { setActiveTab('editor'); setSplit(!split); }}>Текст и превью</button>
       </div>
-      <fieldset disabled={historyBusy || deleting} className="flex min-w-0 items-start gap-4">
+      <fieldset disabled={applying || historyBusy || deleting} className="flex min-w-0 items-start gap-4">
         <aside className={`w-full min-w-0 space-y-3 lg:max-h-[calc(100dvh-14rem)] lg:overflow-y-auto lg:pr-2 lg:w-72 lg:shrink-0 ${activeTab === 'materials' ? 'block' : 'hidden'} ${showMaterials ? 'lg:block' : 'lg:hidden'}`}>
           <details open className="space-y-2">
             <summary className="cursor-pointer text-sm font-semibold">Материалы · {referencePostIds.length ? referencePostIds.length : <span>С нуля (без референса)</span>}</summary>
@@ -852,94 +882,6 @@ export function StudioEditor({ session, personal, onSelect, onCreated, onDeleted
                   ))}
                 </div>
               )}
-              {/* Variants: hooks, CTAs, alternatives */}
-              {variants && (
-                <div className="rounded-xl border border-border bg-slate-950/70 p-3.5 space-y-3 text-xs">
-                  {variants.hooks.length > 0 && (
-                    <div className="space-y-1.5">
-                      <div className="font-semibold text-slate-200">
-                        Варианты хука (нажмите, чтобы заменить 1-й абзац):
-                      </div>
-                      <div className="space-y-1">
-                        {variants.hooks.map((hook, idx) => (
-                          <button
-                            key={idx}
-                            type="button"
-                            onClick={() => applyHook(hook)}
-                            className="w-full text-left rounded-lg border border-border bg-slate-900 px-2.5 py-1.5 text-slate-200 hover:border-accent/60 hover:text-white transition-colors"
-                          >
-                            {hook}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-
-                  {variants.ctas.length > 0 && (
-                    <div className="space-y-1.5">
-                      <div className="font-semibold text-slate-200">
-                        Концовки и CTA (нажмите, чтобы добавить вниз):
-                      </div>
-                      <div className="space-y-1">
-                        {variants.ctas.map((cta, idx) => (
-                          <button
-                            key={idx}
-                            type="button"
-                            onClick={() => appendCta(cta)}
-                            className="w-full text-left rounded-lg border border-border bg-slate-900 px-2.5 py-1.5 text-slate-200 hover:border-accent/60 hover:text-white transition-colors"
-                          >
-                            {cta}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-
-                  {variants.alternatives && variants.alternatives.length > 0 && (
-                    <div className="space-y-1.5">
-                      <div className="font-semibold text-slate-200">Альтернативные углы:</div>
-                      <div className="space-y-1.5">
-                        {variants.alternatives.map((alt, idx) => (
-                          <div
-                            key={idx}
-                            className="rounded-lg border border-border bg-slate-900 p-2 space-y-1"
-                          >
-                            <div className="flex items-center justify-between gap-2">
-                              <span className="font-semibold text-accent">
-                                {alt.angle || `Вариант ${idx + 1}`}: {alt.title}
-                              </span>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  if (alt.title) setTitle(alt.title);
-                                  setVersionReason('ai_generation');
-                                  setDraftText(alt.draftText);
-                                }}
-                                className="text-[11px] font-semibold text-accent hover:underline shrink-0"
-                              >
-                                Взять в редактор
-                              </button>
-                            </div>
-                            <p className="line-clamp-2 text-slate-400">{alt.draftText}</p>
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-
-                  {variants.checklist && variants.checklist.length > 0 && (
-                    <div className="space-y-1 border-t border-border/60 pt-2">
-                      <div className="font-semibold text-slate-300">Чек-лист перед выходом:</div>
-                      <ul className="list-disc pl-4 text-slate-400 space-y-0.5">
-                        {variants.checklist.map((item, idx) => (
-                          <li key={idx}>{item}</li>
-                        ))}
-                      </ul>
-                    </div>
-                  )}
-                </div>
-              )}
-
         </aside>
         <div className={`min-w-0 flex-1 space-y-3 lg:block ${activeTab === 'materials' || activeTab === 'ai' ? 'hidden' : ''}`}>
               <div className="grid gap-3 sm:grid-cols-12">
@@ -1212,8 +1154,9 @@ export function StudioEditor({ session, personal, onSelect, onCreated, onDeleted
         </div>
         <aside aria-label="AI-редактор" className={`w-full min-w-0 rounded border border-border bg-slate-950/70 p-3 lg:max-h-[calc(100dvh-14rem)] lg:w-72 lg:shrink-0 lg:overflow-y-auto xl:w-80 ${activeTab === 'ai' ? 'block' : 'hidden'} ${showAi ? 'lg:block' : 'lg:hidden'}`}>
           <StudioDialogue key={`${scope?.userId}:${scope?.nicheId}:${draft?.id}:${creationKey}`}
-            scope={scope} draftId={draftId} draftText={draftText} brief={brief}
-            targetFormat={targetFormat} referencePostIds={referencePostIds} />
+            scope={scope} draftId={draftId} current={{ title, draftText, brief, targetFormat, referencePostIds }}
+            variants={variants} canWrite={personal && !saving} conflict={!!conflict}
+            onSave={(proposal, copy) => handleSave(false, proposal, copy)} />
         </aside>
       </fieldset>
     </section>

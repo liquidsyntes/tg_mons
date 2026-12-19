@@ -1,15 +1,11 @@
 import { formatVoiceProfileForPrompt } from './my-channel-voice';
 import { getTelegramLimitForFormat } from './telegram-post-limits';
-import { STUDIO_LIMITS } from './types';
 import type {
   StudioContext,
-  StudioAdvice,
   AnalyzedPostAnatomy,
   MyChannelVoiceSummary,
   PostDraftTargetFormat,
-  PostStudioDraftAiResult,
   PostStudioTransformAction,
-  PostStudioTransformAiResult,
 } from './types';
 
 const MAX_REF_EXCERPT = 1500;
@@ -42,66 +38,6 @@ export function parseOpenRouterJson(raw: string): unknown {
     }
     throw new SyntaxError('Invalid JSON response');
   }
-}
-
-function validSummary(value: unknown): value is string {
-  return typeof value === 'string' && !!value.trim() && value.length <= STUDIO_LIMITS.summary;
-}
-
-export function isStudioAdvice(value: unknown): value is StudioAdvice {
-  return !!value && typeof value === 'object' && 'kind' in value && value.kind === 'advice' &&
-    !('draftText' in value) && 'summary' in value && validSummary(value.summary) &&
-    'channelVoiceNotes' in value && isStringArray(value.channelVoiceNotes);
-}
-
-function isStringArray(value: unknown): value is string[] {
-  return Array.isArray(value) && value.every(item => typeof item === 'string');
-}
-
-export function isPostStudioDraftAiResult(value: unknown): value is PostStudioDraftAiResult {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
-  const r = value as Record<string, unknown>;
-  if (
-    typeof r.title !== 'string' ||
-    !r.title.trim() ||
-    typeof r.draftText !== 'string' ||
-    !r.draftText.trim() || r.draftText.length > 8000 ||
-    (r.summary !== undefined && !validSummary(r.summary)) ||
-    !isStringArray(r.hooks) ||
-    !isStringArray(r.ctas) ||
-    !Array.isArray(r.alternatives) ||
-    !isStringArray(r.channelVoiceNotes) ||
-    !isStringArray(r.checklist)
-  ) {
-    return false;
-  }
-  return r.alternatives.every(alt => {
-    if (!alt || typeof alt !== 'object' || Array.isArray(alt)) return false;
-    const item = alt as Record<string, unknown>;
-    return (
-      typeof item.angle === 'string' &&
-      typeof item.title === 'string' &&
-      typeof item.draftText === 'string' &&
-      item.draftText.trim().length > 0
-    );
-  });
-}
-
-export function isPostStudioTransformAiResult(
-  value: unknown,
-  expectedAction: PostStudioTransformAiResult['action'],
-): value is PostStudioTransformAiResult {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
-  const r = value as Record<string, unknown>;
-  return (
-    (r.action === undefined || r.action === expectedAction) &&
-    typeof r.draftText === 'string' &&
-    r.draftText.trim().length > 0 &&
-    r.draftText.length <= 8000 && validSummary(r.summary) &&
-    (r.channelVoiceNotes === undefined || isStringArray(r.channelVoiceNotes)) &&
-    isStringArray(r.hooks) &&
-    isStringArray(r.ctas)
-  );
 }
 
 function formatReferencesBlock(references: AnalyzedPostAnatomy[]): string {

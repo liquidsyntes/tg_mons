@@ -4,18 +4,40 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Loader2, Sparkles } from 'lucide-react';
 import { aiRequest, type AiRequestSession } from '@/lib/ai-request';
 import {
-  STUDIO_ACTIONS, STUDIO_LIMITS, type PostDraftBrief, type PostDraftTargetFormat,
-  type PostStudioDraftAiResult, type PostStudioTransformAiResult, type StudioAdvice, type StudioTurn,
+  STUDIO_ACTIONS, STUDIO_LIMITS, type PostDraftVariants, type PostStudioTransformAction, type StudioTurn,
 } from '@/lib/types';
+import { isStudioAdvice, isPostStudioDraftAiResult, isPostStudioTransformAiResult, studioResultError } from '@/lib/studio-results';
+import type { StudioFields } from '@/lib/studio-backup';
 import type { StudioSessionState } from './PostSelectionContext';
+import { DraftComparison } from './DraftComparison';
+
+type Basis = Pick<StudioFields, 'title' | 'draftText' | 'brief' | 'targetFormat' | 'referencePostIds'>;
+type VariantChange = { hook: string } | { cta: string } | { title: string; draftText: string };
+type Action = 'draft' | PostStudioTransformAction;
+type RequestSnapshot = {
+  base: Basis; action?: Action; body: string; instruction: string; advice: boolean; proposedTitle?: string;
+};
+
+export interface StudioProposal {
+  base: Basis;
+  title: string;
+  draftText: string;
+  variants: PostDraftVariants;
+  reason: 'ai_generation' | 'ai_edit';
+  copyKey: string;
+  instruction: string;
+  action?: Action;
+  summary: string;
+}
 
 interface DialogueProps {
   scope: StudioSessionState['scope'];
   draftId: number | null;
-  draftText: string;
-  targetFormat: PostDraftTargetFormat;
-  brief: PostDraftBrief;
-  referencePostIds: number[];
+  current: Basis;
+  variants: PostDraftVariants | null;
+  canWrite: boolean;
+  conflict: boolean;
+  onSave: (proposal: StudioProposal, copy: boolean) => Promise<boolean>;
 }
 
 const templates = [
@@ -29,17 +51,42 @@ const templates = [
   ['Разобрать аргументы', 'Где не хватает доказательств? Отдели факты от предположений.', 'advice'],
 ] as const;
 
-type Proposal = PostStudioDraftAiResult | PostStudioTransformAiResult;
-type RequestSnapshot = { path: 'draft' | 'transform'; body: string; instruction: string; advice: boolean };
 const button = 'rounded border border-border px-2 py-1.5 text-slate-200 hover:border-accent/60 aria-pressed:border-accent aria-pressed:text-accent disabled:opacity-50';
 const primary = 'w-full rounded bg-accent px-2 py-2 font-bold text-slate-950 hover:opacity-90 disabled:opacity-50';
 
-export function StudioDialogue({ scope, draftId, draftText, targetFormat, brief, referencePostIds }: DialogueProps) {
+function Variants({ variants, onChoose }: {
+  variants: PostDraftVariants;
+  onChoose: (change: VariantChange) => void;
+}) {
+  return (
+    <div className="min-w-0 space-y-1">
+      {variants.hooks.length > 0 && <h4 className="font-semibold">Варианты начала</h4>}
+      {variants.hooks.map((hook, i) => <button key={i} className={button + ' block text-left'}
+        onClick={() => onChoose({ hook })}>{hook}</button>)}
+      {variants.ctas.length > 0 && <h4 className="font-semibold">Варианты концовки</h4>}
+      {variants.ctas.map((cta, i) => <button key={i} className={button + ' block text-left'}
+        onClick={() => onChoose({ cta })}>{cta}</button>)}
+      {variants.alternatives?.map((alt, i) => (
+        <details key={i}>
+          <summary className="cursor-pointer">{alt.angle} · {alt.title}</summary>
+          <p className="whitespace-pre-wrap">{alt.draftText}</p>
+          <button className={button} onClick={() => onChoose(alt)}>Сравнить альтернативу</button>
+        </details>
+      ))}
+      {variants.checklist?.map((text, i) => <p key={i}>Проверить · {text}</p>)}
+    </div>
+  );
+}
+
+export function StudioDialogue({ scope, draftId, current, variants, canWrite, conflict, onSave }: DialogueProps) {
+  const { draftText, targetFormat, brief, referencePostIds } = current;
   const [tools, setTools] = useState(false);
   const [instruction, setInstruction] = useState('');
   const [advice, setAdvice] = useState(false);
   const [turns, setTurns] = useState<StudioTurn[]>([]);
-  const [proposal, setProposal] = useState<Proposal>();
+  const [proposal, setProposal] = useState<StudioProposal>();
+  const [notice, setNotice] = useState('');
+  const comparison = useRef<HTMLElement>(null);
   const [reply, setReply] = useState<{ advice: boolean; notes: string[] }>();
   const [failure, setFailure] = useState<{ message: string; request: RequestSnapshot }>();
   const [accessLost, setAccessLost] = useState(false);
@@ -51,6 +98,7 @@ export function StudioDialogue({ scope, draftId, draftText, targetFormat, brief,
 
   function clear() {
     pending.current.clear();
+    setNotice('');
     setTurns([]);
     setProposal(undefined);
     setReply(undefined);
@@ -64,28 +112,46 @@ export function StudioDialogue({ scope, draftId, draftText, targetFormat, brief,
     const controller = new AbortController();
     active.current = controller;
     setBusy(true);
+    setNotice('');
     setTools(false);
     setFailure(undefined);
     try {
       const headers = new Headers({ 'Content-Type': 'application/json', 'X-Studio-User': String(scope?.userId ?? null) });
       if (scope) headers.set('X-Niche-Id', String(scope.nicheId));
-      const response = await aiRequest('/api/ai/post-studio/' + request.path, {
+      const response = await aiRequest('/api/ai/post-studio/' + (request.action === 'draft' ? 'draft' : 'transform'), {
         method: 'POST', headers, body: request.body, signal: controller.signal,
       }, pending.current);
-      const data: { result?: Proposal | StudioAdvice; error?: string; code?: string } | null = await response.json().catch(() => null);
+      const data: { result?: unknown; error?: unknown; code?: string } | null = await response.json().catch(() => null);
       if (controller.signal.aborted) return;
       if (response.status === 401 || data?.code === 'studio_scope_changed') {
         clear();
         setAccessLost(true);
         return;
       }
-      const result = data?.result;
-      if (!response.ok || !result || (request.advice ? !('kind' in result && result.kind === 'advice') : !('draftText' in result))) {
-        throw new Error(data?.error || (response.status === 429 ? 'Достигнут лимит AI' : 'Не удалось получить ответ редактора'));
+      const raw = data?.result;
+      if (!response.ok) {
+        throw new Error(typeof data?.error === 'string' ? data.error :
+          response.status === 429 ? 'Достигнут лимит AI' : 'Не удалось получить ответ редактора');
       }
-      if ('draftText' in result) setProposal(result);
-      setReply({ advice: request.advice, notes: result.channelVoiceNotes ?? [] });
+      const generated = request.action === 'draft' && isPostStudioDraftAiResult(raw) ? raw : null;
+      const result = request.advice ? (isStudioAdvice(raw) ? raw : null)
+        : request.action === 'draft' ? generated
+        : isPostStudioTransformAiResult(raw, request.action ?? 'custom') ? raw : null;
+      if (!result) throw new Error(studioResultError(raw));
       const summary = result.summary || 'Подготовлен черновик по брифу.';
+      if ('draftText' in result) {
+        setProposal({
+          base: request.base, action: request.action, instruction: request.instruction, summary,
+          title: generated?.title ?? request.proposedTitle ?? request.base.title, draftText: result.draftText,
+          reason: generated ? 'ai_generation' : 'ai_edit', copyKey: crypto.randomUUID(),
+          variants: {
+            hooks: result.hooks, ctas: result.ctas, channelVoiceNotes: result.channelVoiceNotes,
+            alternatives: generated?.alternatives, checklist: generated?.checklist,
+            lastAiKind: generated ? 'post-draft' : 'post-transform', lastUpdatedAt: new Date().toISOString(),
+          },
+        });
+      }
+      setReply({ advice: request.advice, notes: result.channelVoiceNotes ?? [] });
       setTurns(previous => [...previous, { instruction: request.instruction, summary }].slice(-STUDIO_LIMITS.turns));
       if (instruction.trim() === request.instruction) setInstruction('');
     } catch (error) {
@@ -98,17 +164,56 @@ export function StudioDialogue({ scope, draftId, draftText, targetFormat, brief,
     }
   }
 
-  function submit(action?: 'draft' | keyof typeof STUDIO_ACTIONS) {
+  const stale = proposal && (conflict || JSON.stringify(proposal.base) !== JSON.stringify(current));
+  const tooLong = proposal && (proposal.draftText.length > 8000 || proposal.title.trim().length > 200);
+
+  function submit(action?: Action, repeat = false) {
     const generate = action === 'draft';
-    const ask = !action && advice;
+    const ask = !repeat && !action && advice;
+    const task = repeat && proposal ? proposal.instruction : instruction.trim();
     const body = JSON.stringify({
-      draftId: draftId ?? undefined, draftText, targetFormat, brief, dialogue: turns, proposal: proposal?.draftText,
-      ...(generate ? { referencePostIds } : action ? { action } : { instruction: instruction.trim(), mode: ask ? 'advice' : 'edit' }),
+      draftId: draftId ?? undefined, draftText, targetFormat, brief, dialogue: turns,
+      proposal: (repeat && stale) || tooLong ? undefined : proposal?.draftText,
+      ...(generate ? { referencePostIds } : action ? { action } : { instruction: task, mode: ask ? 'advice' : 'edit' }),
     });
     void send({
-      path: generate ? 'draft' : 'transform', body, advice: ask,
-      instruction: generate ? 'Сгенерировать черновик' : action ? STUDIO_ACTIONS[action] : instruction.trim(),
+      base: current, action, body, advice: ask, proposedTitle: stale || tooLong ? undefined : proposal?.title,
+      instruction: generate ? 'Сгенерировать черновик' : action ? STUDIO_ACTIONS[action] : task,
     });
+  }
+
+  function choose(change: VariantChange, source: PostDraftVariants) {
+    const text = proposal?.draftText ?? draftText;
+    const gap = text.search(/\n{2,}/);
+    const next = 'hook' in change
+      ? change.hook.trim() + (gap >= 0 ? text.slice(gap) : text.trim() ? '\n\n' + text : '')
+      : 'cta' in change ? (text.trim() ? text.trimEnd() + '\n\n' : '') + change.cta.trim() : change.draftText;
+    const summary = 'hook' in change ? 'Новое начало' : 'cta' in change ? 'Добавлена концовка' : 'Альтернативный вариант';
+    setFailure(undefined);
+    setNotice('');
+    setProposal({
+      base: proposal?.base ?? current, title: ('title' in change && change.title) || (proposal?.title ?? current.title),
+      draftText: next, variants: source, summary, copyKey: crypto.randomUUID(),
+      reason: 'title' in change ? 'ai_generation' : 'ai_edit',
+      action: 'hook' in change ? 'punch_hook' : 'cta' in change ? 'add_cta' : undefined,
+      instruction: 'Предложи другой вариант поста.',
+    });
+    requestAnimationFrame(() => comparison.current?.focus());
+  }
+
+  function dismiss(message: string) {
+    setProposal(undefined);
+    setFailure(undefined);
+    setNotice(message);
+    setAdvice(false);
+    input.current?.focus();
+  }
+
+  async function save(copy: boolean) {
+    if (!proposal || (!copy && stale) || tooLong || busy || !canWrite) return;
+    if (await onSave(proposal, copy)) {
+      dismiss(copy ? 'Копия добавлена в раздел «Идеи».' : 'Правка принята.');
+    }
   }
 
   if (accessLost) return <p role="alert">Доступ к материалам или сеансу изменился. Откройте Студию заново.</p>;
@@ -122,7 +227,7 @@ export function StudioDialogue({ scope, draftId, draftText, targetFormat, brief,
       </div>
       <p className="text-slate-400">Отправка задания, генерация и быстрые правки расходуют бюджет AI.</p>
       {tools ? (
-        <fieldset disabled={busy} className="space-y-3">
+        <fieldset disabled={busy} className="min-w-0 space-y-3">
           <button className={primary} disabled={!canGenerate} onClick={() => submit('draft')}>Сгенерировать черновик AI</button>
           {!canGenerate && <p className="text-slate-400">Для генерации укажите тему или добавьте материалы.</p>}
           <h3 className="font-semibold">Быстрые правки AI</h3>
@@ -176,20 +281,32 @@ export function StudioDialogue({ scope, draftId, draftText, targetFormat, brief,
             <p className="text-white">{last.summary}</p>
             {reply?.notes.map((note, i) => <p key={i} className="text-slate-400">Стиль · {note}</p>)}
           </div>}
-          {proposal && <section className="space-y-2 rounded border border-accent/30 bg-accent/5 p-2">
+          {notice && <p role="status" className="text-emerald-300">{notice}</p>}
+          {proposal && <section tabIndex={-1} ref={comparison} aria-label="Предложение AI"
+            className="space-y-2 rounded border border-accent/30 bg-accent/5 p-2">
             <h3 className="flex items-center gap-1 font-semibold text-accent"><Sparkles className="h-4 w-4" />Предложение AI</h3>
+            {proposal.summary !== last?.summary && <p>{proposal.summary}</p>}
             <p className="text-slate-400">Текст в редакторе не изменён. Проверьте факты.</p>
-            {'title' in proposal && <b>{proposal.title}</b>}
-            <p className="whitespace-pre-wrap text-sm text-white">{proposal.draftText}</p>
-            {proposal.hooks.length > 0 && <h4 className="font-semibold">Варианты начала</h4>}
-            {proposal.hooks.map((text, i) => <p key={i}>{text}</p>)}
-            {proposal.ctas.length > 0 && <h4 className="font-semibold">Варианты концовки</h4>}
-            {proposal.ctas.map((text, i) => <p key={i}>{text}</p>)}
-            {'alternatives' in proposal && proposal.alternatives.map((alt, i) => (
-              <details key={i}><summary className="cursor-pointer">{alt.angle} · {alt.title}</summary>{alt.draftText}</details>
-            ))}
-            {'checklist' in proposal && proposal.checklist.map((text, i) => <p key={i}>Проверить · {text}</p>)}
+            {stale && <p role="alert" className="text-amber-300">Предложение устарело. Основа изменилась. Повторите запрос по текущему тексту или сохраните копию.</p>}
+            <DraftComparison stacked left={{ label: 'Было', content: proposal.base }}
+              right={{ label: 'Предложено', content: { ...proposal.base, title: proposal.title, draftText: proposal.draftText } }} />
+            {tooLong && <p role="alert" className="text-amber-300">Лимит хранения превышен. До 8000 символов с разметкой и 200 в заголовке. Текст не обрезан.</p>}
+            <fieldset disabled={busy} className="flex min-w-0 flex-wrap gap-1">
+              <button className={primary} disabled={!canWrite || !!stale || !!tooLong} onClick={() => void save(false)}>Принять</button>
+              <button className={button} onClick={() => dismiss('Предложение отклонено.')}>Отклонить</button>
+              <button className={button} onClick={() => { setAdvice(false); input.current?.focus(); }}>Уточнить</button>
+              <button className={button} disabled={proposal.action === 'draft' ? !canGenerate : !!proposal.action && !!stale && !draftText.trim()}
+                onClick={() => submit(proposal.action, true)}>
+                {stale ? 'Повторить на текущем тексте' : 'Предложить другой вариант'}
+              </button>
+              <button className={button} disabled={!canWrite || !!tooLong} onClick={() => void save(true)}>Сохранить как отдельный черновик</button>
+              <Variants variants={proposal.variants} onChoose={change => choose(change, proposal.variants)} />
+            </fieldset>
           </section>}
+          {!proposal && variants && <fieldset disabled={busy} className="min-w-0 space-y-2">
+            <legend className="font-semibold text-accent">Сохранённые варианты</legend>
+            <Variants variants={variants} onChoose={change => choose(change, variants)} />
+          </fieldset>}
           <p className="text-slate-400">В памяти этой карточки остаются последние {STUDIO_LIMITS.turns} пары реплик. При выходе из Студии они исчезнут.</p>
           {(last || failure) && <button disabled={busy} className={button} onClick={clear}>Очистить диалог</button>}
         </>

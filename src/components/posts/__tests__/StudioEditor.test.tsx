@@ -223,6 +223,10 @@ describe('StudioEditor', () => {
       expect(textarea.value).toBe('');
       expect(screen.queryByDisplayValue('Снижаем CAC в Telegram')).toBeNull();
 
+      fireEvent.click(screen.getByText('Отклонить'));
+      expect(fetchMock).toHaveBeenCalledOnce();
+      expect(mockAiRequest).toHaveBeenCalledOnce();
+
       // Inject unsafe link to test AST safety warning in Preview
       fireEvent.change(textarea, {
         target: {
@@ -280,7 +284,7 @@ describe('StudioEditor', () => {
     fireEvent.click(screen.getByText('Разобрать аргументы'));
     expect(mockAiRequest).toHaveBeenCalledTimes(3);
     expect(await ask('Проверь', 'Совет')).toMatchObject({ mode: 'advice', proposal: 'Вариант 3' });
-    expect(screen.getByText('Вариант 3')).toBeDefined();
+    expect(screen.getAllByLabelText('Превью текста Telegram').at(-1)?.textContent).toBe('Вариант 3');
     expect(screen.getByDisplayValue('Новая основа')).toBeDefined();
     expect(JSON.stringify(readBackups(scope, null))).not.toContain('Итог');
     fireEvent.click(screen.getByText('Очистить диалог'));
@@ -319,6 +323,176 @@ describe('StudioEditor', () => {
     expect(mockAiRequest.mock.calls[1][1].signal.aborted).toBe(true);
     await act(async () => pending.resolve(Response.json({ result: { draftText: 'Запоздалый ответ', hooks: [], ctas: [] } })));
     expect(screen.queryByText('Запоздалый ответ')).toBeNull();
+  });
+
+  const scope = { userId: 7, nicheId: 2 };
+  const original = {
+    ...scope, id: 15, revision: 3, title: 'Мой заголовок', draftText: 'Начало\n\nТекст', brief: {},
+    variants: { hooks: ['Вступление'], ctas: ['Финал'], alternatives: [
+      { title: 'Другой заголовок', angle: 'Подход', draftText: 'Альтернатива' },
+    ] },
+    references: [], status: 'published', publishedPostId: 32, publicationLinkedAt: '2026-01-01',
+    plannedFor: null, note: null, targetFormat: 'text', sourceAnalysisId: null, createdAt: '', updatedAt: '',
+    targetChannelId: null, targetChannelTitle: null, targetChannelUsername: null,
+  } satisfies NonNullable<StudioSessionState['draft']>;
+
+  function openEditor(session: StudioSessionState = { scope, draft: original, serverDraft: original }) {
+    const fetcher = vi.fn().mockResolvedValueOnce(Response.json({ drafts: [] }));
+    vi.stubGlobal('fetch', fetcher);
+    const view = render(<StudioEditor session={session} personal
+      onSelect={vi.fn()} onCreated={vi.fn()} onDeleted={vi.fn()} />);
+    return { ...view, fetcher, text: screen.getByLabelText<HTMLTextAreaElement>('Текст черновика Telegram') };
+  }
+
+  function requestEdit() {
+    const pending = Promise.withResolvers<Response>();
+    mockAiRequest.mockReturnValueOnce(pending.promise);
+    fireEvent.click(screen.getByText('Инструменты'));
+    fireEvent.click(screen.getByText('Сократить'));
+    return async (draftText = 'Кратко') => act(async () => pending.resolve(Response.json({
+      result: { action: 'shorten', draftText, summary: 'Сокращено', hooks: [], ctas: [] },
+    })));
+  }
+
+  it('accepts once after the first autosave during AI work, using its ID and revision', async () => {
+    vi.useFakeTimers();
+    const { fetcher, text } = openEditor({ scope, initialDraftText: 'До' });
+    const complete = requestEdit();
+    const saved = { ...original, draftText: 'До', revision: 1, title: null, variants: null, status: 'idea' };
+    fetcher.mockResolvedValueOnce(Response.json({ draft: saved }));
+    await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
+    await complete();
+    expect(text.value).toBe('До');
+    expect(JSON.parse(fetcher.mock.calls[1][1].body)).toMatchObject({ draftText: 'До', versionReason: 'autosave' });
+    const patch = Promise.withResolvers<Response>();
+    fetcher.mockReturnValueOnce(patch.promise);
+    const accept = screen.getByText('Принять');
+    fireEvent.click(accept);
+    fireEvent.click(accept);
+    await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
+    expect(text.value).toBe('До');
+    expect(fetcher).toHaveBeenCalledTimes(3);
+    expect(fetcher.mock.calls[2][0]).toBe('/api/posts/drafts/15');
+    const payload = JSON.parse(fetcher.mock.calls[2][1].body);
+    expect(payload).toMatchObject({ draftText: 'Кратко', expectedRevision: 1, versionReason: 'ai_edit' });
+    await act(async () => patch.resolve(Response.json({ draft: { ...saved, ...payload, revision: 2 } })));
+    expect(text.value).toBe('Кратко');
+    await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
+    expect(fetcher).toHaveBeenCalledTimes(3);
+    expect(screen.queryByText('Принять')).toBeNull();
+  });
+
+  it('flushes uncommitted input before generation acceptance and persists the chosen title and variants', async () => {
+    const { text, fetcher } = openEditor({ scope, initialTopic: 'Тема' });
+    fireEvent.change(text, { target: { value: 'Первая строка' } });
+    mockAiRequest.mockResolvedValueOnce(Response.json({ result: {
+      ...original.variants, title: 'AI', draftText: 'Новый', checklist: [], channelVoiceNotes: [],
+    } }));
+    fireEvent.click(screen.getByText('Инструменты'));
+    fireEvent.click(screen.getByText('Сгенерировать черновик AI'));
+    fireEvent.click(await screen.findByText('Сравнить альтернативу'));
+    expect(text.value).toBe('Первая строка');
+    expect(screen.queryByDisplayValue('Другой заголовок')).toBeNull();
+    const saved = { ...original, revision: 1, status: 'idea', title: null, brief: { topic: 'Тема' }, draftText: text.value };
+    fetcher.mockResolvedValueOnce(Response.json({ draft: saved }))
+      .mockResolvedValueOnce(Response.json({ draft: { ...saved, revision: 2, ...original.variants.alternatives[0] } }));
+    fireEvent.click(screen.getByText('Принять'));
+    await waitFor(() => expect(screen.getByLabelText<HTMLInputElement>('Рабочий заголовок карточки').value).toBe('Другой заголовок'));
+    expect(text.value).toBe('Альтернатива');
+    expect(JSON.parse(fetcher.mock.calls[1][1].body)).toMatchObject({ draftText: 'Первая строка', variants: null });
+    expect(JSON.parse(fetcher.mock.calls[2][1].body)).toMatchObject({
+      title: 'Другой заголовок', versionReason: 'ai_generation', expectedRevision: 1, variants: original.variants,
+    });
+  });
+
+  it('blocks stale edits and retries only on the current basis, then rejects without writing', async () => {
+    const { fetcher, text } = openEditor();
+    const complete = requestEdit();
+    fireEvent.change(text, { target: { value: 'Вручную' } });
+    await complete();
+    expect(screen.getByText(/Предложение устарело/)).toBeDefined();
+    fireEvent.click(screen.getByText('Принять'));
+    expect(text.value).toBe('Вручную');
+    mockAiRequest.mockResolvedValueOnce(Response.json({ result: {
+      action: 'shorten', draftText: 'Повтор', hooks: [], ctas: [], summary: 'Повторено',
+    } }));
+    fireEvent.click(screen.getByText('Повторить на текущем тексте'));
+    await screen.findByText('Повторено');
+    const retry = JSON.parse(mockAiRequest.mock.calls[1][1].body);
+    expect(retry).toMatchObject({ action: 'shorten', draftText: 'Вручную' });
+    expect(retry.proposal).toBeUndefined();
+    fireEvent.click(screen.getByText('Отклонить'));
+    expect(mockAiRequest).toHaveBeenCalledTimes(2);
+    expect(fetcher).toHaveBeenCalledOnce();
+    expect(screen.queryByText('Предложено')).toBeNull();
+    expect(text.value).toBe('Вручную');
+  });
+
+  it('keeps the source after a lost write or 409 and copies the proposal as an unlinked idea', async () => {
+    const { fetcher, text } = openEditor();
+    fireEvent.click(screen.getByText('Вступление'));
+    fireEvent.click(screen.getByText('Финал'));
+    const candidate = 'Вступление\n\nТекст\n\nФинал';
+    expect(screen.getAllByLabelText('Превью текста Telegram').at(-1)?.textContent).toBe(candidate);
+    expect(fetcher).toHaveBeenCalledOnce();
+    fetcher.mockRejectedValueOnce(new TypeError())
+      .mockResolvedValueOnce(Response.json({ draft: { ...original, revision: 4, draftText: candidate, variants: {} } }))
+      .mockResolvedValueOnce(Response.json({ draft: { ...original, revision: 4, draftText: 'Другая вкладка' } }, { status: 409 }))
+      .mockResolvedValueOnce(Response.json({ draft: {
+        ...original, id: 20, status: 'idea', revision: 1, draftText: candidate, publishedPostId: null, publicationLinkedAt: null,
+      } }));
+    fireEvent.click(screen.getByText('Принять'));
+    await screen.findByText(/Нет связи/);
+    expect(text.value).toBe(original.draftText);
+    fireEvent.click(screen.getByText('Принять'));
+    await screen.findByText('Некорректный ответ при сохранении');
+    expect(text.value).toBe(original.draftText);
+    fireEvent.click(screen.getByText('Принять'));
+    await screen.findByText('Конфликт редакций');
+    expect(screen.getByText('Принять').hasAttribute('disabled')).toBe(true);
+    fireEvent.click(screen.getByText('Сохранить как отдельный черновик'));
+    await screen.findByText('Копия добавлена в раздел «Идеи».');
+    const copy = JSON.parse(fetcher.mock.calls[4][1].body);
+    expect(copy).toMatchObject({ status: 'idea', draftText: candidate, creationKey: expect.any(String) });
+    expect(copy).not.toHaveProperty('publishedPostId');
+    expect(copy).not.toHaveProperty('plannedFor');
+    expect(text.value).toBe(original.draftText);
+    expect(mockAiRequest).not.toHaveBeenCalled();
+  });
+
+  it('rejects empty and oversized AI replies without changing the editor', async () => {
+    const { fetcher, text } = openEditor();
+    await requestEdit()('');
+    expect(screen.getByText(/Некорректный ответ редактора/)).toBeDefined();
+    await requestEdit()('B'.repeat(8001));
+    expect(screen.getByText(/превышает лимит хранения/)).toBeDefined();
+    expect(text.value).toBe(original.draftText);
+    expect(fetcher).toHaveBeenCalledOnce();
+  });
+
+  it('distinguishes a Telegram overflow from storage when appending an ending', async () => {
+    const draft = { ...original, draftText: 'A'.repeat(7999) };
+    const next = openEditor({ scope, draft, serverDraft: draft });
+    await requestEdit()('B'.repeat(4097));
+    expect(screen.getByText(/4097 .*Для отправки сократите/)).toBeDefined();
+    expect(screen.getByText('Принять').hasAttribute('disabled')).toBe(false);
+    fireEvent.click(screen.getByText('Отклонить'));
+    fireEvent.click(screen.getByText('Финал'));
+    expect(screen.getByText(/Лимит хранения превышен/)).toBeDefined();
+    expect(screen.getByText('Принять').hasAttribute('disabled')).toBe(true);
+    expect(screen.getByText('Сохранить как отдельный черновик').hasAttribute('disabled')).toBe(true);
+    expect(next.text.value).toBe(draft.draftText);
+    expect(next.fetcher).toHaveBeenCalledOnce();
+  });
+
+  it('discards a pending edit on card switch even when the texts match', async () => {
+    const { rerender } = openEditor();
+    const complete = requestEdit();
+    rerender(<StudioEditor session={{ scope, draft: { ...original, id: 16 } }} personal
+      onSelect={vi.fn()} onCreated={vi.fn()} onDeleted={vi.fn()} />);
+    await complete();
+    expect(screen.queryByText('Предложено')).toBeNull();
+    expect(mockAiRequest.mock.calls[0][1].signal.aborted).toBe(true);
   });
 
   it('opens the saved brief and keeps edits on conflict using the last successful revision', async () => {
