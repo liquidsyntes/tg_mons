@@ -162,4 +162,31 @@ describe('POST /api/ai/post-studio/transform', () => {
     expect((await res.json()).result.action).toBe(action);
     expect(mockCallOpenRouter.mock.calls[0][0]).toContain('Без клише');
   });
+
+  function fragment(reply: unknown) {
+    mockCallOpenRouter.mockResolvedValueOnce(JSON.stringify(reply));
+    return POST(new NextRequest('http://localhost/api/ai/post-studio/transform', {
+      method: 'POST', body: JSON.stringify({
+        draftText: 'Да <b>Да</b>!', selection: { start: 6, end: 8 }, mode: 'fragment',
+        instruction: 'Замени', targetFormat: 'media', proposal: 'Ранее',
+      }),
+    }));
+  }
+
+  it('requests only a replacement and inspects the complete candidate', async () => {
+    const response = await fragment({ replacement: 'Нет', summary: 'Замена' });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({
+      result: { replacement: 'Нет', summary: 'Замена' },
+      inspection: expect.objectContaining({ visibleLength: 7, limit: 1024, isValidHtml: true }),
+    });
+    const prompt = mockCallOpenRouter.mock.calls[0][0];
+    expect(prompt).toContain('"before":"Да <b>","selected":"Да","after":"</b>!","previousReplacement":"Ранее"');
+    expect(prompt).not.toContain('"draftText"');
+  });
+
+  it.each([{ draftText: 'Весь пост' }, { replacement: '' }, { replacement: '</b>Нет<b>' },
+    { replacement: 'я'.repeat(1021) }, { replacement: 'Нет', summary: '' }])('rejects broken model output %#', async reply => {
+    expect((await fragment({ summary: 'Ответ', ...reply })).status).toBe(502);
+  });
 });

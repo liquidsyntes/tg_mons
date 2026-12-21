@@ -157,6 +157,15 @@ describe('/api/posts/drafts/[id]', () => {
     expect((await res.json()).draft).toMatchObject({ revision: 2, brief: result });
   });
 
+  it('preserves edge whitespace in AI edits and history and counts it towards storage', async () => {
+    const draftText = '  До\n<b>После</b>  \n';
+    mockDraftUpdate.mockResolvedValue(makeUpdatedDraft({ draftText }));
+    expect((await patch({ expectedRevision: 1, draftText, versionReason: 'ai_edit' })).status).toBe(200);
+    expect(mockDraftUpdate.mock.calls[0][0].data.draftText).toBe(draftText);
+    expect(createVersions.mock.calls[0][0].data.at(-1)).toMatchObject({ draftText, reason: 'ai_edit' });
+    expect((await patch({ draftText: ' '.repeat(8001) })).status).toBe(400);
+  });
+
   it('records the board edit and its original once, without storing publication data', async () => {
     mockDraftUpdate.mockResolvedValue(makeUpdatedDraft({ draftText: 'B' }));
     expect((await patch({ expectedRevision: 1, draftText: 'B' })).status).toBe(200);

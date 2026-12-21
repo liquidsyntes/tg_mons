@@ -1070,6 +1070,16 @@ export const STUDIO_ACTIONS = {
 export type PostStudioTransformAction = keyof typeof STUDIO_ACTIONS;
 
 export const STUDIO_LIMITS = { turns: 4, instruction: 1000, summary: 2000 } as const;
+export interface StudioSelection {
+  start: number;
+  end: number;
+}
+
+export interface StudioFragmentResult {
+  replacement: string;
+  summary: string;
+}
+
 export interface StudioTurn {
   instruction: string;
   summary: string;

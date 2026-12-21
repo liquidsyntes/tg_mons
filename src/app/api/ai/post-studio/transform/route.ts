@@ -11,6 +11,7 @@ import { verifyBearerToken } from '@/lib/auth';
 import { loadMyChannelVoiceProfile } from '@/lib/my-channel-voice';
 import { callOpenRouter, OPENROUTER_EDIT_TIMEOUT_MS } from '@/lib/openrouter';
 import { parseStudioInput } from '@/lib/ai-operations/studio-input';
+import { buildStudioFragment } from '@/lib/studio-fragment';
 import { inspectTelegramPostText } from '@/lib/telegram-post-limits';
 import { resolveRequestNiche } from '@/lib/user-niches';
 
@@ -51,6 +52,11 @@ async function handlePost(request: NextRequest): Promise<Response> {
     }
 
     const sanitized = sanitizeEmDashDeep(parsed);
+    if (input.selection) {
+      const candidate = buildStudioFragment(input.draftText, input.selection, input.targetFormat, sanitized);
+      if ('error' in candidate) return NextResponse.json(candidate, { status: 502 });
+      return NextResponse.json({ result: candidate.result, inspection: candidate.inspection });
+    }
     if (input.advice) {
       if (!isStudioAdvice(sanitized)) return NextResponse.json({ error: 'Некорректный ответ редактора' }, { status: 500 });
       const { kind, summary, channelVoiceNotes } = sanitized;

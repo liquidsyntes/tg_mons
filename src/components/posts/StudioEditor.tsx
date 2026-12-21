@@ -42,6 +42,7 @@ import type {
   PostDraftVariants,
 } from '@/lib/types';
 import { usePostSelection, type StudioSessionState } from './PostSelectionContext';
+import { studioSelection } from '@/lib/studio-fragment';
 import { isStudioVariants } from '@/lib/studio-results';
 import { BRIEF_LIMITS } from '@/lib/draft-brief';
 import { backupPrefix, logoutKey, readBackups, type StudioBackup, type StudioFields } from '@/lib/studio-backup';
@@ -67,7 +68,7 @@ function fromDraft(item: PostDraftItem): StudioFields {
 
 function sameInput(input: StudioFields, item: PostDraftItem) {
   const normalize = (value: StudioFields) => JSON.stringify({
-    ...value, title: value.title.trim(), note: value.note.trim(), draftText: value.draftText.trim(),
+    ...value, title: value.title.trim(), note: value.note.trim(),
     brief: Object.keys(briefLabels).map(key => value.brief[key as keyof PostDraftBrief]?.trim() || ''),
   });
   return normalize(input) === normalize(fromDraft(item));
@@ -153,7 +154,28 @@ export function StudioEditor({ session, personal, onSelect, onCreated, onDeleted
     if (error) errorRef.current?.focus();
   }, [error]);
 
+  const [selection, setSelection] = useState<{ source: string; start: number; end: number }>();
+  const [toolbar, setToolbar] = useState<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+
+  // Touch handles and programmatic ranges can change without a React onSelect event.
+  useLayoutEffect(() => {
+    const el = textareaRef.current;
+    if (!el) return;
+    function readSelection() {
+      if (!el || document.activeElement !== el) return;
+      const { selectionStart, selectionEnd } = el;
+      setSelection(selectionStart === selectionEnd ? undefined : {
+        source: draftText, ...studioSelection(draftText, selectionStart, selectionEnd),
+      });
+    }
+    el.addEventListener('select', readSelection);
+    el.addEventListener('selectionchange', readSelection);
+    return () => {
+      el.removeEventListener('select', readSelection);
+      el.removeEventListener('selectionchange', readSelection);
+    };
+  }, [activeTab, draftText]);
 
   useEffect(() => {
     mounted.current = true;
@@ -516,7 +538,7 @@ export function StudioEditor({ session, personal, onSelect, onCreated, onDeleted
       });
       if (!result) return false;
       const { item } = result;
-      if (!item.variants || item.draftText !== draftText.trim() || (item.title ?? '') !== title.trim() ||
+      if (!item.variants || item.draftText !== draftText || (item.title ?? '') !== title.trim() ||
           (copy ? item.id === draftId || item.status !== 'idea' || item.publishedPostId != null
             : item.revision !== Number(expectedRevision) + 1)) {
         throw new Error('Сервер не подтвердил предложение. Проверьте сохранённую карточку.');
@@ -1037,17 +1059,19 @@ export function StudioEditor({ session, personal, onSelect, onCreated, onDeleted
 
               <div className={split && activeTab !== 'preview' ? 'grid gap-3 xl:grid-cols-2' : ''}>
                 {activeTab !== 'preview' && (
-                <textarea
-                  ref={textareaRef}
-                  rows={12}
-                  maxLength={8000}
-                  aria-label="Текст черновика Telegram"
-                  value={draftText}
-                  onChange={e => setDraftText(e.target.value)}
-                  placeholder="Пишите текст поста здесь (поддерживаются теги <b>, <i>, <blockquote>, <tg-spoiler>, <a href='https://...'>)..."
-                  className="w-full rounded-xl border border-border bg-slate-950 p-3.5 text-sm leading-relaxed text-white placeholder:text-slate-500 focus:border-accent focus:outline-none font-sans"
-                />
-
+                <div className="min-w-0">
+                  <textarea
+                    ref={textareaRef}
+                    rows={12}
+                    maxLength={8000}
+                    aria-label="Текст черновика Telegram"
+                    value={draftText}
+                    onChange={e => { setSelection(undefined); setDraftText(e.target.value); }}
+                    placeholder="Пишите текст поста здесь (поддерживаются теги <b>, <i>, <blockquote>, <tg-spoiler>, <a href='https://...'>)..."
+                    className="w-full rounded-xl border border-border bg-slate-950 p-3.5 text-sm leading-relaxed text-white placeholder:text-slate-500 focus:border-accent focus:outline-none font-sans"
+                  />
+                  <div ref={setToolbar} />
+                </div>
                 )}
                 <div className={activeTab === 'preview' ? '' : split ? 'hidden xl:block' : 'hidden'}>
                 <TelegramHtmlPreview
@@ -1155,6 +1179,9 @@ export function StudioEditor({ session, personal, onSelect, onCreated, onDeleted
         <aside aria-label="AI-редактор" className={`w-full min-w-0 rounded border border-border bg-slate-950/70 p-3 lg:max-h-[calc(100dvh-14rem)] lg:w-72 lg:shrink-0 lg:overflow-y-auto xl:w-80 ${activeTab === 'ai' ? 'block' : 'hidden'} ${showAi ? 'lg:block' : 'lg:hidden'}`}>
           <StudioDialogue key={`${scope?.userId}:${scope?.nicheId}:${draft?.id}:${creationKey}`}
             scope={scope} draftId={draftId} current={{ title, draftText, brief, targetFormat, referencePostIds }}
+            toolbar={toolbar}
+            selection={selection?.source === draftText ? { start: selection.start, end: selection.end } : undefined}
+            onFragment={() => { setSelection(undefined); setShowAi(true); setActiveTab('ai'); }}
             variants={variants} canWrite={personal && !saving} conflict={!!conflict}
             onSave={(proposal, copy) => handleSave(false, proposal, copy)} />
         </aside>

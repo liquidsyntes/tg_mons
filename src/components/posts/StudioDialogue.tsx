@@ -1,10 +1,12 @@
 'use client';
 
 import React, { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { buildStudioFragment, parseStudioSelection } from '@/lib/studio-fragment';
 import { Loader2, Sparkles } from 'lucide-react';
 import { aiRequest, type AiRequestSession } from '@/lib/ai-request';
 import {
-  STUDIO_ACTIONS, STUDIO_LIMITS, type PostDraftVariants, type PostStudioTransformAction, type StudioTurn,
+  STUDIO_ACTIONS, STUDIO_LIMITS, type PostDraftVariants, type PostStudioTransformAction, type StudioSelection, type StudioTurn,
 } from '@/lib/types';
 import { isStudioAdvice, isPostStudioDraftAiResult, isPostStudioTransformAiResult, studioResultError } from '@/lib/studio-results';
 import type { StudioFields } from '@/lib/studio-backup';
@@ -15,10 +17,12 @@ type Basis = Pick<StudioFields, 'title' | 'draftText' | 'brief' | 'targetFormat'
 type VariantChange = { hook: string } | { cta: string } | { title: string; draftText: string };
 type Action = 'draft' | PostStudioTransformAction;
 type RequestSnapshot = {
+  selection?: StudioSelection;
   base: Basis; action?: Action; body: string; instruction: string; advice: boolean; proposedTitle?: string;
 };
 
 export interface StudioProposal {
+  fragment?: { selection: StudioSelection; replacement: string };
   base: Basis;
   title: string;
   draftText: string;
@@ -31,6 +35,9 @@ export interface StudioProposal {
 }
 
 interface DialogueProps {
+  toolbar: HTMLDivElement | null;
+  selection?: StudioSelection;
+  onFragment: () => void;
   scope: StudioSessionState['scope'];
   draftId: number | null;
   current: Basis;
@@ -53,6 +60,34 @@ const templates = [
 
 const button = 'rounded border border-border px-2 py-1.5 text-slate-200 hover:border-accent/60 aria-pressed:border-accent aria-pressed:text-accent disabled:opacity-50';
 const primary = 'w-full rounded bg-accent px-2 py-2 font-bold text-slate-950 hover:opacity-90 disabled:opacity-50';
+
+function FragmentTools({ text, selection, busy, submit }: {
+  text: string; selection: StudioSelection; busy: boolean; submit: (instruction: string) => void;
+}) {
+  const [custom, setCustom] = useState(false);
+  const [task, setTask] = useState('');
+  const range = parseStudioSelection(text, selection);
+  if ('error' in range) return <p role="alert" className="text-xs text-amber-300">{range.error}</p>;
+  return (
+    <fieldset disabled={busy} className="mt-2 min-w-0 space-y-2 text-xs">
+      <legend className="font-semibold text-accent">AI · Только выделенный фрагмент</legend>
+      <p className="truncate text-slate-400">{text.slice(selection.start, selection.end)}</p>
+      <div className="flex flex-wrap gap-1">
+        <button className={button} onClick={() => submit('Перепиши фрагмент яснее, сохрани смысл и стиль.')}>Переписать</button>
+        <button className={button} onClick={() => submit('Сократи фрагмент, сохрани ключевые мысли.')}>Сократить</button>
+        <button className={button} onClick={() => submit('Исправь ошибки в орфографии, пунктуации и грамматике.')}>Исправить</button>
+        <button className={button} aria-expanded={custom} onClick={() => setCustom(!custom)}>Своя инструкция</button>
+      </div>
+      {custom && <>
+        <textarea aria-label="Инструкция для фрагмента" autoFocus rows={2} maxLength={STUDIO_LIMITS.instruction}
+          className="w-full rounded border border-border bg-slate-900 p-2 text-sm text-white"
+          value={task} onChange={e => setTask(e.target.value)} />
+        <button className={primary} disabled={!task.trim()} onClick={() => submit(task.trim())}>Предложить замену</button>
+      </>}
+      <p className="text-slate-400">Запрос расходует бюджет AI. Перед заменой вы увидите сравнение.</p>
+    </fieldset>
+  );
+}
 
 function Variants({ variants, onChoose }: {
   variants: PostDraftVariants;
@@ -78,7 +113,7 @@ function Variants({ variants, onChoose }: {
   );
 }
 
-export function StudioDialogue({ scope, draftId, current, variants, canWrite, conflict, onSave }: DialogueProps) {
+export function StudioDialogue({ toolbar, selection, onFragment, scope, draftId, current, variants, canWrite, conflict, onSave }: DialogueProps) {
   const { draftText, targetFormat, brief, referencePostIds } = current;
   const [tools, setTools] = useState(false);
   const [instruction, setInstruction] = useState('');
@@ -128,10 +163,17 @@ export function StudioDialogue({ scope, draftId, current, variants, canWrite, co
         setAccessLost(true);
         return;
       }
-      const raw = data?.result;
+      let raw = data?.result;
       if (!response.ok) {
         throw new Error(typeof data?.error === 'string' ? data.error :
           response.status === 429 ? 'Достигнут лимит AI' : 'Не удалось получить ответ редактора');
+      }
+      let fragment: StudioProposal['fragment'];
+      if (request.selection) {
+        const candidate = buildStudioFragment(request.base.draftText, request.selection, request.base.targetFormat, raw);
+        if ('error' in candidate) throw new Error(candidate.error);
+        fragment = { selection: request.selection, replacement: candidate.result.replacement };
+        raw = { draftText: candidate.draftText, summary: candidate.result.summary, hooks: [], ctas: [] };
       }
       const generated = request.action === 'draft' && isPostStudioDraftAiResult(raw) ? raw : null;
       const result = request.advice ? (isStudioAdvice(raw) ? raw : null)
@@ -141,16 +183,17 @@ export function StudioDialogue({ scope, draftId, current, variants, canWrite, co
       const summary = result.summary || 'Подготовлен черновик по брифу.';
       if ('draftText' in result) {
         setProposal({
-          base: request.base, action: request.action, instruction: request.instruction, summary,
+          fragment, base: request.base, action: request.action, instruction: request.instruction, summary,
           title: generated?.title ?? request.proposedTitle ?? request.base.title, draftText: result.draftText,
           reason: generated ? 'ai_generation' : 'ai_edit', copyKey: crypto.randomUUID(),
-          variants: {
+          variants: fragment && variants ? variants : {
             hooks: result.hooks, ctas: result.ctas, channelVoiceNotes: result.channelVoiceNotes,
             alternatives: generated?.alternatives, checklist: generated?.checklist,
             lastAiKind: generated ? 'post-draft' : 'post-transform', lastUpdatedAt: new Date().toISOString(),
           },
         });
       }
+      if (fragment) requestAnimationFrame(() => comparison.current?.focus());
       setReply({ advice: request.advice, notes: result.channelVoiceNotes ?? [] });
       setTurns(previous => [...previous, { instruction: request.instruction, summary }].slice(-STUDIO_LIMITS.turns));
       if (instruction.trim() === request.instruction) setInstruction('');
@@ -167,7 +210,23 @@ export function StudioDialogue({ scope, draftId, current, variants, canWrite, co
   const stale = proposal && (conflict || JSON.stringify(proposal.base) !== JSON.stringify(current));
   const tooLong = proposal && (proposal.draftText.length > 8000 || proposal.title.trim().length > 200);
 
+  function submitFragment(range: StudioSelection, task: string, previous?: string) {
+    setAdvice(false);
+    onFragment();
+    void send({
+      base: current, instruction: task, selection: range, advice: false,
+      body: JSON.stringify({
+        draftId: draftId ?? undefined, draftText, targetFormat, brief, dialogue: turns,
+        mode: 'fragment', selection: range, instruction: task, proposal: previous,
+      }),
+    });
+  }
+
   function submit(action?: Action, repeat = false) {
+    if (proposal?.fragment) {
+      if (!stale) submitFragment(proposal.fragment.selection, repeat ? proposal.instruction : instruction.trim(), proposal.fragment.replacement);
+      return;
+    }
     const generate = action === 'draft';
     const ask = !repeat && !action && advice;
     const task = repeat && proposal ? proposal.instruction : instruction.trim();
@@ -221,9 +280,13 @@ export function StudioDialogue({ scope, draftId, current, variants, canWrite, co
   const canGenerate = brief.topic?.trim() || referencePostIds.length;
   return (
     <div className="space-y-3 text-xs leading-relaxed">
+      {toolbar && selection && createPortal(
+        <FragmentTools key={`${selection.start}:${selection.end}`} text={draftText} selection={selection}
+          busy={busy} submit={task => submitFragment(selection, task)} />, toolbar,
+      )}
       <div className="grid grid-cols-2 gap-1">
         <button className={button} aria-pressed={!tools} onClick={() => setTools(false)}>Диалог</button>
-        <button className={button} aria-pressed={tools} onClick={() => setTools(true)}>Инструменты</button>
+        <button className={button} disabled={!!proposal?.fragment || busy} aria-pressed={tools} onClick={() => setTools(true)}>Инструменты</button>
       </div>
       <p className="text-slate-400">Отправка задания, генерация и быстрые правки расходуют бюджет AI.</p>
       {tools ? (
@@ -250,13 +313,13 @@ export function StudioDialogue({ scope, draftId, current, variants, canWrite, co
         </fieldset>
       ) : (
         <>
-          <fieldset disabled={busy} className="space-y-2">
-            <div className="flex gap-1">
+          <fieldset disabled={busy || !!(proposal?.fragment && stale)} className="space-y-2">
+            {!proposal?.fragment && <div className="flex gap-1">
               <button className={button} aria-pressed={!advice} onClick={() => setAdvice(false)}>Правка</button>
               <button className={button} aria-pressed={advice} onClick={() => setAdvice(true)}>Совет и варианты</button>
-            </div>
+            </div>}
             <label className="block">
-              {proposal ? 'Уточнение к предложению' : 'Задание редактору'}
+              {proposal?.fragment ? 'Уточнение к фрагменту' : proposal ? 'Уточнение к предложению' : 'Задание редактору'}
               <textarea ref={input} value={instruction} onChange={e => setInstruction(e.target.value)}
                 maxLength={STUDIO_LIMITS.instruction} rows={3} placeholder="Например, начни с главного вывода"
                 className="mt-1 w-full resize-y rounded border border-border bg-slate-900 p-2 text-sm text-white" />
@@ -287,20 +350,22 @@ export function StudioDialogue({ scope, draftId, current, variants, canWrite, co
             <h3 className="flex items-center gap-1 font-semibold text-accent"><Sparkles className="h-4 w-4" />Предложение AI</h3>
             {proposal.summary !== last?.summary && <p>{proposal.summary}</p>}
             <p className="text-slate-400">Текст в редакторе не изменён. Проверьте факты.</p>
-            {stale && <p role="alert" className="text-amber-300">Предложение устарело. Основа изменилась. Повторите запрос по текущему тексту или сохраните копию.</p>}
+            {stale && <p role="alert" className="text-amber-300">Предложение устарело. Основа изменилась. {proposal.fragment ? 'Выделите фрагмент заново или сохраните копию.' : 'Повторите запрос по текущему тексту или сохраните копию.'}</p>}
             <DraftComparison stacked left={{ label: 'Было', content: proposal.base }}
               right={{ label: 'Предложено', content: { ...proposal.base, title: proposal.title, draftText: proposal.draftText } }} />
             {tooLong && <p role="alert" className="text-amber-300">Лимит хранения превышен. До 8000 символов с разметкой и 200 в заголовке. Текст не обрезан.</p>}
             <fieldset disabled={busy} className="flex min-w-0 flex-wrap gap-1">
               <button className={primary} disabled={!canWrite || !!stale || !!tooLong} onClick={() => void save(false)}>Принять</button>
               <button className={button} onClick={() => dismiss('Предложение отклонено.')}>Отклонить</button>
-              <button className={button} onClick={() => { setAdvice(false); input.current?.focus(); }}>Уточнить</button>
-              <button className={button} disabled={proposal.action === 'draft' ? !canGenerate : !!proposal.action && !!stale && !draftText.trim()}
-                onClick={() => submit(proposal.action, true)}>
-                {stale ? 'Повторить на текущем тексте' : 'Предложить другой вариант'}
-              </button>
+              {!(proposal.fragment && stale) && <>
+                <button className={button} onClick={() => { setAdvice(false); input.current?.focus(); }}>Уточнить</button>
+                <button className={button} disabled={proposal.action === 'draft' ? !canGenerate : !!proposal.action && !!stale && !draftText.trim()}
+                  onClick={() => submit(proposal.action, true)}>
+                  {stale ? 'Повторить на текущем тексте' : 'Предложить другой вариант'}
+                </button>
+              </>}
               <button className={button} disabled={!canWrite || !!tooLong} onClick={() => void save(true)}>Сохранить как отдельный черновик</button>
-              <Variants variants={proposal.variants} onChoose={change => choose(change, proposal.variants)} />
+              {!proposal.fragment && <Variants variants={proposal.variants} onChoose={change => choose(change, proposal.variants)} />}
             </fieldset>
           </section>}
           {!proposal && variants && <fieldset disabled={busy} className="min-w-0 space-y-2">

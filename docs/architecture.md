@@ -462,7 +462,7 @@ flowchart LR
     Dash --> R3
     Dash --> R4
     PostsStudio --> R6
-    PostsStudio --> R7
+    PostsStudio -->|"Генерация, диалог, правка поста или выделения"| R7
     CompPage --> R2
     RepPage --> R2
 
@@ -472,7 +472,7 @@ flowchart LR
     R4 --> Config
     R5 --> Config
     R6 --> Config
-    R7 --> Config
+    R7 -->|"Проверка ввода и границ до резервирования"| Config
 
     Config --> OR
     OR -->|"Канальные и post-analysis (по кнопке)"| Save

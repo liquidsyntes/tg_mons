@@ -189,7 +189,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
         { status: 400 },
       );
     }
-    draftText = body.draftText.trim();
+    draftText = body.draftText;
   }
 
   let status = 'idea';

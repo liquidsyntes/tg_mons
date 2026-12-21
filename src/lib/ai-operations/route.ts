@@ -150,7 +150,7 @@ export function withAiOperation(kind: string, handler: (request: NextRequest)=>P
         (auth.userId !== null && request.headers.has('X-Niche-Id') && request.headers.get('X-Niche-Id') !== String(nicheId))
       )) return NextResponse.json({ code: 'studio_scope_changed', error: 'Изменился сеанс Студии. Откройте её заново.' }, { status: 403 });
       // Keep only the hash and operation status for dialogue. Legacy actions still support response replay.
-      const privateDialogue = studio && (body.dialogue !== undefined || body.proposal !== undefined ||
+      const privateDialogue = studio && (body.mode === 'fragment' || body.dialogue !== undefined || body.proposal !== undefined ||
         (kind === 'post-transform' && !body.action));
       if (!await checkOperationAccess(auth.userId, body, nicheId)) return NextResponse.json({error:'Нет доступа к исходным данным'}, {status:403});
       const access = auth.userId === null ? [] : await prisma.userChannel.findMany({where:{userId:auth.userId, ...(nicheId !== null ? { nicheId } : {})},select:{channelId:true,isActive:true,isMine:true},orderBy:{channelId:'asc'}});

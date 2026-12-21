@@ -1,3 +1,4 @@
+import { parseStudioSelection } from '../studio-fragment';
 import { BRIEF_LIMITS } from '../draft-brief';
 import {
   isValidTargetFormat, MAX_DRAFT_TEXT_LENGTH, parseDraftBrief, parsePositiveIntId, parseReferencePostIds,
@@ -32,6 +33,7 @@ export function parseStudioInput(kind: 'post-draft' | 'post-transform', body: Re
   const brief = parseDraftBrief(body.brief);
   if (!brief.valid) return { error: brief.error };
   const context = { targetFormat, draftText, dialogue, proposal, brief: brief.value };
+  if (body.selection !== undefined && mode !== 'fragment') return { error: 'Укажите режим правки фрагмента' };
   if (kind === 'post-draft') {
     const refs = parseReferencePostIds(body.referencePostIds);
     if (!refs.valid) return { error: refs.error };
@@ -44,11 +46,13 @@ export function parseStudioInput(kind: 'post-draft' | 'post-transform', body: Re
     return { kind, ...context, topic: topic.trim(), angle: angle?.trim(), referencePostIds: refs.ids };
   }
   if (action !== undefined && !validAction(action)) return { error: 'Некорректное действие редактирования' };
-  if ((mode !== 'edit' && mode !== 'advice') || (mode === 'advice' && action)) return { error: 'Некорректный режим' };
+  if ((mode !== 'edit' && mode !== 'advice' && mode !== 'fragment') || (mode !== 'edit' && action)) return { error: 'Некорректный режим' };
   if (instruction !== undefined && !validText(instruction, STUDIO_LIMITS.instruction)) {
     return { error: 'Допустимо до 1000 символов инструкции' };
   }
   if (!action && !instruction?.trim()) return { error: 'Добавьте инструкцию' };
   if (action && !draftText.trim() && !proposal) return { error: 'Добавьте текст черновика' };
-  return { kind, ...context, action, instruction: instruction?.trim(), advice: mode === 'advice' };
+  const fragment = mode === 'fragment' ? parseStudioSelection(draftText, body.selection) : undefined;
+  if (fragment && 'error' in fragment) return { error: fragment.error };
+  return { kind, ...context, action, instruction: instruction?.trim(), advice: mode === 'advice', selection: fragment?.selection };
 }

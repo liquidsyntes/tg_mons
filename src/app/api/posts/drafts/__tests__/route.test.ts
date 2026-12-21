@@ -178,13 +178,13 @@ describe('/api/posts/drafts', () => {
   });
 
   it('POST creates scratch draft without references (0 refs)', async () => {
-    mockCreateDraft.mockResolvedValue(makeDraftRow({ id: 25, title: 'С нуля', draftText: 'Пост с нуля' }));
+    mockCreateDraft.mockResolvedValue(makeDraftRow({ id: 25, title: 'С нуля', draftText: '  Пост с нуля \n' }));
     const req = new NextRequest('http://localhost/api/posts/drafts', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         title: 'С нуля',
-        draftText: 'Пост с нуля',
+        draftText: '  Пост с нуля \n',
         targetFormat: 'media',
         referencePostIds: [],
       }),
@@ -194,6 +194,7 @@ describe('/api/posts/drafts', () => {
     expect(res.status).toBe(201);
     const data = await res.json();
     expect(data.draft.id).toBe(25);
+    expect(mockCreateDraft.mock.calls[0][0].data.draftText).toBe('  Пост с нуля \n');
     expect(mockCreateDraft).toHaveBeenCalledWith(
       expect.objectContaining({
         data: expect.objectContaining({

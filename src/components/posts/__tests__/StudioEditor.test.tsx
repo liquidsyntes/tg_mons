@@ -344,6 +344,66 @@ describe('StudioEditor', () => {
     return { ...view, fetcher, text: screen.getByLabelText<HTMLTextAreaElement>('Текст черновика Telegram') };
   }
 
+  function select(text: HTMLTextAreaElement, start: number, end: number) {
+    text.focus();
+    text.setSelectionRange(start, end);
+    fireEvent.select(text);
+  }
+
+  it('keeps the second occurrence across focus changes, refinement and confirmed save', async () => {
+    const source = '  Да\n<b>Да</b> \n';
+    const draft = { ...original, draftText: source };
+    const { text, fetcher } = openEditor({ scope, draft, serverDraft: draft });
+    select(text, 8, 10);
+    fireEvent.click(screen.getByText('Своя инструкция'));
+    const task = screen.getByLabelText('Инструкция для фрагмента');
+    fireEvent.change(task, { target: { value: 'Поменяй ответ' } });
+    mockAiRequest.mockResolvedValueOnce(Response.json({ result: { replacement: 'Нет', summary: 'Заменил' } }));
+    fireEvent.click(screen.getByText('Предложить замену'));
+    await screen.findByText('Принять');
+    const request = { mode: 'fragment', draftText: source, selection: { start: 8, end: 10 } };
+    expect(JSON.parse(mockAiRequest.mock.calls[0][1].body)).toMatchObject({ ...request, instruction: 'Поменяй ответ' });
+    expect(text.value).toBe(source);
+    fireEvent.change(screen.getByLabelText('Уточнение к фрагменту'), { target: { value: 'Мягче' } });
+    mockAiRequest.mockResolvedValueOnce(Response.json({ result: { replacement: 'Пожалуй', summary: 'Смягчил' } }));
+    fireEvent.click(screen.getByText('Уточнить предложение'));
+    await screen.findByText('Смягчил');
+    expect(JSON.parse(mockAiRequest.mock.calls[1][1].body)).toMatchObject({ ...request, proposal: 'Нет' });
+    const draftText = '  Да\n<b>Пожалуй</b> \n';
+    fetcher.mockResolvedValueOnce(Response.json({ draft: { ...draft, draftText, revision: 4 } }));
+    fireEvent.click(screen.getByText('Принять'));
+    await waitFor(() => expect(text.value).toBe(draftText));
+    expect(JSON.parse(fetcher.mock.calls[1][1].body)).toMatchObject({ draftText, expectedRevision: 3, versionReason: 'ai_edit' });
+  });
+
+  it('explains split markup and never falls back to the whole post on collapse', () => {
+    const { text } = openEditor({ scope, initialDraftText: '<b>Пример</b>' });
+    select(text, 1, 4);
+    expect(screen.getByText(/Измените выделение/)).toBeTruthy();
+    expect(screen.queryByText('Переписать')).toBeNull();
+    select(text, 3, 6);
+    expect(screen.getByText('Переписать')).toBeTruthy();
+    select(text, 3, 3);
+    expect(screen.queryByText('Переписать')).toBeNull();
+    expect(mockAiRequest).not.toHaveBeenCalled();
+  });
+
+  it('does not rebase late fragment replies or change the text on rejection', async () => {
+    const { text } = openEditor();
+    const pending = Promise.withResolvers<Response>();
+    mockAiRequest.mockReturnValueOnce(pending.promise);
+    select(text, 0, 6);
+    fireEvent.click(screen.getByText('Исправить'));
+    fireEvent.change(text, { target: { value: 'Авторская правка' } });
+    await act(async () => pending.resolve(Response.json({ result: { replacement: 'Вступление', summary: 'Готово' } })));
+    expect(screen.getByText(/Выделите фрагмент заново/)).toBeTruthy();
+    expect(screen.getByText<HTMLButtonElement>('Принять').disabled).toBe(true);
+    expect(screen.queryByText('Повторить на текущем тексте')).toBeNull();
+    fireEvent.click(screen.getByText('Отклонить'));
+    expect(text.value).toBe('Авторская правка');
+    expect(mockAiRequest).toHaveBeenCalledOnce();
+  });
+
   function requestEdit() {
     const pending = Promise.withResolvers<Response>();
     mockAiRequest.mockReturnValueOnce(pending.promise);

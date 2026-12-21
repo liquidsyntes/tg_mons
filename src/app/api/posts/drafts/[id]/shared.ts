@@ -76,7 +76,7 @@ export function parseContentPatch(
     if (body.draftText !== null && typeof body.draftText !== 'string') {
       return NextResponse.json({ error: 'Некорректный текст черновика' }, { status: 400 });
     }
-    const text = typeof body.draftText === 'string' ? body.draftText.trim() : '';
+    const text = typeof body.draftText === 'string' ? body.draftText : '';
     if (text.length > MAX_DRAFT_TEXT_LENGTH) {
       return NextResponse.json(
         { error: `Текст черновика не должен превышать ${MAX_DRAFT_TEXT_LENGTH} символов` },

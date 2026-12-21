@@ -207,3 +207,20 @@ it('stores no dialogue response and never reruns a completed private operation',
   expect((await run(request(body))).status).toBe(410);
   expect(handler).toHaveBeenCalledOnce();
 });
+
+it('rejects unsafe or ambiguous fragment requests before reservation', async () => {
+  const handler = vi.fn();
+  const run = withAiOperation('post-transform', handler);
+  const body = { draftText: '<b>😀</b>', mode: 'fragment', instruction: 'Замени', selection: { start: 3, end: 5 } };
+  for (const invalid of [
+    { selection: null }, { selection: undefined }, { selection: { start: '3', end: 5 } },
+    { selection: { start: 3, end: 4 } }, { selection: { start: 1, end: 5 } },
+    { selection: { start: 3, end: 3 } }, { mode: 'edit' }, { mode: 'advice' },
+    { action: 'shorten' }, { instruction: ' ' }, { draftText: 'x'.repeat(8001) },
+  ]) {
+    expect((await run(request({ ...body, ...invalid }))).status).toBe(400);
+  }
+  expect((await withAiOperation('post-draft', handler)(request({ ...body, topic: 'Тема' }))).status).toBe(400);
+  expect(mocks.reserve).not.toHaveBeenCalled();
+  expect(handler).not.toHaveBeenCalled();
+});
