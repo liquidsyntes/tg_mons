@@ -50,18 +50,12 @@ vi.mock('@/lib/prisma', () => {
   };
 });
 
-vi.mock('telegram', () => ({
-  Api: {
-    channels: { GetFullChannel: vi.fn() },
-    messages: { CheckChatInvite: vi.fn() },
-  },
-  TelegramClient: vi.fn(),
-}));
-
-vi.mock('telegram/sessions/index.js', () => ({
-  StringSession: vi.fn(),
-}));
-
+import { Api, TelegramClient } from 'telegram';
+import { StringSession } from 'telegram/sessions';
+import bigInt from 'big-integer';
+import { prisma } from '@/lib/prisma';
+import { logger } from '@/lib/logger';
+import { collectChannelData } from '../collector';
 import { withRateLimitAndRetry, sleep } from '@/worker/fetcher';
 import { cleanupOldPostEngagementHours, cleanupOldPostSnapshots, getExistingGroupPost, saveFraudSignal, saveMentions, upsertPostWithStatus } from '@/worker/persister';
 
@@ -74,9 +68,7 @@ describe('withRateLimitAndRetry', () => {
   });
 
   it('retries on FLOOD_WAIT error', async () => {
-    const floodError: any = new Error('FLOOD_WAIT_2');
-    floodError.errorMessage = 'FLOOD_WAIT_2';
-    floodError.seconds = 0; // minimal wait to avoid timeout
+    const floodError = Object.assign(new Error('FLOOD_WAIT_2'), { errorMessage: 'FLOOD_WAIT_2', seconds: 0 });
 
     const fn = vi.fn()
       .mockRejectedValueOnce(floodError)
@@ -88,9 +80,7 @@ describe('withRateLimitAndRetry', () => {
   }, 10000);
 
   it('throws after max retries exceeded', async () => {
-    const floodError: any = new Error('FLOOD_WAIT_1');
-    floodError.errorMessage = 'FLOOD_WAIT_1';
-    floodError.seconds = 0;
+    const floodError = Object.assign(new Error('FLOOD_WAIT_1'), { errorMessage: 'FLOOD_WAIT_1', seconds: 0 });
 
     const fn = vi.fn().mockRejectedValue(floodError);
 
@@ -152,6 +142,130 @@ describe('collector persistence policy', () => {
     }));
   });
   afterEach(() => vi.useRealTimers());
+
+  describe('channel history pagination', () => {
+    const channel = { id: 1, title: 'Test', username: 'source_channel', tgId: 1n, lastMessageId: 100n };
+    const peerId = new Api.PeerChannel({ channelId: bigInt(1) });
+    const date = now.getTime() / 1000;
+    const page = (top: number, size: number) => Array.from({ length: size }, (_, i) =>
+      new Api.Message({ id: top - i, message: 'Test', date, peerId }));
+    const getMessages = vi.fn<TelegramClient['getMessages']>();
+    const client = Object.assign(new TelegramClient(new StringSession(''), 1, 'test', {}), {
+      getEntity: vi.fn().mockResolvedValue(peerId),
+      invoke: vi.fn().mockResolvedValue({}),
+      getMessages,
+    });
+
+    beforeEach(() => {
+      getMessages.mockReset();
+    });
+    afterEach(() => vi.restoreAllMocks());
+
+    async function collect(backfill = false, signal?: AbortSignal) {
+      const [result] = await Promise.all([collectChannelData(client, channel, backfill, signal), vi.runAllTimersAsync()]);
+      return result;
+    }
+
+    it.each([false, true])('reaches ID 100 and deduplicates overlapping pages (split album: %s)', async splitAlbum => {
+      const head = page(550, 200);
+      const middle = page(350, 200);
+      if (splitAlbum) head[199].groupedId = middle[0].groupedId = bigInt(77);
+      getMessages.mockResolvedValueOnce(head).mockResolvedValueOnce(middle)
+        .mockResolvedValueOnce([middle[199], ...page(150, 51)]);
+      const saved = new Set([100n]);
+      db.postFindUnique.mockImplementation(({ where }) =>
+        saved.has(where.channelId_messageId.messageId) ? {} : null);
+      db.postUpsert.mockImplementation(({ create }) => {
+        saved.add(create.messageId);
+        return { id: Number(create.messageId) };
+      });
+
+      const result = await collect();
+
+      expect(getMessages.mock.calls.map(([, options]) => options)).toEqual([
+        { limit: 200 }, { limit: 200, offsetId: 351 }, { limit: 200, offsetId: 151 },
+      ]);
+      expect(db.postUpsert.mock.calls.map(([args]) => args.create.messageId)).toEqual(
+        Array.from({ length: 451 }, (_, i) => BigInt(splitAlbum && i + 100 === 351 ? 350 : i + 100)),
+      );
+      expect(result.postsAdded).toBe(splitAlbum ? 449 : 450);
+      expect(prisma.channel.update).toHaveBeenCalledWith(expect.objectContaining({
+        data: expect.objectContaining({ lastMessageId: 550n }),
+      }));
+    });
+
+    it('includes the exact 30-day boundary and stops after crossing it during backfill', async () => {
+      const older = page(1500, 1000);
+      older.forEach((msg, i) => { msg.date = date - 30 * 86400 - (i > 0 ? 1 : 0); });
+      getMessages.mockResolvedValueOnce(page(2500, 1000)).mockResolvedValueOnce(older);
+
+      expect((await collect(true)).postsAdded).toBe(1001);
+      expect(getMessages).toHaveBeenNthCalledWith(2, peerId, { limit: 1000, offsetId: 1501 });
+      expect(db.postUpsert.mock.calls[0][0].create.messageId).toBe(1500n);
+    });
+
+    it('uses the oldest raw date even if the first page ends with a service message', async () => {
+      const head = page(1800, 1000);
+      head[999].date = date - 30 * 86400 - 1;
+      head[999].action = new Api.MessageActionPinMessage();
+      getMessages.mockResolvedValueOnce(head);
+      expect((await collect(true)).postsAdded).toBe(999);
+      expect(getMessages).toHaveBeenCalledOnce();
+    });
+
+    it('bounds catch-up and resumes below the saved range without skipping a newer gap', async () => {
+      const warn = vi.spyOn(logger, 'warn');
+      let latest = 2300;
+      getMessages.mockImplementation(async (_, options) => {
+        const top = options?.offsetId ? options.offsetId - 1 : latest;
+        return page(top, Math.min(top, 200));
+      });
+
+      expect((await collect()).postsAdded).toBe(2000);
+      expect(getMessages).toHaveBeenCalledTimes(10);
+      expect(warn).toHaveBeenCalledWith('Channel history limit reached', expect.objectContaining({ channelId: 1 }));
+      expect(prisma.channel.update).not.toHaveBeenCalled();
+
+      latest = 2600;
+      await collect();
+      expect(getMessages).toHaveBeenNthCalledWith(11, peerId, { limit: 200 });
+      expect(getMessages).toHaveBeenNthCalledWith(12, peerId, { limit: 200, offsetId: 301 });
+      expect(prisma.channel.update).toHaveBeenCalledWith(expect.objectContaining({
+        data: expect.objectContaining({ lastMessageId: 2300n }),
+      }));
+    });
+
+    it('keeps the cursor on a failed second page and retries from the head', async () => {
+      getMessages.mockResolvedValueOnce(page(350, 200)).mockRejectedValueOnce(new Error('Offline'));
+      await expect(collect()).rejects.toThrow('Offline');
+      expect(prisma.channel.update).not.toHaveBeenCalled();
+      expect(db.postUpsert).not.toHaveBeenCalled();
+
+      getMessages.mockResolvedValueOnce(page(350, 200)).mockResolvedValueOnce([]);
+      expect((await collect()).postsAdded).toBe(200);
+      expect(getMessages).toHaveBeenNthCalledWith(3, peerId, { limit: 200 });
+    });
+
+    it('retains the cursor on an empty response', async () => {
+      getMessages.mockResolvedValueOnce([]);
+      expect((await collect()).postsAdded).toBe(0);
+      expect(prisma.channel.update).toHaveBeenCalledWith(expect.objectContaining({
+        data: expect.objectContaining({ lastMessageId: 100n }),
+      }));
+    });
+
+    it('stops before the next page on cancellation without committing a partial history', async () => {
+      const controller = new AbortController();
+      getMessages.mockImplementationOnce(async () => {
+        controller.abort();
+        return page(550, 200);
+      });
+      await expect(collect(false, controller.signal)).rejects.toMatchObject({ name: 'AbortError' });
+      expect(getMessages).toHaveBeenCalledOnce();
+      expect(prisma.channel.update).not.toHaveBeenCalled();
+      expect(db.postUpsert).not.toHaveBeenCalled();
+    });
+  });
 
   const post = (publishedAt: Date) => ({
     channelId: 1, messageId: 12n, publishedAt, views: 100,

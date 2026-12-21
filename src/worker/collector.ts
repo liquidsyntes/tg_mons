@@ -1,4 +1,4 @@
-import { TelegramClient } from 'telegram';
+import type { Api, TelegramClient } from 'telegram';
 import { disconnectTelegramClient, getTelegramClient } from './client';
 import { materializeDailyMetrics } from '../lib/materialize';
 import { calculateChannelMetrics } from '../lib/metrics';
@@ -59,9 +59,15 @@ interface FullChannelResponse {
   fullChat?: { participantsCount?: number };
 }
 
-interface FetchMessagesOptions {
-  limit: number;
-}
+const MAX_MESSAGES_PER_CYCLE = 2000;
+
+// Only a hint for the next pass. After a restart the unchanged DB cursor is safe to replay.
+const pendingHistory = new Map<number, {
+  base: bigint | null;
+  backfill: boolean;
+  offsetId: number;
+  throughId: bigint;
+}>();
 
 function channelEntityFields(value: unknown): ResolvedTelegramChannelEntity {
   if (value === null || typeof value !== 'object') return {};
@@ -141,11 +147,74 @@ function albumMentionKey(mention: PostMention): string {
   return `${mention.type}:${(mention.targetUsername ?? '').toLowerCase()}:${mention.targetTgId?.toString() ?? ''}`;
 }
 
+type CollectionChannel = { id: number; title: string; username: string | null; tgId: bigint | null; lastMessageId: bigint | null };
+
+async function fetchMessageBatch(
+  client: TelegramClient,
+  entity: Api.TypeEntityLike,
+  identifier: string,
+  channel: CollectionChannel,
+  isBackfill: boolean,
+  startTime: number,
+  signal?: AbortSignal,
+) {
+  const previous = pendingHistory.get(channel.id);
+  const resume = previous && previous.base === channel.lastMessageId && previous.backfill === isBackfill
+    ? previous : undefined;
+  let maxMessageId = resume?.throughId ?? channel.lastMessageId ?? 0n;
+  const thirtyDaysAgoSec = Math.floor(startTime / 1000) - 30 * 86400;
+  const limit = isBackfill ? 1000 : 200;
+  const messages = new Map<number, Api.Message>();
+  let offsetId: number | undefined;
+  let pendingOffset: number | undefined;
+  for (let fetched = 0; fetched < MAX_MESSAGES_PER_CYCLE; fetched += limit) {
+    signal?.throwIfAborted();
+    const options = offsetId === undefined ? { limit } : { limit, offsetId };
+    const page = await fetchChannelMessages(client, entity, options, identifier);
+    if (!page.length) {
+      if (fetched === 0) pendingOffset = resume?.offsetId;
+      break;
+    }
+
+    // Service messages also count towards the page size and its lower boundary.
+    let minId = Infinity;
+    let oldest = Infinity;
+    for (const msg of page) {
+      if (!msg || !Number.isSafeInteger(msg.id) || msg.id <= 0) continue;
+      minId = Math.min(minId, msg.id);
+      if (!Number.isFinite(msg.date)) continue;
+      oldest = Math.min(oldest, msg.date);
+      if (isBackfill && msg.date < thirtyDaysAgoSec) continue;
+      if (msg.action && msg.action.className !== 'MessageActionEmpty') continue;
+      if (!messages.has(msg.id)) messages.set(msg.id, msg);
+      // During catch-up a new gap may separate the fresh page from the previous head.
+      if ((!resume || msg.id < resume.offsetId) && msg.id > maxMessageId) maxMessageId = BigInt(msg.id);
+    }
+    if (minId >= (offsetId ?? Infinity)) throw new Error('Telegram history offset did not advance');
+    if (page.length < limit || minId === 1) break;
+    const needsMore = isBackfill
+      ? oldest >= thirtyDaysAgoSec
+      : channel.lastMessageId !== null && channel.lastMessageId > 0n && minId > channel.lastMessageId;
+    if (!needsMore) break;
+
+    // Always refresh the head, then resume the older range already partly stored.
+    offsetId = fetched === 0 && resume ? Math.min(resume.offsetId, minId) : minId;
+    if (fetched + limit === MAX_MESSAGES_PER_CYCLE) {
+      pendingOffset = offsetId;
+      logger.warn('Channel history limit reached', { channelId: channel.id, limit: MAX_MESSAGES_PER_CYCLE, isBackfill });
+    }
+  }
+  const sortedMessages = Array.from(messages.values()).sort((left, right) => left.id - right.id);
+  return { sortedMessages, maxMessageId, pendingOffset };
+}
+
 export async function collectChannelData(
   client: TelegramClient,
-  channel: { id: number; title: string; username: string | null; tgId: bigint | null; lastMessageId: bigint | null },
-  isBackfill = false
+  channel: CollectionChannel,
+  isBackfill = false,
+  signal?: AbortSignal,
 ): Promise<{ snapshotsAdded: number; postsAdded: number; durationMs: number }> {
+  signal?.throwIfAborted();
   const startTime = Date.now();
   const identifier = channel.username || (channel.tgId ? channel.tgId.toString() : null);
   if (!identifier) throw new Error(`Channel ${channel.id} has neither username nor tgId`);
@@ -178,19 +247,9 @@ export async function collectChannelData(
 
   // 2. Collect Posts
   let postsAdded = 0;
-  let maxMessageId = channel.lastMessageId || 0n;
-  const thirtyDaysAgoSec = Math.floor((Date.now() - 30 * 86400 * 1000) / 1000);
-
-  const options: FetchMessagesOptions = { limit: isBackfill ? 1000 : 200 };
-  const messages = await fetchChannelMessages(client, entity, options, identifier);
-  const sortedMessages = Array.from(messages)
-    .filter((msg) => {
-      if (!msg?.id || !Number.isFinite(Number(msg.id))) return false;
-      if (isBackfill && msg.date < thirtyDaysAgoSec) return false;
-      if (msg.action && msg.action.className !== 'MessageActionEmpty') return false;
-      return true;
-    })
-    .sort((left, right) => Number(left.id) - Number(right.id));
+  const { sortedMessages, maxMessageId, pendingOffset } = await fetchMessageBatch(
+    client, entity, identifier, channel, isBackfill, startTime, signal,
+  );
   const lastGroupMessageId = new Map<bigint, bigint>();
   for (const msg of sortedMessages) {
     if (msg.groupedId) {
@@ -204,10 +263,6 @@ export async function collectChannelData(
     const msgDateSec = msg.date;
 
     const messageId = BigInt(msg.id);
-    if (messageId > maxMessageId) {
-      maxMessageId = messageId;
-    }
-
     const publishedAt = new Date(msgDateSec * 1000);
     const views = typeof msg.views === 'number' ? msg.views : null;
     const content = await readMessageContent(
@@ -360,7 +415,14 @@ export async function collectChannelData(
   }
 
   // 3. Update channel state
-  await updateChannelState(channel.id, maxMessageId, channel.lastMessageId);
+  if (pendingOffset !== undefined) {
+    pendingHistory.set(channel.id, {
+      base: channel.lastMessageId, backfill: isBackfill, offsetId: pendingOffset, throughId: maxMessageId,
+    });
+  } else {
+    await updateChannelState(channel.id, maxMessageId, channel.lastMessageId);
+    pendingHistory.delete(channel.id);
+  }
 
   const durationMs = Date.now() - startTime;
   return { snapshotsAdded, postsAdded, durationMs };
@@ -413,7 +475,7 @@ export async function runCollectCycle(signal?: AbortSignal): Promise<{
       try {
         logger.info('Processing channel', { title: channel.title, username: channel.username, tgId: channel.tgId, id: channel.id });
         const isInitial = !channel.lastCollectedAt;
-        const result = await collectChannelData(client, channel, isInitial);
+        const result = await collectChannelData(client, channel, isInitial, signal);
 
         successCount++;
         totalPosts += result.postsAdded;
@@ -441,6 +503,10 @@ export async function runCollectCycle(signal?: AbortSignal): Promise<{
 
         logger.info('Channel processed successfully', { title: channel.title, durationMs: result.durationMs, snapshotsAdded: result.snapshotsAdded, postsAdded: result.postsAdded });
       } catch (err: unknown) {
+        if (signal?.aborted && err === signal.reason) {
+          interrupted = true;
+          break;
+        }
         if (isTelegramSessionAuthError(err)) {
           fatalError = `Telegram session authorization failed: ${errorMessage(err)}`;
           logger.error('Fatal Telegram session auth error; aborting collection cycle without penalizing channels', {

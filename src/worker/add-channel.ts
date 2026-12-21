@@ -18,8 +18,9 @@ export function addChannelWithInitialBackfill(
 
     try {
       const client = await getTelegramClient();
-      await collectChannelData(client, channel, true);
+      await collectChannelData(client, channel, true, signal);
     } catch (error) {
+      if (signal.aborted && error === signal.reason) return channel;
       logger.warn('Initial channel backfill failed', { channelId: channel.id });
       const lastError = error instanceof Error
         ? sanitizeOperationalError(error.message, collectSensitiveEnvSecrets())

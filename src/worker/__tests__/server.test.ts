@@ -86,7 +86,7 @@ describe('worker internal API', () => {
       expect(response.status).toBe(201);
       expect(await response.json()).toEqual({ channelId: channel.id });
       expect(mocks.add).toHaveBeenCalledExactlyOnceWith('@example_channel', true);
-      expect(mocks.backfill).toHaveBeenCalledExactlyOnceWith(client, channel, true);
+      expect(mocks.backfill).toHaveBeenCalledExactlyOnceWith(client, channel, true, expect.any(AbortSignal));
       expect(logger.warn).toHaveBeenCalledExactlyOnceWith('Initial channel backfill failed', { channelId: channel.id });
       expect(prisma.channel.update).toHaveBeenCalledExactlyOnceWith({
         where: { id: channel.id },
