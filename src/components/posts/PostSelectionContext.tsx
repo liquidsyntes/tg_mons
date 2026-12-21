@@ -3,6 +3,8 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
 import type { PostDraftItem, PostSelectionItem } from '@/lib/types';
+import { useNiche } from '@/components/niches/NicheContext';
+import { logoutKey } from '@/lib/studio-backup';
 import { PostSelectionTray } from './PostSelectionTray';
 import { PostAnalysisModal } from './PostAnalysisModal';
 
@@ -100,16 +102,17 @@ function normalizePostIds(postIds: readonly number[]): number[] {
   return unique;
 }
 
-function readStoredSelection(): PostSelectionItem[] {
+function readStoredSelection(scope: number | 'master'): PostSelectionItem[] {
   if (typeof window === 'undefined') return [];
   try {
     const raw = window.sessionStorage.getItem(STORAGE_KEY);
     if (!raw) return [];
     const parsed: unknown = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return [];
+    if (!parsed || typeof parsed !== 'object' || !('scope' in parsed) || parsed.scope !== scope ||
+        !('posts' in parsed) || !Array.isArray(parsed.posts)) return [];
     const valid: PostSelectionItem[] = [];
     const seen = new Set<number>();
-    for (const item of parsed) {
+    for (const item of parsed.posts) {
       if (isValidSelectionItem(item) && !seen.has(item.id)) {
         seen.add(item.id);
         valid.push(item);
@@ -126,29 +129,33 @@ export function PostSelectionProvider({ children }: { children: React.ReactNode 
   const router = useRouter();
   const pathname = usePathname() ?? '';
   const [edits, setEdits] = useState<BoardEdits>({});
-  const [selectedPosts, setSelectedPosts] = useState<PostSelectionItem[]>([]);
-  const [hydrated, setHydrated] = useState(false);
+  // UserNiche.id is globally unique. Wait for the server's scope before showing stored excerpts.
+  const { activeNicheId, isMasterMode } = useNiche();
+  const scope = isMasterMode ? 'master' : activeNicheId;
+  const [hydratedScope, setHydratedScope] = useState<typeof scope>(null);
+  const [posts, setSelectedPosts] = useState<PostSelectionItem[]>([]);
+  const selectedPosts = useMemo(() => hydratedScope === scope ? posts : [], [hydratedScope, scope, posts]);
   const [selectionNotice, setSelectionNotice] = useState<string | null>(null);
   const [activeAnalysisPostIds, setActiveAnalysisPostIds] = useState<number[] | null>(null);
   const [studioSession, setStudioSession] = useState<StudioSessionState | null>(null);
 
   useEffect(() => {
-    setSelectedPosts(readStoredSelection());
-    setHydrated(true);
-  }, []);
+    setSelectedPosts(scope === null ? [] : readStoredSelection(scope));
+    setHydratedScope(scope);
+  }, [scope]);
 
   useEffect(() => {
-    if (!hydrated || typeof window === 'undefined') return;
+    if (scope === null || hydratedScope !== scope) return;
     try {
       if (selectedPosts.length === 0) {
         window.sessionStorage.removeItem(STORAGE_KEY);
       } else {
-        window.sessionStorage.setItem(STORAGE_KEY, JSON.stringify(selectedPosts));
+        window.sessionStorage.setItem(STORAGE_KEY, JSON.stringify({ scope, posts: selectedPosts }));
       }
     } catch {
       // Ignore storage quota or restricted browser contexts.
     }
-  }, [hydrated, selectedPosts]);
+  }, [scope, hydratedScope, selectedPosts]);
 
   const selectedIdsSet = useMemo(
     () => new Set(selectedPosts.map((item) => item.id)),
@@ -213,7 +220,7 @@ export function PostSelectionProvider({ children }: { children: React.ReactNode 
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
-    const handleNicheChanged = () => {
+    const resetSelection = () => {
       setSelectionNotice(null);
       setSelectedPosts([]);
       setActiveAnalysisPostIds(null);
@@ -225,8 +232,17 @@ export function PostSelectionProvider({ children }: { children: React.ReactNode 
         // Ignore restricted storage contexts.
       }
     };
-    window.addEventListener('tgmon:niche-changed', handleNicheChanged);
-    return () => window.removeEventListener('tgmon:niche-changed', handleNicheChanged);
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === logoutKey) resetSelection();
+    };
+    window.addEventListener('tgmon:niche-changed', resetSelection);
+    window.addEventListener(logoutKey, resetSelection);
+    window.addEventListener('storage', onStorage);
+    return () => {
+      window.removeEventListener('tgmon:niche-changed', resetSelection);
+      window.removeEventListener(logoutKey, resetSelection);
+      window.removeEventListener('storage', onStorage);
+    };
   }, []);
 
   const dismissNotice = useCallback(() => {

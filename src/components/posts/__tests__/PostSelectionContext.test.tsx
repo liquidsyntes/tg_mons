@@ -3,6 +3,9 @@ import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 
+const niche = vi.hoisted<{ activeNicheId: number | null }>(() => ({ activeNicheId: 7 }));
+vi.mock('@/components/niches/NicheContext', () => ({ useNiche: () => niche }));
+
 const push = vi.hoisted(() => vi.fn());
 vi.mock('next/navigation', () => ({
   useRouter: () => ({ push }),
@@ -53,6 +56,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  niche.activeNicheId = 7;
   cleanup();
   window.sessionStorage.clear();
 });
@@ -83,26 +87,45 @@ describe('PostSelectionContext and PostSelectionTray', () => {
 
     const stored = window.sessionStorage.getItem('tgmon:post-selection:v1');
     expect(stored).not.toBeNull();
-    expect(JSON.parse(stored ?? '[]')).toHaveLength(5);
+    expect(JSON.parse(stored ?? 'null')).toMatchObject({ scope: 7, posts: [1, 2, 3, 4, 5].map(makeItem) });
 
     fireEvent.click(screen.getByRole('button', { name: 'Очистить' }));
     expect(screen.getByTestId('count').textContent).toBe('0');
     expect(window.sessionStorage.getItem('tgmon:post-selection:v1')).toBeNull();
   });
 
-  it('hydrates stored selection from sessionStorage on mount', () => {
+  it('waits for the matching active niche before showing saved excerpts', () => {
+    niche.activeNicheId = null;
     window.sessionStorage.setItem(
       'tgmon:post-selection:v1',
-      JSON.stringify([makeItem(11), makeItem(12)]),
+      JSON.stringify({ scope: 7, posts: [makeItem(11), makeItem(12)] }),
     );
 
-    render(
-      <PostSelectionProvider>
-        <Harness />
-      </PostSelectionProvider>,
-    );
-
+    const { rerender } = render(<PostSelectionProvider><Harness /></PostSelectionProvider>);
+    expect(screen.getByTestId('count').textContent).toBe('0');
+    niche.activeNicheId = 7;
+    rerender(<PostSelectionProvider><Harness /></PostSelectionProvider>);
     expect(screen.getByTestId('count').textContent).toBe('2');
     expect(screen.getByRole('button', { name: 'Разобрать (2)' })).toBeDefined();
+  });
+
+  it.each([
+    { source: 'legacy', value: [makeItem(1)] },
+    { source: 'another niche', value: { scope: 8, posts: [makeItem(1)] } },
+  ])('drops excerpts from $source storage on login', ({ value }) => {
+    window.sessionStorage.setItem('tgmon:post-selection:v1', JSON.stringify(value));
+    render(<PostSelectionProvider><Harness /></PostSelectionProvider>);
+    expect(screen.getByTestId('count').textContent).toBe('0');
+    expect(window.sessionStorage.getItem('tgmon:post-selection:v1')).toBeNull();
+  });
+
+  it('clears selection and pending Studio materials on cross-tab logout', () => {
+    render(<PostSelectionProvider><Harness /></PostSelectionProvider>);
+    fireEvent.click(screen.getByText('toggle-1:off'));
+    fireEvent.click(screen.getByText('В студию (1)'));
+    fireEvent(window, new StorageEvent('storage', { key: 'tgmon:studio:logout' }));
+    expect(screen.getByTestId('refs').textContent).toBe('');
+    expect(screen.getByTestId('count').textContent).toBe('0');
+    expect(window.sessionStorage.getItem('tgmon:post-selection:v1')).toBeNull();
   });
 });
