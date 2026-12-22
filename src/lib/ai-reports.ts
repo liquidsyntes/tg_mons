@@ -62,7 +62,7 @@ export function resolveReportChannelSubtitle(report: {
     }
     return 'Подборка публикаций';
   }
-  return 'Глобальный отчет (Тренды)';
+  return report.type === 'trend' ? 'Глобальный отчет (Тренды)' : 'Канал недоступен';
 }
 
 export interface TimestampedPost {

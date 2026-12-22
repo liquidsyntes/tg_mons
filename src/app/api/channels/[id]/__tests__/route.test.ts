@@ -9,6 +9,8 @@ const mocks = vi.hoisted(() => ({
   userChannelUpdateMany: vi.fn(),
   userChannelCount: vi.fn(),
   channelUpdate: vi.fn(),
+  channelDelete: vi.fn(),
+  userChannelDelete: vi.fn(),
   transaction: vi.fn(),
   metrics: vi.fn(),
   invalidate: vi.fn(),
@@ -25,6 +27,7 @@ vi.mock('@/lib/prisma', () => ({
   prisma: {
     channel: {
       findUnique: mocks.channelFindUnique,
+      delete: mocks.channelDelete,
       update: mocks.channelUpdate,
     },
     userChannel: {
@@ -47,7 +50,7 @@ vi.mock('@/lib/logger', () => ({
   logger: { error: vi.fn() },
 }));
 
-import { GET, PATCH } from '../route';
+import { DELETE, GET, PATCH } from '../route';
 
 function makePatchRequest(body: Record<string, unknown>) {
   return new NextRequest('http://localhost:4000/api/channels/7', {
@@ -57,7 +60,7 @@ function makePatchRequest(body: Record<string, unknown>) {
   });
 }
 
-describe('PATCH /api/channels/[id] tags', () => {
+describe('PATCH and DELETE /api/channels/[id]', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.verify.mockResolvedValue({ authorized: true, userId: 3, role: 'USER' });
@@ -72,12 +75,15 @@ describe('PATCH /api/channels/[id] tags', () => {
     });
     mocks.transaction.mockImplementation(async (callback: (tx: unknown) => Promise<unknown>) =>
       callback({
+        $queryRaw: vi.fn(),
         userChannel: {
+          delete: mocks.userChannelDelete,
           update: mocks.userChannelUpdate,
           updateMany: mocks.userChannelUpdateMany,
           count: mocks.userChannelCount,
         },
         channel: {
+          delete: mocks.channelDelete,
           update: mocks.channelUpdate,
         },
       })
@@ -91,6 +97,56 @@ describe('PATCH /api/channels/[id] tags', () => {
 
   afterEach(() => {
     vi.unstubAllEnvs();
+  });
+
+  function remove(permanent = true) {
+    return DELETE(
+      new NextRequest(`http://localhost:4000/api/channels/7?permanent=${permanent}`, { method: 'DELETE' }),
+      { params: Promise.resolve({ id: '7' }) },
+    );
+  }
+
+  it.each([0, 1])('removes only the current niche subscription with %i active subscriptions left', async count => {
+    mocks.userChannelCount.mockResolvedValue(count);
+    const response = await remove();
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ success: true, message: 'Канал удален из текущей ниши' });
+    expect(mocks.userChannelDelete).toHaveBeenCalledWith({
+      where: { nicheId_channelId: { nicheId: 11, channelId: 7 } },
+    });
+    expect(mocks.userChannelCount).toHaveBeenCalledExactlyOnceWith({ where: { channelId: 7, isActive: true } });
+    expect(mocks.channelDelete).not.toHaveBeenCalled();
+    if (count === 0) {
+      expect(mocks.channelUpdate).toHaveBeenCalledWith({ where: { id: 7 }, data: { isActive: false } });
+    } else {
+      expect(mocks.channelUpdate).not.toHaveBeenCalled();
+    }
+    expect(mocks.invalidate).toHaveBeenCalledTimes(2);
+  });
+
+  it('refuses to remove a subscription owned by another user', async () => {
+    mocks.userChannelFindUnique.mockResolvedValueOnce({ userId: 9 });
+    expect((await remove()).status).toBe(404);
+    expect(mocks.transaction).not.toHaveBeenCalled();
+    expect(mocks.channelDelete).not.toHaveBeenCalled();
+  });
+
+  it('keeps the subscription when only disabling monitoring', async () => {
+    mocks.userChannelCount.mockResolvedValue(0);
+    expect((await remove(false)).status).toBe(200);
+    expect(mocks.userChannelUpdate).toHaveBeenCalledWith({
+      where: { nicheId_channelId: { nicheId: 11, channelId: 7 } }, data: { isActive: false },
+    });
+    expect(mocks.userChannelDelete).not.toHaveBeenCalled();
+    expect(mocks.channelDelete).not.toHaveBeenCalled();
+  });
+
+  it('allows physical deletion only in the system context', async () => {
+    mocks.verify.mockResolvedValueOnce({ authorized: true, userId: null, role: 'ADMIN' });
+    expect((await remove()).status).toBe(200);
+    expect(mocks.channelDelete).toHaveBeenCalledWith({ where: { id: 7 } });
+    expect(mocks.userChannelDelete).not.toHaveBeenCalled();
   });
 
   it('normalizes and saves user channel tags', async () => {

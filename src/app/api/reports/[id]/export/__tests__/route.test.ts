@@ -5,11 +5,6 @@ const mocks = vi.hoisted(() => ({ verify: vi.fn(), report: vi.fn(), log: vi.fn()
 vi.mock('@/lib/auth', () => ({ verifyBearerToken: mocks.verify }));
 vi.mock('@/lib/prisma', () => ({ prisma: { aiReport: { findUnique: mocks.report } } }));
 vi.mock('@/lib/logger', () => ({ logger: { error: mocks.log } }));
-vi.mock('@/lib/ai-reports', () => ({
-  AI_REPORT_TITLES: { summary: 'Контент-анализ', persona: 'Психологический портрет' },
-  resolveReportChannelSubtitle: (report: { channel?: { title: string } | null }) =>
-    report.channel?.title || 'Глобальный отчет (Тренды)',
-}));
 
 import { GET } from '../route';
 
@@ -54,6 +49,22 @@ describe('GET /api/reports/:id/export', () => {
     expect(html).toContain('&lt;img src=x onerror=alert(1)&gt;');
     expect(html).toContain('&lt;b&gt;10&lt;/b&gt;');
     expect(html).not.toContain('<img');
+  });
+
+  it('exports a retained report without a channel only to its owner', async () => {
+    mocks.report.mockResolvedValue({
+      id: 1, type: 'summary', userId: 7, channelId: null, channel: null,
+      content: JSON.stringify({ stats: [{ value: '42', label: 'Просмотры' }] }),
+      createdAt: new Date('2026-10-18T12:00:00.000Z'),
+    });
+    const response = await GET(request(), context());
+    expect(response.status).toBe(200);
+    const html = await response.text();
+    expect(html).toContain('Канал недоступен');
+    expect(html).toContain('Просмотры');
+
+    mocks.verify.mockResolvedValueOnce({ authorized: true, userId: 8, role: 'USER' });
+    expect((await GET(request(), context())).status).toBe(404);
   });
 
   it('rejects null-owner reports, another users report, and persona reports for non-admin users', async () => {

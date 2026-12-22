@@ -115,6 +115,8 @@ export async function POST(req: NextRequest) {
             ...(normalizedTags !== undefined ? { tags: normalizedTags } : {}),
           },
         });
+        // За время сбора последняя прежняя подписка могла быть удалена.
+        await tx.channel.update({ where: { id: channelId }, data: { isActive: true } });
       });
     }
 

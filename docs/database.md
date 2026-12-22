@@ -64,7 +64,7 @@ erDiagram
     Channel ||--o{ Post : "публикации (Cascade)"
     Channel ||--o{ PostEngagementHour : "почасовая активность постов (Cascade)"
     Channel ||--o{ Mention : "исходящие упоминания (Cascade)"
-    Channel ||--o{ AiReport : "канальные отчёты (Cascade)"
+    Channel |o--o{ AiReport : "канальные отчёты (SetNull)"
     Channel ||--o{ AlertRule : "канальные правила (Cascade)"
     Channel ||--o{ AlertRuleFire : "cooldown правил (Cascade)"
     Channel ||--o{ AdPlacement : "цель или донор закупки (Cascade)"
@@ -214,7 +214,7 @@ erDiagram
 | `SyncJob` | `sync_jobs` | `id` (Int, autoincrement) | – | Нет внешних связей | История и аудит запусков циклов сбора данных: статус `SyncStatus`, счётчики, длительность |
 | `ChannelMetricDaily` | `channel_metrics_daily` | `id` (Int, autoincrement) | `@@unique([channelId, date])`<br>`@@index([date])` | `channel` -> `Channel` (`Cascade`) | Материализованные суточные агрегаты метрик канала (UTC) для быстрых аналитических выборок |
 | `AudienceDemographics` | `audience_demographics` | `id` (Int, autoincrement) | `@@index([channelId, capturedAt])` | `channel` -> `Channel` (`Cascade`) | Снимки языкового и географического распределения аудитории канала |
-| `AiReport` | `ai_reports` | `id` (Int, autoincrement) | `@@index([userId, createdAt])`<br>`@@index([channelId, createdAt])` | `user` -> `User?` (`Cascade`)<br>`channel` -> `Channel?` (`Cascade`) | Сохранённые аналитические отчёты (10 типов), сгенерированные LLM через OpenRouter |
+| `AiReport` | `ai_reports` | `id` (Int, autoincrement) | `@@index([userId, createdAt])`<br>`@@index([channelId, createdAt])` | `user` -> `User?` (`Cascade`)<br>`channel` -> `Channel?` (`SetNull`) | Сохранённые аналитические отчёты, сгенерированные LLM через OpenRouter |
 | `Event` | `events` | `id` (Int, autoincrement) | – | Дочерние: `mentions` (`EventMention[]`, `Cascade`), `dismissedByUsers` (`UserDismissedEvent[]`, `Cascade`) | Мероприятия и события, извлечённые из публикаций Telegram |
 | `EventMention` | `event_mentions` | `id` (Int, autoincrement) | `@@unique([eventId, postId])`<br>`@@index([eventId])`<br>`@@index([postId])` | `event` -> `Event` (`Cascade`)<br>`post` -> `Post` (`Cascade`) | Связь M:N между мероприятиями (`Event`) и постами (`Post`), где они упомянуты |
 | `SystemSetting` | `system_settings` | `id` (String, default "global") | Нет | Нет внешних связей | Глобальная конфигурация AI-провайдера, модели, токена и настроек Telegram-дайджеста |
@@ -328,7 +328,7 @@ erDiagram
 - **Связи:**
   - `snapshots`: `Snapshot[]` (каскадное удаление)
   - `posts`: `Post[]` (каскадное удаление)
-  - `aiReports`: `AiReport[]` (каскадное удаление)
+  - `aiReports`: `AiReport[]` (при удалении канала поле `channelId` обнуляется)
   - `mentions`: `Mention[]` (каскадное удаление)
   - `channelMetricDailies`: `ChannelMetricDaily[]` (каскадное удаление)
   - `demographics`: `AudienceDemographics[]` (каскадное удаление)
@@ -636,7 +636,7 @@ erDiagram
 |---|---|---|---|---|---|
 | `id` | `Int` | `id` | Нет | `autoincrement()` | Первичный ключ |
 | `userId` | `Int` | `user_id` | Да | – | Внешний ключ на владельца отчёта `User.id` |
-| `channelId` | `Int` | `channel_id` | Да | – | Внешний ключ на `Channel.id` (null для общих трендов и эволюции) |
+| `channelId` | `Int` | `channel_id` | Да | – | Внешний ключ на `Channel.id`. Значение `NULL` возможно у отчётов без привязки к каналу и после физического удаления канала |
 | `type` | `String` | `type` | Нет | Нет | Строковый тип: `metrics_explainer`, `summary`, `super_report`, `compare`, `trend`, `content-gap`, `audience`, `persona`, `action_plan`, `evolution` или `post_analysis` |
 | `content` | `String` | `content` | Нет | – | JSON-строка полезной нагрузки отчёта |
 | `createdAt` | `DateTime` | `created_at` | Нет | `now()` | Время создания отчёта |
@@ -646,7 +646,7 @@ erDiagram
   - `@@index([channelId, createdAt])`
 - **Связи:**
   - `user`: `User?` (`fields: [userId], references: [id], onDelete: Cascade`)
-  - `channel`: `Channel?` (`fields: [channelId], references: [id], onDelete: Cascade`)
+  - `channel`: `Channel?` (`fields: [channelId], references: [id], onDelete: SetNull`)
 
 Удаление отчёта через `DELETE /api/reports/:id` физически удаляет эту строку. Другие отчёты не связаны с ней внешним ключом и не удаляются вместе с ней.
 
@@ -788,8 +788,11 @@ Worker сохраняет не более одного актуального с
 
 ```mermaid
 flowchart TD
-    DelCh["DELETE Channel (permanent=true, только ADMIN)"] --> C1["snapshots, channel_metrics_daily, audience_demographics, fraud_signals"]
-    DelCh --> C2["user_channels, ai_reports, alert_rules, alert_rule_fires, ad_placements"]
+    Unsub["Удаление канала из ниши"] --> Unlink["Удалить только UserChannel этой ниши"]
+    Unlink -->|"Нет активных подписок"| Pause["Channel.isActive = false"]
+    DelCh["Физическое удаление Channel (без userId)"] --> C1["snapshots, channel_metrics_daily, audience_demographics, fraud_signals"]
+    DelCh --> C2["user_channels, alert_rules, alert_rule_fires, ad_placements"]
+    DelCh -.->|"onDelete: SetNull"| Reports["ai_reports (channel_id -> NULL)"]
     DelCh -.->|"onDelete: SetNull"| C3["post_drafts (target_channel_id -> NULL)"]
     DelCh --> DelPost["posts (все публикации канала)"]
     DelPost --> P1["post_images, post_snapshots, post_engagement_hours, post_view_snapshots, post_performance_checkpoints"]
@@ -803,17 +806,15 @@ flowchart TD
     DelEvent["DELETE Event (или слияние дублей)"] --> E1["event_mentions, user_dismissed_events"]
 ```
 
-Все внешние ключи (`foreign key`) в Prisma-схеме спроектированы с политикой `onDelete: Cascade` (за исключением `InviteCode.usedById`, `AdPlacement.postId`, `PostDraft.targetChannelId` и `publishedPostId` в `UserSavedPost`/`PostDraft` со стратегией `SetNull`):
-1. **Удаление канала (`Channel`):**
-   При физическом удалении канала из таблицы `channels` PostgreSQL автоматически и каскадно удаляет все связанные с ним записи:
+При удалении канала из ниши сохраняются общая запись `Channel`, посты, AI-отчёты и размещения, даже если подписок больше нет. В транзакции удаления worker не участвует. Web блокирует строку канала перед подсчётом активных подписок. После первичного сбора `POST /api/channels` активирует канал в одной транзакции с записью подписки. Так отписка во время сбора не мешает записи постов и последующему мониторингу.
+
+1. **Физическое удаление канала (`Channel`)**. PostgreSQL обнуляет `ai_reports.channel_id` и `post_drafts.target_channel_id`, сохраняя отчёты и черновики. У отчёта сохраняются владелец, ниша и содержимое. Каскадно удаляются следующие данные.
    - Подписки пользователей (`user_channels`);
    - Снимки аудитории (`snapshots`);
    - Посты (`posts`) и все их дочерние сущности (`post_images`, `post_snapshots`, `post_engagement_hours`, `post_view_snapshots`, `post_performance_checkpoints`, `mentions`, `event_mentions`, `alert_rule_post_fires`, `user_saved_posts`, `post_draft_references`; в `ad_placements.post_id` и `published_post_id` у `user_saved_posts`/`post_drafts` ссылка обнуляется, а сделки `ad_placements` по каналу удаляются каскадно);
-   - Целевая привязка `post_drafts.target_channel_id` сбрасывается в `NULL` без удаления черновика;
    - Исходящие упоминания (`mentions`), где данный канал выступал источником (`sourceChannelId`);
    - Суточные агрегаты метрик (`channel_metrics_daily`);
    - Снимки демографии (`audience_demographics`);
-   - Сгенерированные AI-отчёты (`ai_reports`);
    - Правила алертов (`alert_rules`) и записи их срабатываний (`alert_rule_fires`);
    - Зафиксированные сигналы накрутки (`fraud_signals`);
    - Зафиксированные рекламные закупки (`ad_placements`), где канал выступал целью или донором.
@@ -825,7 +826,8 @@ flowchart TD
 ## Миграции и версионирование схемы
 
 Файлы миграций расположены в каталоге `prisma/migrations/`.
-- На **18 декабря 2026 года** в проекте **42 миграции**. Последние миграции в порядке от новых к более ранним:
+- На **22 декабря 2026 года** в проекте **44 миграции**. Последние миграции:
+  - `20261222200000_preserve_channel_reports` меняет только `ai_reports_channel_id_fkey` на `ON DELETE SET NULL`. Применить до физического удаления каналов. Ранее удалённые отчёты не восстанавливаются.
   - `20261218162000_post_draft_versions` добавляет таблицу версий, enum причин, индекс и каскадную связь с черновиком.
   - `20261219001000_draft_creation_key` добавляет nullable UUID и уникальный индекс. Старые карточки и клиенты без ключа сохраняют NULL, заполнение задним числом не требуется. Применить до запуска обновлённого web.
   - `20261218110000_draft_brief_revision` добавляет бриф и номер рабочей редакции черновика.

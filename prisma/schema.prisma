@@ -280,7 +280,7 @@ model AiReport {
 
   user      User?      @relation(fields: [userId], references: [id], onDelete: Cascade)
   userNiche UserNiche? @relation(fields: [nicheId], references: [id], onDelete: Cascade)
-  channel   Channel?   @relation(fields: [channelId], references: [id], onDelete: Cascade)
+  channel   Channel?   @relation(fields: [channelId], references: [id], onDelete: SetNull)
 
   @@index([userId, createdAt])
   @@index([userId, nicheId, createdAt])

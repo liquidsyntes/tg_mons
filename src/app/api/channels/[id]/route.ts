@@ -182,7 +182,7 @@ export async function DELETE(req: NextRequest, context: RouteContext) {
       return NextResponse.json({ error: 'Канал не найден' }, { status: 404 });
     }
 
-    if (authCheck.userId && typeof prisma.userChannel?.findUnique === 'function') {
+    if (authCheck.userId !== null) {
       const userId = authCheck.userId;
       const nicheCtx = await resolveRequestNiche(req, userId);
       if (nicheCtx.nicheId === null) {
@@ -196,55 +196,36 @@ export async function DELETE(req: NextRequest, context: RouteContext) {
         return NextResponse.json({ error: 'Канал не найден в текущей нише' }, { status: 404 });
       }
 
-      if (permanent) {
-        await prisma.$transaction(async (tx) => {
-          await tx.userChannel.delete({
-            where: { nicheId_channelId: { nicheId, channelId } },
-          });
-          const remainingSubs = await tx.userChannel.count({
-            where: { channelId },
-          });
-          if (remainingSubs === 0) {
-            await tx.channel.delete({ where: { id: channelId } });
-          } else {
-            const activeRemaining = await tx.userChannel.count({
-              where: { channelId, isActive: true },
-            });
-            if (activeRemaining === 0) {
-              await tx.channel.update({
-                where: { id: channelId },
-                data: { isActive: false },
-              });
-            }
-          }
+      await prisma.$transaction(async (tx) => {
+        const where = { nicheId_channelId: { nicheId, channelId } };
+        if (permanent) {
+          await tx.userChannel.delete({ where });
+        } else {
+          await tx.userChannel.update({ where, data: { isActive: false } });
+        }
+
+        // Синхронизируем подсчёт с активацией канала в POST после первичного сбора.
+        await tx.$queryRaw`SELECT id FROM channels WHERE id = ${channelId} FOR NO KEY UPDATE`;
+        const activeRemaining = await tx.userChannel.count({
+          where: { channelId, isActive: true },
         });
-        metricsCache.invalidate();
-        bestTimeCache.invalidate();
-        return NextResponse.json({ success: true, message: 'Канал удален из текущей ниши' });
-      } else {
-        await prisma.$transaction(async (tx) => {
-          await tx.userChannel.update({
-            where: { nicheId_channelId: { nicheId, channelId } },
+        if (activeRemaining === 0) {
+          await tx.channel.update({
+            where: { id: channelId },
             data: { isActive: false },
           });
-          const activeRemaining = await tx.userChannel.count({
-            where: { channelId, isActive: true },
-          });
-          if (activeRemaining === 0) {
-            await tx.channel.update({
-              where: { id: channelId },
-              data: { isActive: false },
-            });
-          }
-        });
-        metricsCache.invalidate();
-        bestTimeCache.invalidate();
-        return NextResponse.json({
-          success: true,
-          message: 'Мониторинг канала отключен (история сохранена)',
-          channel: serializeBigInt({ ...channel, isActive: false }),
-        });
+        }
+      });
+      metricsCache.invalidate();
+      bestTimeCache.invalidate();
+      if (permanent) {
+        return NextResponse.json({ success: true, message: 'Канал удален из текущей ниши' });
       }
+      return NextResponse.json({
+        success: true,
+        message: 'Мониторинг канала отключен (история сохранена)',
+        channel: serializeBigInt({ ...channel, isActive: false }),
+      });
     }
 
     if (permanent) {

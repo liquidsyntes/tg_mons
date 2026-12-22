@@ -98,6 +98,12 @@ describe('ai-reports helpers', () => {
     ).toBe('Глобальный отчет (Тренды)');
   });
 
+  it('distinguishes an unavailable channel from a global trend report', () => {
+    expect(resolveReportChannelSubtitle({ type: 'summary', channel: null })).toBe('Канал недоступен');
+    expect(resolveReportChannelSubtitle({ type: 'post_analysis', channel: null, content: '{}' }))
+      .toBe('Подборка публикаций');
+  });
+
   it('persists nicheId when saving an AI report', async () => {
     vi.mocked(prisma.aiReport.create).mockResolvedValueOnce({ id: 99 } as never);
     const createdId = await saveAiReport(10, 'summary', '{"ok":true}', 7, 3);
