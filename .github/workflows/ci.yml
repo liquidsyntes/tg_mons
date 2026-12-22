@@ -115,7 +115,7 @@ jobs:
         run: npx prisma migrate deploy
 
       - name: Run PostgreSQL integration tests
-        run: npx vitest run src/lib/ai-operations/__tests__/store.integration.test.ts src/lib/metrics/__tests__/publication-performance.integration.test.ts src/app/api/posts/drafts/[id]/__tests__/revision.integration.test.ts --fileParallelism=false
+        run: npx vitest run .integration.test.ts --fileParallelism=false
 
   build:
     name: Next.js build

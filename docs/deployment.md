@@ -377,7 +377,13 @@ curl -i http://localhost:4000/api/health
 docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d --build --no-deps --renew-anon-volumes web worker
 ```
 
-CI использует Node 22: Prisma generate, `npx tsc --noEmit`, `npm run lint` (`eslint src`), `npm test` (unit-тесты), затем отдельный job `integration-postgres` с сервисным контейнером `postgres:15` (БД `tgmon_ai87_test`, `npx prisma migrate deploy`, прогон PostgreSQL интеграционных тестов с `RUN_DB_INTEGRATION_TESTS=true` и `--fileParallelism=false`) и финальный job `npm run build`. При ограничениях запуска тестовых процессов можно проверить `npm test -- --maxWorkers=2`; это не меняет набор тестов. Workflow `ci.yml` срабатывает на push `main`/`VPS_Ready`, PR в `main` и вручную; отдельный workflow `.github/workflows/docker-publish.yml` на push `main`, тегах `v*` и ручном запуске собирает и публикует multi-stage `runner` Docker-образы `ghcr.io/liquidsyntes/tg_mons-web` и `ghcr.io/liquidsyntes/tg_mons-worker` в GHCR (без автоматического деплоя на OVH). Совместимость cron и Prisma config проверяется отдельными unit-тестами; результаты нужно получать текущим запуском, а не брать из старых отчётов.
+CI использует Node 22. Проверки типов, линтер и `npm test` выполняются параллельно с отдельным заданием `integration-postgres`. После успеха обоих заданий запускается `npm run build`.
+
+В `integration-postgres` после генерации Prisma Client и `npx prisma migrate deploy` на выделенной PostgreSQL 15 (`tgmon_ai87_test`) выполняется `npx vitest run .integration.test.ts --fileParallelism=false` с `RUN_DB_INTEGRATION_TESTS=true`. Vitest последовательно запускает все файлы `*.integration.test.ts`, включая проверки ниш и ревизий черновиков. Новый файл с таким суффиксом не нужно добавлять в workflow вручную.
+
+[Тест упоминаний](../src/worker/__tests__/mentions-citation.integration.test.ts) проверяет суффикс `_ai87_test` в `DATABASE_URL` и фактическом имени БД до создания данных. Он проверяет дату и стабильность записей при повторном сборе, а также оба варианта индекса цитирования при ошибочной дате записи старого упоминания. Тест удаляет созданные каналы со связанными постами и упоминаниями в `finally`. Без флагов интеграционные тесты пропускаются.
+
+При ограничениях запуска тестовых процессов можно проверить `npm test -- --maxWorkers=2`; это не меняет набор тестов. Workflow `ci.yml` срабатывает на push `main`/`VPS_Ready`, PR в `main` и вручную; отдельный workflow `.github/workflows/docker-publish.yml` на push `main`, тегах `v*` и ручном запуске собирает и публикует multi-stage `runner` Docker-образы `ghcr.io/liquidsyntes/tg_mons-web` и `ghcr.io/liquidsyntes/tg_mons-worker` в GHCR (без автоматического деплоя на OVH). Совместимость cron и Prisma config проверяется отдельными unit-тестами; результаты нужно получать текущим запуском, а не брать из старых отчётов.
 
 ### Модель предварительного отбора событий
 
