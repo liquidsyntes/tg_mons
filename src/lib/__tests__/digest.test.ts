@@ -1,3 +1,4 @@
+import type { Prisma } from '@prisma/client';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { channel } from './fixtures/channel-metrics';
 
@@ -127,6 +128,38 @@ describe('daily digest schedule', () => {
       },
     });
     expect(summary.activeChannels).toBe(2);
+  });
+
+  it.each(['BLOCKED', 'PENDING'])('excludes a %s user before claiming a personal digest', async accessStatus => {
+    mocks.findSettings.mockResolvedValue(null);
+    const user = { id: 11, telegramChatId: '111111', lastDigestAt: null,
+      digestEnabled: true, digestHour: 9, accessStatus };
+    mocks.findUsers.mockImplementation(async ({ where }: Prisma.UserFindManyArgs) =>
+      [user].filter(row => !where?.accessStatus || row.accessStatus === where.accessStatus));
+    const send = vi.fn().mockResolvedValue(true);
+
+    expect(await runDailyDigestIfDue(now, send)).toBe(false);
+    expect(mocks.findUsers).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ accessStatus: 'ACTIVE', digestEnabled: true, digestHour: 9 }),
+    }));
+    expect(mocks.updateUsers).not.toHaveBeenCalled();
+    expect(mocks.getOverview).not.toHaveBeenCalled();
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it('skips a user who lost access between selection and the atomic claim', async () => {
+    mocks.findSettings.mockResolvedValue(null);
+    mocks.findUsers.mockResolvedValue([{ id: 11, telegramChatId: '111111', lastDigestAt: null }]);
+    mocks.updateUsers.mockResolvedValue({ count: 0 });
+    const send = vi.fn();
+
+    expect(await runDailyDigestIfDue(now, send)).toBe(false);
+    expect(mocks.updateUsers).toHaveBeenCalledWith({
+      where: expect.objectContaining({ id: 11, accessStatus: 'ACTIVE', digestHour: 9, telegramChatId: '111111' }),
+      data: { lastDigestAt: now },
+    });
+    expect(mocks.getOverview).not.toHaveBeenCalled();
+    expect(send).not.toHaveBeenCalled();
   });
 
   it('delivers per-user digests independently and restores only the failed user timestamp', async () => {

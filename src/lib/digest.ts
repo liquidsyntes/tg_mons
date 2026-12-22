@@ -134,6 +134,7 @@ export async function runDailyDigestIfDue(
   const dueUsers = typeof prisma.user?.findMany === 'function'
     ? await prisma.user.findMany({
       where: {
+        accessStatus: 'ACTIVE',
         digestEnabled: true,
         digestHour: currentHour,
         telegramChatId: { not: null },
@@ -151,6 +152,7 @@ export async function runDailyDigestIfDue(
     const userClaim = await prisma.user.updateMany({
       where: {
         id: user.id,
+        accessStatus: 'ACTIVE',
         digestEnabled: true,
         digestHour: currentHour,
         telegramChatId: user.telegramChatId,

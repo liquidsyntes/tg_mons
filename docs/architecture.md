@@ -161,7 +161,7 @@ flowchart LR
         Backfill["addAndBackfillChannel (collector.ts)"]
         DemoJob["collectAudienceDemographics (demographics.ts)"]
         AdJob["collectAdReachSnapshots (ad-reach.ts)"]
-        DigestJob["sendDailyDigestIfDue + sendUserDigestsIfDue (digest.ts)"]
+        DigestJob["runDailyDigestIfDue (digest.ts)"]
         EventsJob["POST /api/events/scan (через защищённый Web API)"]
         BotCommands["handleTelegramBotCommand (telegram-bot-commands.ts)"]
     end
@@ -427,9 +427,9 @@ Worker анализирует до 30 дневных строк и до 30 по�
 
 - **Демография**: `DEMOGRAPHICS_CRON`, default `0 3 * * 0`; только активные `isMine` broadcast-каналы без успешного снимка с начала текущей недели (воскресенье 00:00 по часовому поясу процесса). Проверка `canViewStats`, вызовы `GetBroadcastStats`/`LoadAsyncGraph` в `statsDc`, разбор последней общей точки и доли включённых уведомлений (`notificationsEnabledPercent`). Ошибки изолированы от основного сбора. `countryBreakdown` остаётся SQL `NULL`.
 - **Рекламный охват**: фиксированный cron `15 * * * *`, посты с `isAd: true`, `deletedAt: null` не старше 56 часов. Фильтра `channel.isActive` здесь нет. Проверяются отсутствующие точки 1/12/24/48 часов с допуском 5 минут до срока, обновляется `lastCheckedAt`. Все просроченные точки получают текущие просмотры; фактическое время хранится в `capturedAt`. Если канал ответил на `getMessages` без поста или вернул `Api.MessageEmpty`, пост идемпотентно помечается полями `deletedAt` и `deletedAfterHours`; сетевые ошибки, таймауты и `FLOOD_WAIT` изолируются и не приводят к ложному удалению.
-- **Ежедневные Telegram-дайджесты**: вне локального режима worker каждые 5 минут (`*/5 * * * *`) вызывает:
-  1. `sendDailyDigestIfDue()` - глобальный дайджест из `SystemSetting` (отправляется на системный `TELEGRAM_CHAT_ID` в выбранный час UTC по всем активным каналам);
-  2. `sendUserDigestsIfDue()` - персональные дайджесты для всех пользователей с `User.digestEnabled = true` и непустым `User.telegramChatId` в их `User.digestHour` UTC строго по их активным `UserChannel`. Повторная отправка в те же UTC-сутки блокируется через `lastDigestAt`.
+- **Ежедневные Telegram-дайджесты**. Вне локального режима worker каждые 5 минут (`*/5 * * * *`) вызывает `runDailyDigestIfDue()`. Поле `lastDigestAt` защищает от повторной отправки в те же сутки UTC.
+  1. Системный дайджест по всем активным каналам отправляется в `TELEGRAM_CHAT_ID` по расписанию из `SystemSetting`.
+  2. Персональный дайджест по активным каналам пользователя отправляется в его `digestHour` (UTC) при включённом `digestEnabled` и корректном `telegramChatId`. Worker проверяет `accessStatus = ACTIVE` при выборке получателей и повторно при атомарном обновлении `lastDigestAt`. Если между проверками статус сменился на `BLOCKED` или `PENDING`, worker пропускает формирование и отправку сводки.
 - **Интерактивный поллинг команд бота** (`src/worker/bot-poller.ts` + `src/lib/telegram-bot/`): при наличии `TELEGRAM_BOT_TOKEN` и `TELEGRAM_BOT_POLLING_ENABLED !== "false"` worker запускает фоновый long-polling `getUpdates`, авторизует чаты по `User.telegramChatId` (`ACTIVE`), резервно по `User.telegramSub` для приватных чатов (`chat.type === 'private'`) либо по системному `TELEGRAM_CHAT_ID` и обрабатывает `/start`, `/help`, `/status`, `/digest`, `/channel`, `/add`, приватные команды `/drafts` (`/plan`) и `/preview <id>` (`/draft <id>`), а также `/events` (`/afisha`), `/event <id>` и `/dismiss <id>` (`/hide <id>`). Ошибки сети и `409 Conflict` логируются с маскированием токена и не влияют на сбор MTProto. Отправка тестового превью из Студии (`src/lib/telegram-preview.ts`) идёт напрямую через Bot API в `web` строго в личный чат пользователя без MTProto и без fallback на `TELEGRAM_CHAT_ID`.
 - Дополнительные задания не запускаются автоматически при старте: `COLLECT_ON_STARTUP` относится только к основному циклу.
 
