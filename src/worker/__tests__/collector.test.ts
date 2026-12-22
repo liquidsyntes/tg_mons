@@ -367,7 +367,33 @@ describe('collector persistence policy', () => {
     });
   });
 
-  it('persists the target message ID with a mention inside a transaction', async () => {
+  it('skips unchanged mentions regardless of order and nullable fields', async () => {
+    db.mentionFindMany.mockResolvedValueOnce([
+      { type: 'forward', targetTgId: 7n, targetMessageId: 42n, targetUsername: null, createdAt: new Date(now) },
+      { type: 'mention', targetUsername: 'partner', targetTgId: null, targetMessageId: null, createdAt: now },
+    ]);
+    await saveMentions(10, 1, [
+      { type: 'mention', targetUsername: 'partner' },
+      { type: 'forward', targetTgId: 7n, targetMessageId: 42n },
+    ], { publishedAt: now });
+    await saveMentions(11, 1, []);
+    expect(db.mentionDeleteMany).not.toHaveBeenCalled();
+    expect(db.mentionCreateMany).not.toHaveBeenCalled();
+  });
+
+  it('repairs a reset timestamp even if the mention content has not changed', async () => {
+    const publishedAt = new Date(now.getTime() - 45 * 86400_000);
+    const mention = { type: 'mention', targetUsername: 'partner' };
+    db.mentionFindMany.mockResolvedValueOnce([{ ...mention, createdAt: now }]);
+    await saveMentions(10, 1, [mention], { publishedAt });
+    expect(db.mentionDeleteMany).toHaveBeenCalledOnce();
+    expect(db.mentionCreateMany).toHaveBeenCalledWith({
+      data: [{ ...mention, sourcePostId: 10, sourceChannelId: 1, createdAt: publishedAt }],
+    });
+  });
+
+  it('replaces a changed target message ID inside a transaction', async () => {
+    db.mentionFindMany.mockResolvedValueOnce([{ type: 'forward', targetTgId: 7n, targetMessageId: 41n }]);
     const order: string[] = [];
     db.mentionDeleteMany.mockImplementationOnce(async () => {
       order.push('deleteMany');
@@ -385,11 +411,12 @@ describe('collector persistence policy', () => {
     expect(db.mentionDeleteMany).toHaveBeenCalledWith({ where: { sourcePostId: 10 } });
     expect(db.mentionCreateMany).toHaveBeenCalledWith({ data: [{
       sourcePostId: 10, sourceChannelId: 1, targetUsername: undefined,
-      targetTgId: 7n, targetMessageId: 42n, type: 'forward',
+      targetTgId: 7n, targetMessageId: 42n, type: 'forward', createdAt: now,
     }] });
   });
 
   it('clears stale mentions when saveMentions receives an empty list', async () => {
+    db.mentionFindMany.mockResolvedValueOnce([{ type: 'mention', targetUsername: 'old_partner' }]);
     await saveMentions(10, 1, []);
 
     expect(db.transaction).toHaveBeenCalledOnce();
@@ -414,6 +441,7 @@ describe('collector persistence policy', () => {
       let stagedRows = [...committedRows];
       const result = await callback({
         mention: {
+          findMany: vi.fn(async () => stagedRows),
           deleteMany: vi.fn(async ({ where }: { where: { sourcePostId: number } }) => {
             stagedRows = stagedRows.filter((row) => row.sourcePostId !== where.sourcePostId);
             return { count: 1 };
@@ -448,7 +476,7 @@ describe('collector persistence policy', () => {
         { type: 'mention', targetUsername: 'root_partner' },
         { type: 'mention', targetUsername: 'child_partner', targetMessageId: 55n },
       ],
-      { preserveExisting: true },
+      { preserveExisting: true, publishedAt: new Date(0) },
     );
 
     expect(db.transaction).toHaveBeenCalledOnce();
@@ -461,6 +489,7 @@ describe('collector persistence policy', () => {
           targetUsername: 'child_partner',
           targetTgId: undefined,
           targetMessageId: 55n,
+          createdAt: new Date(0),
           type: 'mention',
         },
       ],

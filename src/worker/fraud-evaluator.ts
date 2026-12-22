@@ -74,10 +74,10 @@ export async function evaluateAndSaveChannelFraudSignals(channel: FraudChannel):
     let mentionsDates: Date[] = [];
     if (mentionConditions.length > 0 && minMentionDate && typeof prisma.mention?.findMany === 'function') {
       const mentionsInRange = await prisma.mention.findMany({
-        where: { createdAt: { gte: minMentionDate }, OR: mentionConditions },
-        select: { createdAt: true },
+        where: { sourcePost: { publishedAt: { gte: minMentionDate } }, OR: mentionConditions },
+        select: { sourcePost: { select: { publishedAt: true } } },
       });
-      mentionsDates = mentionsInRange.map(m => m.createdAt);
+      mentionsDates = mentionsInRange.map(m => m.sourcePost.publishedAt);
     }
 
     if (recentMetrics.length > 0) {

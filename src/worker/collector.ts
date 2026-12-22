@@ -368,7 +368,7 @@ export async function collectChannelData(
     if (!groupedId) {
       if (content.available) {
         const extractedMentions = extractPostMentions(msg, postText, channel.username);
-        await saveMentions(post.id, channel.id, extractedMentions);
+        await saveMentions(post.id, channel.id, extractedMentions, { publishedAt: post.publishedAt });
       }
     } else {
       const albumState = albumMentionsInBatch.get(groupedId) ?? {
@@ -398,9 +398,9 @@ export async function collectChannelData(
       if (lastGroupMessageId.get(groupedId) === messageId) {
         const albumMentions = [...albumState.mentionsByKey.values()];
         if (albumState.hasRootInBatch && !albumState.hasUnavailableContent) {
-          await saveMentions(post.id, channel.id, albumMentions);
+          await saveMentions(post.id, channel.id, albumMentions, { publishedAt: post.publishedAt });
         } else if (albumMentions.length > 0) {
-          await saveMentions(post.id, channel.id, albumMentions, { preserveExisting: true });
+          await saveMentions(post.id, channel.id, albumMentions, { preserveExisting: true, publishedAt: post.publishedAt });
         }
       }
     }

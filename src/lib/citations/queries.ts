@@ -63,7 +63,7 @@ async function resolveCitingSubscribersMap(
  * Performs a Prisma database aggregation on the `mention` table:
  * 1. Matches incoming mentions by `targetUsername` (with and without '@' prefix) or `targetTgId`.
  * 2. Excludes self-citations where `sourceChannelId === channel.id`.
- * 3. Restricts citations to the specified date window (`createdAt >= dateLimit`).
+ * 3. Restricts citations to the specified date window (`sourcePost.publishedAt >= dateLimit`).
  * 4. Resolves subscriber counts of citing channels using their latest `Snapshot` (with fallback to post `subscribersAtPublish`).
  * 5. Computes and returns the logarithmic citation index score.
  *
@@ -93,7 +93,7 @@ export async function getCitationIndexForChannel(
       by: ['sourceChannelId'],
       where: {
         OR: orConditions,
-        createdAt: { gte: dateLimit },
+        sourcePost: { publishedAt: { gte: dateLimit } },
         sourceChannelId: { not: channel.id }, // Exclude self-citations
       },
       _count: { id: true },
@@ -120,7 +120,7 @@ export async function getCitationIndexForChannel(
  *
  * Efficiently aggregates inbound mentions for an array of channels in a single database round-trip:
  * 1. Collects unique target usernames and Telegram IDs across all provided channels.
- * 2. Fetches matching inbound mentions from the Prisma `mention` table within the lookback window (`createdAt >= dateLimit`).
+ * 2. Fetches matching inbound mentions from the Prisma `mention` table within the lookback window (`sourcePost.publishedAt >= dateLimit`).
  * 3. Retrieves latest subscriber counts for all citing source channels in one `Snapshot` query (with fallback to post `subscribersAtPublish`).
  * 4. Disaggregates mentions per channel, filters out self-citations, and computes the logarithmic citation index for each channel.
  *
@@ -172,7 +172,7 @@ export async function getCitationIndicesForChannels(
 
     const inboundMentions = await prisma.mention.findMany({
       where: {
-        createdAt: { gte: dateLimit },
+        sourcePost: { publishedAt: { gte: dateLimit } },
         OR: orClauses,
       },
       select: {

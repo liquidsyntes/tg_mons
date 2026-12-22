@@ -273,6 +273,21 @@ describe('calculateCitationIndex', () => {
       expect(mockPrisma.mention.findMany).not.toHaveBeenCalled();
     });
 
+    it('uses the donor publication cutoff for both queries even when old mentions were just rewritten', async () => {
+      const channel = { id: 1, username: 'target', tgId: null };
+      mockPrisma.mention.groupBy.mockResolvedValueOnce([]);
+      mockPrisma.mention.findMany.mockResolvedValueOnce([]);
+      await getCitationIndexForChannel(channel, fixedNow);
+      await getCitationIndicesForChannels([channel], fixedNow);
+
+      for (const query of [mockPrisma.mention.groupBy, mockPrisma.mention.findMany]) {
+        expect(query).toHaveBeenCalledWith(expect.objectContaining({
+          where: expect.objectContaining({ sourcePost: { publishedAt: { gte: fixedNow } } }),
+        }));
+        expect(query.mock.calls[0][0].where).not.toHaveProperty('createdAt');
+      }
+    });
+
     it('counts repeated inbound mentions from one source without a subscriber snapshot', async () => {
       mockPrisma.mention.findMany.mockResolvedValue([
         { sourceChannelId: 2, targetUsername: 'target', targetTgId: null },

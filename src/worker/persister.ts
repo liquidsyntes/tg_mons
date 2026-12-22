@@ -1,4 +1,4 @@
-import type { Post } from '@prisma/client';
+import type { Post, Prisma } from '@prisma/client';
 import { savePerformanceCheckpoints } from './publication-performance';
 import { prisma } from '../lib/prisma';
 import { logger } from '../lib/logger';
@@ -280,55 +280,68 @@ function mentionIdentityKey(mention: PersistableMention): string {
     return `${mention.type}:${(mention.targetUsername ?? '').toLowerCase()}:${mention.targetTgId?.toString() ?? ''}`;
 }
 
+interface MentionOptions {
+    preserveExisting?: boolean;
+    publishedAt?: Date;
+}
+
+function mentionContentKey(m: PersistableMention): string {
+    return JSON.stringify([m.type, m.targetUsername, m.targetTgId?.toString(), m.targetMessageId?.toString()]);
+}
+
 export async function saveMentions(
     postId: number,
     channelId: number,
     mentions: PersistableMention[],
-    options?: { preserveExisting?: boolean }
-) {
-    await prisma.$transaction(async (tx) => {
-        if (options?.preserveExisting) {
-            if (mentions.length === 0) return;
-            const existing = await tx.mention.findMany({
-                where: { sourcePostId: postId },
-                select: {
-                    type: true,
-                    targetUsername: true,
-                    targetTgId: true,
-                    targetMessageId: true,
-                },
-            });
-            const existingKeys = new Set(existing.map(mentionIdentityKey));
-            const missing = mentions.filter((m) => !existingKeys.has(mentionIdentityKey(m)));
-            if (missing.length > 0) {
-                await tx.mention.createMany({
-                    data: missing.map((m) => ({
-                        sourcePostId: postId,
-                        sourceChannelId: channelId,
-                        targetUsername: m.targetUsername,
-                        targetTgId: m.targetTgId,
-                        targetMessageId: m.targetMessageId,
-                        type: m.type,
-                    })),
-                });
-            }
-            return;
-        }
+    options?: MentionOptions,
+): Promise<void> {
+    await prisma.$transaction(tx => syncPostMentions(tx, postId, channelId, mentions, options));
+}
 
-        await tx.mention.deleteMany({ where: { sourcePostId: postId } });
-        if (mentions.length > 0) {
-            await tx.mention.createMany({
-                data: mentions.map((m) => ({
-                    sourcePostId: postId,
-                    sourceChannelId: channelId,
-                    targetUsername: m.targetUsername,
-                    targetTgId: m.targetTgId,
-                    targetMessageId: m.targetMessageId,
-                    type: m.type,
-                })),
-            });
-        }
+// Article recovery must update the post and its mentions in the same transaction.
+export async function syncPostMentions(
+    tx: Prisma.TransactionClient,
+    postId: number,
+    channelId: number,
+    mentions: PersistableMention[],
+    { preserveExisting, publishedAt }: MentionOptions = {},
+): Promise<void> {
+    if (preserveExisting && !mentions.length) return;
+    const where = { sourcePostId: postId };
+    const existing = await tx.mention.findMany({
+        where,
+        select: { type: true, targetUsername: true, targetTgId: true, targetMessageId: true, createdAt: true },
     });
+
+    let toCreate = mentions;
+    if (preserveExisting) {
+        // A partial album may omit the original message ID for a known target.
+        const known = new Set(existing.map(mentionIdentityKey));
+        toCreate = mentions.filter(m => !known.has(mentionIdentityKey(m)));
+    } else {
+        if (existing.length === mentions.length &&
+            (!publishedAt || existing.every(m => m.createdAt.getTime() === publishedAt.getTime()))) {
+            const stored = existing.map(mentionContentKey).sort();
+            const incoming = mentions.map(mentionContentKey).sort();
+            if (stored.every((key, i) => key === incoming[i])) return;
+        }
+        if (existing.length) await tx.mention.deleteMany({ where });
+    }
+
+    if (toCreate.length) {
+        const createdAt = publishedAt ?? new Date();
+        await tx.mention.createMany({
+            data: toCreate.map(m => ({
+                sourcePostId: postId,
+                sourceChannelId: channelId,
+                targetUsername: m.targetUsername,
+                targetTgId: m.targetTgId,
+                targetMessageId: m.targetMessageId,
+                type: m.type,
+                createdAt,
+            })),
+        });
+    }
 }
 
 export interface FraudSignalState {

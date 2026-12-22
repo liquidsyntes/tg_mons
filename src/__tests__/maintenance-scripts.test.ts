@@ -2,7 +2,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const { prisma, SeedClient, StringSession, connect, deleteMany } = vi.hoisted(() => {
   const deleteMany = vi.fn();
+  const tx = {
+    post: { updateMany: vi.fn().mockResolvedValue({ count: 1 }) },
+    mention: { findMany: vi.fn().mockResolvedValue([]), deleteMany, createMany: vi.fn() },
+  };
   const prisma = {
+    $transaction: vi.fn((callback: (client: typeof tx) => Promise<number>) => callback(tx)),
+    mention: tx.mention,
     channel: {
       create: vi.fn().mockResolvedValue({ id: 1 }),
       deleteMany,
@@ -31,12 +37,15 @@ const { prisma, SeedClient, StringSession, connect, deleteMany } = vi.hoisted(()
 vi.mock('@prisma/client', () => ({ PrismaClient: SeedClient }));
 vi.mock('../lib/prisma', () => ({ prisma }));
 vi.mock('dotenv', () => ({ default: { config: vi.fn() } }));
-vi.mock('telegram', () => ({ TelegramClient: class {
+vi.mock('telegram', () => ({ Rich: { toPlainText: () => 'Статья @partner' }, TelegramClient: class {
   connect = connect;
   destroy = vi.fn();
 } }));
 vi.mock('telegram/sessions/index.js', () => ({ StringSession }));
-vi.mock('../worker/fetcher', () => ({ resolveChannelEntity: vi.fn().mockResolvedValue('test_channel') }));
+vi.mock('../worker/fetcher', () => ({
+  resolveChannelEntity: vi.fn().mockResolvedValue('test_channel'),
+  fetchChannelMessages: vi.fn().mockResolvedValue([{ id: 42, richMessage: { part: false } }]),
+}));
 
 const originalArgv = process.argv;
 const originalExitCode = process.exitCode;
@@ -112,6 +121,21 @@ describe('article backfill CLI', () => {
     expect(StringSession).toHaveBeenCalledExactlyOnceWith('local-session');
     expect(connect).toHaveBeenCalledOnce();
     expect(console.log).toHaveBeenCalledWith(expect.stringContaining('"mode":"dry-run"'));
+  });
+
+  it('writes article mentions with the stored post date in the recovery transaction', async () => {
+    const publishedAt = new Date('2026-06-01T00:00:00Z');
+    prisma.post.findMany.mockResolvedValueOnce([{ id: 5, messageId: 42n, publishedAt }]);
+    await runBackfill('--channel-id=1', '--apply', '--local');
+
+    expect(prisma.post.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      select: expect.objectContaining({ publishedAt: true }),
+    }));
+    expect(prisma.$transaction).toHaveBeenCalledOnce();
+    expect(prisma.mention.createMany).toHaveBeenCalledWith({ data: [{
+      sourcePostId: 5, sourceChannelId: 1, targetUsername: 'partner', type: 'mention', createdAt: publishedAt,
+    }] });
+    expect(console.log).toHaveBeenCalledWith(expect.stringContaining('"updated":1'));
   });
 
   it('fails before connecting when the local session is missing', async () => {

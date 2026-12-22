@@ -2,6 +2,7 @@ import { getTelegramClient } from '../src/worker/client';
 import { fetchChannelMessages, resolveChannelEntity } from '../src/worker/fetcher';
 import { readMessageContent } from '../src/worker/message-content';
 import { extractPostMentions } from '../src/worker/post-mentions';
+import { syncPostMentions } from '../src/worker/persister';
 import { detectAd } from '../src/lib/adDetector';
 import { prisma } from '../src/lib/prisma';
 
@@ -21,7 +22,7 @@ async function main(): Promise<void> {
   if (!identifier) throw new Error('Channel has no Telegram identifier');
   const posts = await prisma.post.findMany({
     where: { channelId, id: { gt: afterId }, OR: [{ text: null }, { text: '' }] },
-    select: { id: true, messageId: true },
+    select: { id: true, messageId: true, publishedAt: true },
     orderBy: { id: 'asc' }, take: limit,
   });
   const client = await getTelegramClient();
@@ -58,10 +59,7 @@ async function main(): Promise<void> {
             data: { text: content.text, isAd: ad.isAd || ad.isPartner },
           });
           if (!result.count) return 0;
-          await tx.mention.deleteMany({ where: { sourcePostId: post.id } });
-          if (mentions.length) await tx.mention.createMany({
-            data: mentions.map(mention => ({ ...mention, sourcePostId: post.id, sourceChannelId: channelId })),
-          });
+          await syncPostMentions(tx, post.id, channelId, mentions, { publishedAt: post.publishedAt });
           return result.count;
         });
       }

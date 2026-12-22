@@ -54,7 +54,7 @@ describe('article collection', () => {
     expect(upsertPostWithStatus).toHaveBeenCalledWith(expect.objectContaining({
       messageId: 12n, text: 'Реклама @test_partner', isAd: true,
     }));
-    expect(saveMentions).toHaveBeenCalledWith(42, 1, [{ type: 'mention', targetUsername: 'test_partner' }]);
+    expect(saveMentions).toHaveBeenCalledWith(42, 1, [{ type: 'mention', targetUsername: 'test_partner' }], { publishedAt: expect.any(Date) });
   });
 
   it('preserves existing content on hydration failure and continues with the next post', async () => {
@@ -219,7 +219,7 @@ describe('article collection', () => {
       contentType: 'photo',
     }));
     expect(saveMentions).toHaveBeenCalledTimes(1);
-    expect(saveMentions).toHaveBeenCalledWith(42, 1, [{ type: 'mention', targetUsername: 'partner' }]);
+    expect(saveMentions).toHaveBeenCalledWith(42, 1, [{ type: 'mention', targetUsername: 'partner' }], { publishedAt: expect.any(Date) });
 
     await collectChannelData(client, channel);
 
@@ -331,7 +331,7 @@ describe('article collection', () => {
       views: 320,
     }));
     expect(saveMentions).toHaveBeenCalledTimes(1);
-    expect(saveMentions).toHaveBeenCalledWith(42, 1, [{ type: 'mention', targetUsername: 'partner' }]);
+    expect(saveMentions).toHaveBeenCalledWith(42, 1, [{ type: 'mention', targetUsername: 'partner' }], { publishedAt: expect.any(Date) });
 
     await collectChannelData(client, channel);
 
@@ -343,7 +343,7 @@ describe('article collection', () => {
       forwards: 3,
     }));
     expect(saveMentions).toHaveBeenCalledTimes(2);
-    expect(saveMentions).toHaveBeenNthCalledWith(2, 42, 1, [{ type: 'mention', targetUsername: 'partner' }]);
+    expect(saveMentions).toHaveBeenNthCalledWith(2, 42, 1, [{ type: 'mention', targetUsername: 'partner' }], { publishedAt: expect.any(Date) });
   });
 
   it('clears mentions when a post or album caption is edited to remove links', async () => {
@@ -352,11 +352,11 @@ describe('article collection', () => {
 
     vi.mocked(fetchChannelMessages).mockResolvedValueOnce([message(50, 'Реклама @partner')]);
     await collectChannelData(client, channel);
-    expect(saveMentions).toHaveBeenLastCalledWith(42, 1, [{ type: 'mention', targetUsername: 'partner' }]);
+    expect(saveMentions).toHaveBeenLastCalledWith(42, 1, [{ type: 'mention', targetUsername: 'partner' }], { publishedAt: expect.any(Date) });
 
     vi.mocked(fetchChannelMessages).mockResolvedValueOnce([message(50, 'Обновлённый текст без ссылок')]);
     await collectChannelData(client, channel);
-    expect(saveMentions).toHaveBeenLastCalledWith(42, 1, []);
+    expect(saveMentions).toHaveBeenLastCalledWith(42, 1, [], { publishedAt: expect.any(Date) });
 
     const albumRootEdited = message(101, 'Альбом без упоминаний');
     albumRootEdited.groupedId = bigInt(901);
@@ -364,7 +364,7 @@ describe('article collection', () => {
     albumChild.groupedId = bigInt(901);
     vi.mocked(fetchChannelMessages).mockResolvedValueOnce([albumChild, albumRootEdited]);
     await collectChannelData(client, channel);
-    expect(saveMentions).toHaveBeenLastCalledWith(43, 1, []);
+    expect(saveMentions).toHaveBeenLastCalledWith(43, 1, [], { publishedAt: expect.any(Date) });
   });
 
   it('accumulates and deduplicates mentions across album frames and preserves root mentions on partial child slices', async () => {
@@ -383,6 +383,8 @@ describe('article collection', () => {
     });
 
     const msg201 = message(201, 'Часть 1 @partner_a');
+    msg201.date -= 60;
+    const publishedAt = new Date(msg201.date * 1000);
     msg201.groupedId = bigInt(950);
     msg201.fwdFrom = forward1;
 
@@ -398,7 +400,7 @@ describe('article collection', () => {
       { type: 'forward', targetTgId: 7n, targetMessageId: 501n },
       { type: 'mention', targetUsername: 'partner_a', targetMessageId: 77n },
       { type: 'mention', targetUsername: 'partner_b' },
-    ]);
+    ], { publishedAt });
 
     const partialChild = message(203, 'Дополнение @partner_c');
     partialChild.groupedId = bigInt(950);
@@ -409,7 +411,7 @@ describe('article collection', () => {
       42,
       1,
       [{ type: 'mention', targetUsername: 'partner_c' }],
-      { preserveExisting: true },
+      { preserveExisting: true, publishedAt },
     );
   });
 

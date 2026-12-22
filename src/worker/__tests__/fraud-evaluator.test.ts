@@ -96,7 +96,10 @@ describe('post-collection fraud evaluation', () => {
     );
   });
 
-  it('clears unnatural_view_decay when incoming mentions explain late views', async () => {
+  it.each([
+    { offsetHours: 25, flag: false },
+    { offsetHours: -45 * 24, flag: true },
+  ])('uses donor publication time for late views (offset $offsetHours hours)', async ({ offsetHours, flag }) => {
     const pub = new Date('2026-10-10T10:00:00Z').getTime();
     const posts = Array(5).fill(null).map((_, idx) => ({
       id: idx + 1,
@@ -115,7 +118,10 @@ describe('post-collection fraud evaluation', () => {
     }));
     mocks.posts.mockResolvedValue(posts);
     mocks.mentions.mockResolvedValue(
-      posts.map((p) => ({ createdAt: new Date(p.publishedAt.getTime() + 25 * 3600_000) }))
+      posts.map(p => ({
+        createdAt: new Date(p.publishedAt.getTime() + 25 * 3600_000),
+        sourcePost: { publishedAt: new Date(p.publishedAt.getTime() + offsetHours * 3600_000) },
+      }))
     );
 
     await evaluateAndSaveChannelFraudSignals({
@@ -128,7 +134,29 @@ describe('post-collection fraud evaluation', () => {
     expect(mocks.save).toHaveBeenCalledWith(
       7,
       'unnatural_view_decay',
-      expect.objectContaining({ flag: false }),
+      expect.objectContaining({ flag }),
+    );
+    expect(mocks.mentions).toHaveBeenCalledWith({
+      where: {
+        OR: [{ targetUsername: 'test_chan' }],
+        sourcePost: { publishedAt: { gte: new Date(pub - 5 * 86400_000) } },
+      },
+      select: { sourcePost: { select: { publishedAt: true } } },
+    });
+  });
+
+  it.each([true, false])('correlates a spike with the donor publication day (same day: %s)', async sameDay => {
+    const metrics = [100, 100, 100, 100, 300].map((followers, day) => ({
+      date: new Date(Date.UTC(2026, 9, day + 1, 12)), followers,
+    }));
+    mocks.metrics.mockResolvedValue(metrics);
+    mocks.mentions.mockResolvedValue([{
+      createdAt: metrics[0].date,
+      sourcePost: { publishedAt: metrics[sameDay ? 4 : 0].date },
+    }]);
+    await evaluateAndSaveChannelFraudSignals({ ...channel, tgId: 123n });
+    expect(mocks.save).toHaveBeenCalledWith(
+      7, 'uncorrelated_spikes', expect.objectContaining({ flag: !sameDay }),
     );
   });
 

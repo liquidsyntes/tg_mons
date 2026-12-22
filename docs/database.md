@@ -555,7 +555,7 @@ erDiagram
 | `targetTgId` | `BigInt` | `target_tg_id` | Да | – | Telegram ID упомянутого канала |
 | `targetMessageId` | `BigInt` | `target_message_id` | Да | Нет | ID конкретного поста для пересылки или прямой ссылки, если доступен |
 | `type` | `String` | `type` | Нет | – | Тип упоминания: `"forward"` или `"mention"` |
-| `createdAt` | `DateTime` | `created_at` | Нет | `now()` | Время записи упоминания |
+| `createdAt` | `DateTime` | `created_at` | Нет | `now()` | Дата публикации поста-донора при сборе и восстановлении статей. У старых записей может храниться время сбора |
 
 - **Индексы:**
   - `@@index([sourcePostId])` для поиска по посту, обновления упоминаний и каскадного удаления.
