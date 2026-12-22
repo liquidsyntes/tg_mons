@@ -24,6 +24,7 @@ services:
     environment:
       - NODE_ENV=development
       - WORKER_LOCAL_MODE=true
+      - TELEGRAM_BOT_POLLING_ENABLED=${TELEGRAM_BOT_POLLING_ENABLED:-false}
       - TG_SESSION_LOCAL=${TG_SESSION_LOCAL:-}
       - WORKER_DISABLE_CRON=${WORKER_DISABLE_CRON:-false}
     volumes:

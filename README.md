@@ -150,7 +150,7 @@ bash update.sh
 | `CHANNEL_MAX_CONSECUTIVE_ERRORS` | Отключение после N последовательных ошибок, по умолчанию 10 |
 | `OPENROUTER_API_KEY` | Общий ключ OpenRouter для AI-отчётов и сканера событий |
 | `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` | Worker: уведомления правил, дайджесты, автоотключение и команды бота; Web (`TELEGRAM_BOT_TOKEN`): проверка Bot API и отправка личного превью черновиков строго в приватный чат пользователя |
-| `TELEGRAM_BOT_POLLING_ENABLED` | При значении `false` отключает long-polling команд бота в worker (по умолчанию `true`) |
+| `TELEGRAM_BOT_POLLING_ENABLED` | При наличии токена и включённом cron [поллинг команд](docs/deployment.md#интерактивные-команды-telegram-бота) локально включается только значением `true`, в production отключается только значением `false` |
 | `EVENTS_SCAN_CRON` | Необязательное UTC-расписание автосканера событий (отключено в локальном режиме) |
 | `APP_TIMEZONE` | IANA-пояс тепловых карт, почасовой статистики, ночного антифрода и лучшего времени (`Europe/Moscow`) |
 | `APP_COMMIT_SHA` | SHA коммита для отображения версии в шапке (`update.sh` / сборка Docker) |

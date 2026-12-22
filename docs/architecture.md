@@ -148,7 +148,7 @@ flowchart LR
         CronAd["Cron: Ad Reach (15 * * * *)"]
         CronDigest["Cron: Digest (*/5 * * * *)"]
         CronEvents["Cron: EVENTS_SCAN_CRON (опционально)"]
-        BotPoll["BotPoller (long-polling getUpdates)"]
+        BotPoll["BotPoller (getUpdates, локально только при явном включении)"]
     end
 
     subgraph Queue["Координация (src/worker/task-coordinator.ts)"]
@@ -430,7 +430,7 @@ Worker анализирует до 30 дневных строк и до 30 по�
 - **Ежедневные Telegram-дайджесты**. Вне локального режима worker каждые 5 минут (`*/5 * * * *`) вызывает `runDailyDigestIfDue()`. Поле `lastDigestAt` защищает от повторной отправки в те же сутки UTC.
   1. Системный дайджест по всем активным каналам отправляется в `TELEGRAM_CHAT_ID` по расписанию из `SystemSetting`.
   2. Персональный дайджест по активным каналам пользователя отправляется в его `digestHour` (UTC) при включённом `digestEnabled` и корректном `telegramChatId`. Worker проверяет `accessStatus = ACTIVE` при выборке получателей и повторно при атомарном обновлении `lastDigestAt`. Если между проверками статус сменился на `BLOCKED` или `PENDING`, worker пропускает формирование и отправку сводки.
-- **Интерактивный поллинг команд бота** (`src/worker/bot-poller.ts` + `src/lib/telegram-bot/`): при наличии `TELEGRAM_BOT_TOKEN` и `TELEGRAM_BOT_POLLING_ENABLED !== "false"` worker запускает фоновый long-polling `getUpdates`, авторизует чаты по `User.telegramChatId` (`ACTIVE`), резервно по `User.telegramSub` для приватных чатов (`chat.type === 'private'`) либо по системному `TELEGRAM_CHAT_ID` и обрабатывает `/start`, `/help`, `/status`, `/digest`, `/channel`, `/add`, приватные команды `/drafts` (`/plan`) и `/preview <id>` (`/draft <id>`), а также `/events` (`/afisha`), `/event <id>` и `/dismiss <id>` (`/hide <id>`). Ошибки сети и `409 Conflict` логируются с маскированием токена и не влияют на сбор MTProto. Отправка тестового превью из Студии (`src/lib/telegram-preview.ts`) идёт напрямую через Bot API в `web` строго в личный чат пользователя без MTProto и без fallback на `TELEGRAM_CHAT_ID`.
+- **Интерактивный поллинг команд бота** (`src/worker/bot-poller.ts` + `src/lib/telegram-bot/`): при наличии `TELEGRAM_BOT_TOKEN` и включённом cron worker [запускает поллинг](deployment.md#интерактивные-команды-telegram-бота) локально только при `TELEGRAM_BOT_POLLING_ENABLED=true`, в production по умолчанию. Worker получает команды через `getUpdates`, авторизует чаты по `User.telegramChatId` (`ACTIVE`), резервно по `User.telegramSub` для приватных чатов (`chat.type === 'private'`) либо по системному `TELEGRAM_CHAT_ID` и обрабатывает `/start`, `/help`, `/status`, `/digest`, `/channel`, `/add`, приватные команды `/drafts` (`/plan`) и `/preview <id>` (`/draft <id>`), а также `/events` (`/afisha`), `/event <id>` и `/dismiss <id>` (`/hide <id>`). Ошибки сети и `409 Conflict` логируются с маскированием токена и не влияют на сбор MTProto. Отправка тестового превью из Студии (`src/lib/telegram-preview.ts`) идёт напрямую через Bot API в `web` строго в личный чат пользователя без MTProto и без fallback на `TELEGRAM_CHAT_ID`.
 - Дополнительные задания не запускаются автоматически при старте: `COLLECT_ON_STARTUP` относится только к основному циклу.
 
 Тепловые карты канала, почасовое распределение и рекомендация времени публикации используют `APP_TIMEZONE` (по умолчанию `Europe/Moscow`) независимо от часового пояса процесса. Cron по-прежнему использует часовой пояс Node.js-процесса; материализация использует UTC.

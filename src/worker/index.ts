@@ -18,7 +18,7 @@ import { markInterruptedSyncJob } from './persister';
 import { shouldRecoverSyncJobOnStartup } from './sync-jobs';
 import { createWorkerServer, listenWorkerServer } from './server';
 import { TaskAlreadyQueuedError, TaskCoordinator, WorkerStoppingError, type WorkerTaskKind } from './task-coordinator';
-import { createTelegramBotPoller, type TelegramBotPoller } from './bot-poller';
+import { createTelegramBotPoller, shouldEnableBotPolling, type TelegramBotPoller } from './bot-poller';
 import { invalidateWebCacheBestEffort } from './cache-invalidation';
 
 dotenv.config();
@@ -87,13 +87,19 @@ async function startWorker(): Promise<void> {
   server = createWorkerServer(coordinator);
   await listenWorkerServer(server);
 
+  const botToken = process.env.TELEGRAM_BOT_TOKEN?.trim();
+  const botPollingEnabled = shouldEnableBotPolling(localMode, process.env.TELEGRAM_BOT_POLLING_ENABLED);
+  if (!botPollingEnabled && (localMode || botToken)) {
+    logger.info(localMode
+      ? 'Telegram bot command polling disabled by default in local mode (requires TELEGRAM_BOT_POLLING_ENABLED=true)'
+      : 'Telegram bot command polling disabled via TELEGRAM_BOT_POLLING_ENABLED');
+  }
+
   if (disableCron) {
     logger.info('Worker running in on-demand mode (background cron disabled; responding to UI requests only)');
     return;
   }
 
-  const botToken = process.env.TELEGRAM_BOT_TOKEN?.trim();
-  const botPollingEnabled = process.env.TELEGRAM_BOT_POLLING_ENABLED !== 'false';
   if (botToken && botPollingEnabled) {
     botPoller = createTelegramBotPoller({
       token: botToken,
@@ -102,8 +108,6 @@ async function startWorker(): Promise<void> {
       },
     });
     botPoller.start();
-  } else if (botToken && !botPollingEnabled) {
-    logger.info('Telegram bot command polling disabled via TELEGRAM_BOT_POLLING_ENABLED');
   }
 
   if (!cron.validate(cronSchedule)) {

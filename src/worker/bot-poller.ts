@@ -45,6 +45,10 @@ export interface TelegramBotPoller {
   isRunning(): boolean;
 }
 
+export function shouldEnableBotPolling(localMode: boolean, envValue: string | undefined): boolean {
+  return localMode ? envValue === 'true' : envValue !== 'false';
+}
+
 /** Replaces raw Telegram bot token and `/bot<token>` URL segments with `[REDACTED]`. */
 export function redactBotToken(message: string, token?: string): string {
   const sanitized = sanitizeOperationalError(message, token ? [token] : [], 500) ?? '';

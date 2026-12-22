@@ -124,7 +124,7 @@ cp .env.example .env
 | TELEGRAM_REQUEST_TIMEOUT_MS | fetcher в worker и CLI-утилитах | 30000 мс |
 | CHANNEL_MAX_CONSECUTIVE_ERRORS | retry-policy | 10; отключение при достижении порога |
 | TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID | worker, web (`TELEGRAM_BOT_TOKEN`) | Worker: уведомления AlertRule, дайджесты, автоотключение и интерактивные команды бота; Web (`TELEGRAM_BOT_TOKEN`): проверка Bot API и отправка личного превью черновиков строго в приватный чат пользователя без использования `TELEGRAM_CHAT_ID` |
-| TELEGRAM_BOT_POLLING_ENABLED | worker | При значении `false` отключает фоновый `getUpdates` поллинг команд бота в worker (по умолчанию `true` при наличии `TELEGRAM_BOT_TOKEN`) |
+| TELEGRAM_BOT_POLLING_ENABLED | worker | Поллинг команд через `getUpdates` требует `TELEGRAM_BOT_TOKEN` и включённого cron. Локально включается только значением `true`, в production отключается только значением `false` |
 | TELEGRAM_LOGIN_CLIENT_ID, TELEGRAM_LOGIN_CLIENT_SECRET | web | OIDC Client ID и Secret из BotFather > Login Widget; это отдельные значения, не токен бота |
 | TELEGRAM_LOGIN_REDIRECT_URI | web | Точный HTTPS callback, зарегистрированный в BotFather, например `https://tgmons.online/api/auth/telegram/callback` |
 | OPENROUTER_API_KEY | web AI/scanner | Общий резервный ключ для генеративных отчётов и сканера событий (включая Jev); также задаётся администратором через `/settings` |
@@ -147,6 +147,8 @@ docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d --build
 При повторном запуске можно использовать `bash dev-web.sh`. Скрипт пытается остановить локальный PostgreSQL в WSL, если порт 5432 занят, предупреждает об отсутствии `TG_SESSION_LOCAL`, выполняет `docker compose ... up -d` **без `--build`** и запускает `npx prisma migrate deploy` на хосте. Для последней команды `DATABASE_URL` из локального `.env` должен указывать на доступный с хоста PostgreSQL. Скрипт не проверяет успешность сбора Telegram-данных.
 
 Dev Compose запускает worker с `--local` и `WORKER_LOCAL_MODE=true`, поэтому он использует только `TG_SESSION_LOCAL`. При отсутствии сессии контейнер всё равно стартует, но MTProto-сбор не сможет авторизоваться. `WORKER_DISABLE_CRON` в dev Compose по умолчанию `false`: расписания основного сбора, демографии и рекламного охвата остаются включёнными; дайджест и автоматическое сканирование событий в локальном режиме не планируются. Для режима только по запросу задайте `WORKER_DISABLE_CRON=true`.
+
+Dev Compose по умолчанию передаёт worker `TELEGRAM_BOT_POLLING_ENABLED=false`, даже если токен нужен web для отправки превью. Для [отладки команд](#интерактивные-команды-telegram-бота) используйте отдельного бота и явно задайте `TELEGRAM_BOT_POLLING_ENABLED=true`. После изменения переменных примените конфигурацию командой `docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d --no-deps worker`.
 
 Если PostgreSQL уже запущен и нужен ручной запуск Node.js без Docker, доступна команда `npm run dev:local`: она запускает web и `worker:local` с `--local --no-cron`. Этот вариант требует корректного `DATABASE_URL`, локальной сессии для MTProto-операций и свободных портов 4000/4001.
 
@@ -264,7 +266,9 @@ curl -i http://localhost:4000/api/health
 
 ## Интерактивные команды Telegram-бота
 
-При наличии `TELEGRAM_BOT_TOKEN` и `TELEGRAM_BOT_POLLING_ENABLED !== "false"` worker в фоновом режиме (`src/worker/bot-poller.ts`) запускает неблокирующий long-polling (`getUpdates`) для обработки интерактивных команд без открытия входящих портов для webhook.
+Worker получает команды через long-polling `getUpdates` без входящих портов для webhook. Для этого нужен непустой `TELEGRAM_BOT_TOKEN`. Параметр `--no-cron` или `WORKER_DISABLE_CRON=true` отключает все фоновые задачи, включая поллинг, даже при явном включении. Это относится и к `npm run worker:local`.
+
+В локальном режиме (`--local` или `WORKER_LOCAL_MODE=true`) worker запускает поллинг только при точном значении `TELEGRAM_BOT_POLLING_ENABLED=true`. Вне локального режима поллинг включён по умолчанию, его отключает только точное значение `false`. Не запускайте два поллера с одним токеном. Это может привести к `409 Conflict` и перехвату команд у рабочего бота.
 
 - **Авторизация по Chat ID**: доступ предоставляется активным пользователям (`User.accessStatus = ACTIVE`), у которых в `/settings` указан соответствующий `Telegram Chat ID`, либо (резервно в личных диалогах `chat.type === 'private'`) совпадает `User.telegramSub`, либо системному чату из переменной `TELEGRAM_CHAT_ID`. Неизвестным чатам бот возвращает только их числовой `Chat ID` и инструкцию по привязке без раскрытия данных системы.
 - **Поддерживаемые команды** (`src/lib/telegram-bot/`):

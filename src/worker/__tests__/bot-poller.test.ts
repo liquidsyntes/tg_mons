@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { createTelegramBotPoller, redactBotToken } from '../bot-poller';
+import { createTelegramBotPoller, redactBotToken, shouldEnableBotPolling } from '../bot-poller';
 
 const SECRET_TOKEN = '123456789:SECRET_BOT_TOKEN_XYZ';
 
@@ -10,6 +10,20 @@ function createMockLogger() {
     error: vi.fn(),
   };
 }
+
+describe('shouldEnableBotPolling', () => {
+  it.each([
+    { value: undefined, local: false, production: true },
+    { value: 'true', local: true, production: true },
+    { value: 'false', local: false, production: false },
+    { value: '', local: false, production: true },
+    { value: 'TRUE', local: false, production: true },
+    { value: 'false ', local: false, production: true },
+  ])('resolves TELEGRAM_BOT_POLLING_ENABLED=$value in both modes', ({ value, local, production }) => {
+    expect(shouldEnableBotPolling(true, value)).toBe(local);
+    expect(shouldEnableBotPolling(false, value)).toBe(production);
+  });
+});
 
 describe('redactBotToken', () => {
   it('masks telegram bot URL and raw token strings', () => {
