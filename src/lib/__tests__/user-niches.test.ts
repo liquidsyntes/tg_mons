@@ -150,6 +150,67 @@ describe('resolveUserNicheContext & resolveRequestNiche', () => {
 });
 
 describe('listUserNichesWithSummary', () => {
+  const subscription = (channelId: number, type = 'channel') => ({
+    channelId, isActive: true, isMine: false,
+    channel: { id: channelId, type, isActive: true },
+  });
+
+  it('keeps the six previous publishing days when today is empty and rolls over at UTC midnight', async () => {
+    db.nicheFindMany.mockResolvedValue([nicheRow(1, 'News', { userChannels: [subscription(10)] })]);
+    db.dailyFindMany.mockResolvedValue([
+      { channelId: 10, date: new Date('2026-12-07'), postsCount: 0, err: 0 },
+      ...Array.from({ length: 6 }, (_, i) => ({
+        channelId: 10, date: new Date(Date.UTC(2026, 11, 6 - i)), postsCount: 3, err: 4.2,
+      })),
+      { channelId: 10, date: new Date('2026-11-30'), postsCount: 3, err: 11.2 },
+    ]);
+
+    const [before] = await listUserNichesWithSummary(7, new Date('2026-12-06T23:59:59Z'));
+    const [after] = await listUserNichesWithSummary(7, new Date('2026-12-07T00:00:00Z'));
+    expect(before.avgErr7d).toBe(5.2);
+    expect(after.avgErr7d).toBe(4.2);
+    expect(db.dailyFindMany).toHaveBeenCalledWith(expect.objectContaining({
+      select: expect.objectContaining({ postsCount: true }),
+    }));
+  });
+
+  it('weights publishing days by post count, then gives each eligible channel one vote', async () => {
+    db.nicheFindMany.mockResolvedValue([nicheRow(1, 'News', { userChannels: [
+      subscription(10), subscription(11), subscription(12), subscription(13, 'group'),
+      { ...subscription(14), isActive: false },
+      { ...subscription(15), channel: { id: 15, type: 'channel', isActive: false } },
+    ] })]);
+    const date = new Date('2026-12-07');
+    db.dailyFindMany.mockResolvedValue([
+      { channelId: 10, date, postsCount: 3, err: 8 },
+      { channelId: 10, date: new Date('2026-12-01'), postsCount: 1, err: 0 },
+      { channelId: 10, date: new Date('2026-12-02'), postsCount: 3, err: Number.NaN },
+      { channelId: 10, date: new Date('2026-12-08'), postsCount: 5, err: 90 },
+      { channelId: 11, date, postsCount: 10, err: 2 },
+      { channelId: 12, date, postsCount: 0, err: 0 },
+      ...[13, 14, 15].map(channelId => ({ channelId, date, postsCount: 3, err: 100 })),
+    ]);
+
+    const [summary] = await listUserNichesWithSummary(7, new Date('2026-12-07T23:59:59Z'));
+    expect(summary.avgErr7d).toBe(4); // (6 + 2) / 2
+  });
+
+  it('distinguishes zero ERR with posts from empty days and group-only niches', async () => {
+    db.nicheFindMany.mockResolvedValue([
+      nicheRow(1, 'Empty', { userChannels: [subscription(10)] }),
+      nicheRow(2, 'Groups', { userChannels: [subscription(11, 'group')] }),
+      nicheRow(3, 'Zero', { userChannels: [subscription(12)] }),
+    ]);
+    const date = new Date('2026-12-07');
+    db.dailyFindMany.mockResolvedValue([
+      { channelId: 10, date, postsCount: 0, err: 0 },
+      { channelId: 11, date, postsCount: 5, err: 10 },
+      { channelId: 12, date, postsCount: 1, err: 0 },
+    ]);
+    const summaries = await listUserNichesWithSummary(7, date);
+    expect(summaries.map(niche => niche.avgErr7d)).toEqual([null, null, 0]);
+  });
+
   it('aggregates channel counts, myChannel, subscribers, avgErr7d, posts24h, fraud24h and drafts per niche', async () => {
     const now = new Date('2026-12-04T12:00:00Z');
     db.nicheFindMany.mockResolvedValue([
@@ -213,7 +274,7 @@ describe('listUserNichesWithSummary', () => {
       totalChannels: 3,
       activeChannels: 2,
       totalSubscribers: 3600,
-      avgErr7d: 15.3,
+      avgErr7d: 14.45, // Legacy rows without postsCount: ((18.4 + 15) / 2 + 12.2) / 2
       posts24h: 7,
       fraudSignals24h: 0,
       activeDraftsCount: 5,

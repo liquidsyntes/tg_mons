@@ -221,7 +221,9 @@ export async function listUserNichesWithSummary(
   userId: number,
   now: Date = new Date(),
 ): Promise<UserNicheSummary[]> {
-  const cacheKey = `niches-hub:${userId}`;
+  const today = new Date(now);
+  today.setUTCHours(0, 0, 0, 0);
+  const cacheKey = `niches-hub:${userId}:${today.getTime()}`;
   const cached = metricsCache.get(cacheKey) as UserNicheSummary[] | null;
   if (cached) {
     return cached;
@@ -256,6 +258,7 @@ export async function listUserNichesWithSummary(
     new Set(niches.flatMap((niche) => niche.userChannels.map((sub) => sub.channelId))),
   );
   const since24h = new Date(now.getTime() - 24 * 3_600_000);
+  const firstErrDay = new Date(today.getTime() - 6 * 86_400_000);
   const since8d = new Date(now.getTime() - 8 * 86_400_000);
 
   const [dailyRows, latestSnapshots, posts24hGroups, fraud24hGroups, activeDraftGroups] = await Promise.all([
@@ -263,7 +266,7 @@ export async function listUserNichesWithSummary(
       ? prisma.channelMetricDaily.findMany({
           where: { channelId: { in: channelIds }, date: { gte: since8d } },
           orderBy: { date: 'desc' },
-          select: { channelId: true, date: true, followers: true, err: true },
+          select: { channelId: true, date: true, followers: true, err: true, postsCount: true },
         })
       : Promise.resolve([]),
     channelIds.length > 0 && typeof prisma.snapshot?.findMany === 'function'
@@ -349,9 +352,17 @@ export async function listUserNichesWithSummary(
       posts24h += posts24hByChannel.get(sub.channelId) ?? 0;
       fraudSignals24h += fraud24hByChannel.get(sub.channelId) ?? 0;
 
-      if (sub.channel.type === 'channel' && latestDaily && Number.isFinite(latestDaily.err)) {
-        errValues.push(latestDaily.err);
+      if (sub.channel.type !== 'channel') continue;
+      let postsCount = 0;
+      let weightedErr = 0;
+      for (const row of chDaily) {
+        if (row.date < firstErrDay || row.date > today || !Number.isFinite(row.err)) continue;
+        const weight = row.postsCount ?? (row.err > 0 ? 1 : 0);
+        if (weight <= 0) continue;
+        postsCount += weight;
+        weightedErr += row.err * weight;
       }
+      if (postsCount > 0) errValues.push(Number((weightedErr / postsCount).toFixed(2)));
     }
 
     const avgErr7d =
