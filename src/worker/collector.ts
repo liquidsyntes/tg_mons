@@ -513,7 +513,7 @@ export async function runCollectCycle(signal?: AbortSignal): Promise<{
             channelId: channel.id,
             title: channel.title,
           }, new Error(fatalError));
-          await disconnectTelegramClient().catch(() => {});
+          await disconnectTelegramClient().catch(() => logger.warn('Could not disconnect unauthorized Telegram client'));
           break;
         }
 
@@ -533,7 +533,7 @@ export async function runCollectCycle(signal?: AbortSignal): Promise<{
         if (err instanceof TelegramTimeoutError) {
           logger.warn('TelegramTimeoutError detected. Attempting to force reconnect client to recover dead socket');
           try {
-            await client.disconnect();
+            await disconnectTelegramClient();
             client = await getTelegramClient();
             logger.info('Client reconnected successfully after timeout');
           } catch (reconnectErr: unknown) {

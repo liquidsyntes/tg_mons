@@ -66,79 +66,6 @@ vi.mock('../client', () => ({
   disconnectTelegramClient: vi.fn().mockResolvedValue(undefined),
 }));
 
-describe('runCollectCycle Reconnection', () => {
-  let mockClient1: any;
-  let mockClient2: any;
-
-  beforeEach(() => {
-    vi.clearAllMocks();
-
-    mockClient1 = {
-      disconnect: vi.fn().mockResolvedValue(undefined),
-      invoke: vi.fn().mockResolvedValue({ fullChat: { participantsCount: 100 } }),
-      getEntity: vi.fn().mockResolvedValue({ id: 1, className: 'Channel', title: 'Test' }),
-      getMessages: vi.fn().mockRejectedValue(new TelegramTimeoutError('getMessages', 'test')),
-    };
-
-    mockClient2 = {
-      disconnect: vi.fn(),
-      invoke: vi.fn().mockResolvedValue({ fullChat: { participantsCount: 200 } }),
-      getEntity: vi.fn().mockResolvedValue({ id: 2, className: 'Channel', title: 'Test 2' }),
-      getMessages: vi.fn().mockResolvedValue([]),
-    };
-  });
-
-  it('reconnects client on TelegramTimeoutError and continues processing', async () => {
-    (prisma.channel.findMany as any).mockResolvedValue([
-      { id: 1, title: 'Channel 1', isActive: true, username: 'test1' },
-      { id: 2, title: 'Channel 2', isActive: true, username: 'test2' },
-    ]);
-    (prisma.channel.findUnique as any)
-      .mockResolvedValueOnce({ id: 1, title: 'Channel 1', isActive: true, username: 'test1' })
-      .mockResolvedValueOnce({ id: 2, title: 'Channel 2', isActive: true, username: 'test2' });
-
-    (getTelegramClient as any)
-      .mockResolvedValueOnce(mockClient1)
-      .mockResolvedValueOnce(mockClient2);
-
-    const result = await runCollectCycle();
-
-    expect(getTelegramClient).toHaveBeenCalledTimes(2); 
-    expect(mockClient1.disconnect).toHaveBeenCalledTimes(1);
-    expect(mockClient2.getMessages).toHaveBeenCalledTimes(1);
-    expect(result.errorCount).toBe(1);
-    expect(result.successCount).toBe(1);
-    expect(result.totalChannels).toBe(2);
-    expect(prisma.fraudSignal.deleteMany).toHaveBeenCalledWith(expect.objectContaining({
-      where: expect.objectContaining({ channelId: 2, signalType: 'uniform_err' }),
-    }));
-    expect(prisma.postSnapshot.findMany).toHaveBeenCalledOnce();
-  }, 15000);
-
-  it('finishes the current channel then marks the interrupted cycle partial', async () => {
-    const controller = new AbortController();
-    const channel = (id: number) => ({
-      id, title: `Channel ${id}`, username: `test${id}`, tgId: null, type: 'channel', niche: 'general',
-      isMine: false, isFavorite: false, isActive: true, consecutiveErrors: 0, lastMessageId: null,
-      lastError: null, lastCollectedAt: null, createdAt: new Date(),
-    });
-    vi.mocked(prisma.channel.findMany).mockResolvedValue([channel(1), channel(2)]);
-    mockClient1.getMessages.mockImplementation(async () => {
-      controller.abort();
-      return [];
-    });
-    vi.mocked(getTelegramClient).mockResolvedValue(mockClient1);
-
-    const result = await runCollectCycle(controller.signal);
-
-    expect(result.successCount).toBe(1);
-    expect(mockClient1.getEntity).toHaveBeenCalledTimes(1);
-    expect(prisma.syncJob.updateMany).toHaveBeenCalledWith(expect.objectContaining({
-      data: expect.objectContaining({ status: 'PARTIAL', channelsSucceeded: 1 }),
-    }));
-  });
-});
-
 interface StatefulChannel {
   id: number;
   title: string;
@@ -205,7 +132,7 @@ function createStubClient(overrides: {
   return client;
 }
 
-describe('runCollectCycle initial backfill and session auth error handling', () => {
+describe('runCollectCycle reconnection, backfill and session errors', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     vi.useFakeTimers();
@@ -222,11 +149,66 @@ describe('runCollectCycle initial backfill and session auth error handling', () 
     vi.restoreAllMocks();
   });
 
-  async function runCycleWithFakeTimers() {
-    const promise = runCollectCycle();
+  async function runCycleWithFakeTimers(signal?: AbortSignal) {
+    const promise = runCollectCycle(signal);
     await vi.runAllTimersAsync();
     return promise;
   }
+
+  it('resets the shared client after a timeout before processing the next channel', async () => {
+    const channels = [makeChannel(1), makeChannel(2)];
+    dbMocks.channelFindMany.mockResolvedValue(channels);
+    dbMocks.channelFindUnique.mockResolvedValueOnce(channels[0]).mockResolvedValueOnce(channels[1]);
+    const first = createStubClient({
+      getEntity: vi.fn().mockResolvedValue(new Api.PeerChannel({ channelId: bigInt(1) })),
+      invoke: vi.fn().mockResolvedValue(makeChatFull(100)),
+      getMessages: vi.fn().mockRejectedValue(new TelegramTimeoutError('getMessages', 'test')),
+    });
+    const second = createStubClient({
+      getEntity: vi.fn().mockResolvedValue(new Api.PeerChannel({ channelId: bigInt(2) })),
+      invoke: vi.fn().mockResolvedValue(makeChatFull(200)),
+      getMessages: vi.fn().mockResolvedValue(new TotalList<Api.Message>()),
+    });
+    vi.mocked(getTelegramClient).mockResolvedValueOnce(first).mockResolvedValueOnce(second);
+
+    const result = await runCycleWithFakeTimers();
+
+    expect(getTelegramClient).toHaveBeenCalledTimes(2);
+    expect(disconnectTelegramClient).toHaveBeenCalledOnce();
+    expect(vi.mocked(disconnectTelegramClient).mock.invocationCallOrder[0])
+      .toBeLessThan(vi.mocked(getTelegramClient).mock.invocationCallOrder[1]);
+    expect(first.disconnect).not.toHaveBeenCalled();
+    expect(second.getMessages).toHaveBeenCalledOnce();
+    expect(result.errorCount).toBe(1);
+    expect(result.successCount).toBe(1);
+    expect(result.totalChannels).toBe(2);
+    expect(prisma.fraudSignal.deleteMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ channelId: 2, signalType: 'uniform_err' }),
+    }));
+    expect(prisma.postSnapshot.findMany).toHaveBeenCalledOnce();
+  });
+
+  it('finishes the current channel then marks the interrupted cycle partial', async () => {
+    const controller = new AbortController();
+    dbMocks.channelFindMany.mockResolvedValue([makeChannel(1), makeChannel(2)]);
+    const client = createStubClient({
+      getEntity: vi.fn().mockResolvedValue(new Api.PeerChannel({ channelId: bigInt(1) })),
+      invoke: vi.fn().mockResolvedValue(makeChatFull(100)),
+      getMessages: async () => {
+        controller.abort();
+        return new TotalList<Api.Message>();
+      },
+    });
+    vi.mocked(getTelegramClient).mockResolvedValue(client);
+
+    const result = await runCycleWithFakeTimers(controller.signal);
+
+    expect(result.successCount).toBe(1);
+    expect(client.getEntity).toHaveBeenCalledTimes(1);
+    expect(prisma.syncJob.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ status: 'PARTIAL', channelsSucceeded: 1 }),
+    }));
+  });
 
   it('preserves lastCollectedAt = null on fetchChannelMessages failure so the next run keeps 30-day backfill (limit: 1000)', async () => {
     const channel = makeChannel(1);
