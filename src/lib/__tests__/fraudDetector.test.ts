@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { afterEach, describe, it, expect, vi } from 'vitest';
 import {
   checkViewsToSubsRatio,
   checkGrowthSmoothness,
@@ -131,6 +131,27 @@ describe('Fraud Detector', () => {
 
   describe('checkUncorrelatedSpikes', () => {
     const today = new Date('2024-01-10T12:00:00Z');
+
+    afterEach(() => vi.unstubAllEnvs());
+
+    it.each(['UTC', 'Europe/Moscow', 'America/New_York'])('uses only the spike and preceding UTC days across DST in %s', tz => {
+      vi.stubEnv('TZ', tz);
+      const metrics = [100, 110, 120, 130, 2000].map((followers, i) => ({
+        date: new Date(Date.UTC(2026, 2, 5 + i)), followers,
+      }));
+
+      const sameDay = new Date('2026-03-09T23:30:00Z');
+      const previousDay = new Date('2026-03-08T00:30:00Z');
+      expect(checkUncorrelatedSpikes(metrics, [sameDay], []).flag).toBe(false);
+      expect(checkUncorrelatedSpikes(metrics, [previousDay], []).flag).toBe(false);
+      expect(checkUncorrelatedSpikes(metrics, [], [previousDay]).flag).toBe(false);
+
+      const before = new Date('2026-03-07T23:30:00Z');
+      const after = new Date('2026-03-10T00:30:00Z');
+      expect(checkUncorrelatedSpikes(metrics, [before], [after])).toMatchObject({
+        flag: true, spikesCount: 1, dates: ['2026-03-09'],
+      });
+    });
     
     it('returns flag false if insufficient data', () => {
       const result = checkUncorrelatedSpikes([{ date: today, followers: 100 }], [], []);

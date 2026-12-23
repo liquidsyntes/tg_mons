@@ -1,9 +1,11 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { parsePostSearchParams } from '../posts-search';
 
 const parse = (query: string) => parsePostSearchParams(new URLSearchParams(query));
 
 describe('parsePostSearchParams', () => {
+  afterEach(() => vi.unstubAllEnvs());
+
   it('keeps global defaults and accepts boundary values', () => {
     expect(parse('')).toMatchObject({ legacy: false, days: 30, limit: 20, offset: 0, sortBy: 'publishedAt' });
     expect(parse('days=90&limit=50&offset=100000')).toMatchObject({
@@ -18,11 +20,18 @@ describe('parsePostSearchParams', () => {
       minViews: 0, maxViews: 100,
     });
     expect(legacy?.dateFrom?.toISOString()).toBe('2026-10-01T00:00:00.000Z');
-    expect(legacy?.dateTo?.getHours()).toBe(23);
+    expect(legacy?.dateTo?.toISOString()).toBe('2026-10-31T23:59:59.999Z');
     expect(parse('channelId=7&sortBy=views_desc&onlyViral=true')).toMatchObject({
       legacy: true, sortBy: 'views', onlyViral: true,
     });
     expect(parse('channelId=7&sortBy=er')).toMatchObject({ legacy: false, days: 30, sortBy: 'er' });
+  });
+
+  it.each(['UTC', 'Europe/Moscow', 'America/New_York'])('includes the entire UTC date in %s', tz => {
+    vi.stubEnv('TZ', tz);
+    const params = parse('channelId=1&dateFrom=2026-12-10&dateTo=2026-12-10');
+    expect(params?.dateFrom?.toISOString()).toBe('2026-12-10T00:00:00.000Z');
+    expect(params?.dateTo?.toISOString()).toBe('2026-12-10T23:59:59.999Z');
   });
 
   it('normalizes the advertiser and trims search text', () => {

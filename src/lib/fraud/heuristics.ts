@@ -216,19 +216,13 @@ export function checkUncorrelatedSpikes(
     return { flag: false, spikesCount: 0, dates: [], reason: "Аномальных скачков не обнаружено" };
   }
 
-  // Вспомогательная функция для проверки наличия события в окне [день скачка, предыдущий день]
-  const getStartOfDay = (date: Date) => {
-    const d = new Date(date);
-    d.setHours(0, 0, 0, 0);
-    return d.getTime();
-  };
+  const getStartOfDay = (date: Date) =>
+    Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate());
 
   const hasEventInWindow = (targetDate: Date, eventDates: Date[]) => {
     const targetTime = getStartOfDay(targetDate);
 
-    const prevDate = new Date(targetTime);
-    prevDate.setDate(prevDate.getDate() - 1);
-    const prevTime = prevDate.getTime();
+    const prevTime = targetTime - 86_400_000;
 
     return eventDates.some(ed => {
       const et = getStartOfDay(ed);
