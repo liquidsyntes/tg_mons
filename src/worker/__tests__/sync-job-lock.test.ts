@@ -19,7 +19,10 @@ vi.mock('@/lib/prisma', () => ({ prisma: {
 import { CollectAlreadyRunningError, createSyncJob, finalizeSyncJob, markInterruptedSyncJob, updateSyncJobProgress } from '../persister';
 import { CollectAlreadyRunningError as SyncJobConflict, shouldRecoverSyncJobOnStartup } from '../sync-jobs';
 
-afterEach(() => vi.unstubAllEnvs());
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllEnvs();
+});
 
 describe('SyncJob coordination', () => {
   beforeEach(() => {
@@ -43,9 +46,18 @@ describe('SyncJob coordination', () => {
     expect(mocks.create).toHaveBeenCalledWith({ data: expect.objectContaining({ channelsTotal: 3, status: 'RUNNING' }) });
   });
 
-  it('rejects a concurrent claim before creating another job', async () => {
-    mocks.findFirst.mockResolvedValue({ id: 7 });
+  it('rejects a concurrent claim when a long-running job has recent progress', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-11-05T08:00:00.000Z'));
+    vi.stubEnv('HEALTH_STUCK_THRESHOLD_MINUTES', '120');
+    mocks.findFirst.mockResolvedValue({
+      id: 7, startedAt: new Date('2026-11-05T05:00:00Z'), updatedAt: new Date('2026-11-05T07:55:00Z'),
+    });
     await expect(createSyncJob(3)).rejects.toBeInstanceOf(CollectAlreadyRunningError);
+    expect(mocks.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: { status: 'RUNNING', updatedAt: { lt: new Date('2026-11-05T06:00:00Z') } },
+    }));
+    expect(mocks.findFirst).toHaveBeenCalledWith(expect.objectContaining({ where: { status: 'RUNNING' } }));
     expect(mocks.create).not.toHaveBeenCalled();
   });
 
@@ -58,7 +70,7 @@ describe('SyncJob coordination', () => {
   it('marks stale RUNNING jobs failed before a new claim', async () => {
     await createSyncJob(1);
     expect(mocks.updateMany).toHaveBeenCalledWith(expect.objectContaining({
-      where: { status: 'RUNNING', startedAt: { lt: expect.any(Date) } },
+      where: { status: 'RUNNING', updatedAt: { lt: expect.any(Date) } },
       data: expect.objectContaining({ status: 'FAILED', endedAt: expect.any(Date) }),
     }));
   });
@@ -124,6 +136,16 @@ describe('SyncJob coordination', () => {
     expect(await shouldRecoverSyncJobOnStartup(now)).toBe(false);
     mocks.latest.mockResolvedValue({ startedAt: endedAt, endedAt: new Date(endedAt.getTime() - 1) });
     expect(await shouldRecoverSyncJobOnStartup(now)).toBe(true);
+  });
+
+  it('recovers a long-running job only after the last progress exceeds the threshold', async () => {
+    const now = new Date('2026-11-05T08:00:00.000Z');
+    vi.stubEnv('HEALTH_STUCK_THRESHOLD_MINUTES', '120');
+    const startedAt = new Date(now.getTime() - 180 * 60_000);
+    for (const minutes of [5, 120, 121]) {
+      mocks.latest.mockResolvedValue({ startedAt, endedAt: null, updatedAt: new Date(now.getTime() - minutes * 60_000) });
+      expect(await shouldRecoverSyncJobOnStartup(now)).toBe(minutes > 120);
+    }
   });
 
   it('recovers a stuck RUNNING job and skips empty channel lists', async () => {

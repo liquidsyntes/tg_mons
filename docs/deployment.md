@@ -130,7 +130,7 @@ cp .env.example .env
 | OPENROUTER_API_KEY | web AI/scanner | Общий резервный ключ для генеративных отчётов и сканера событий (включая Jev); также задаётся администратором через `/settings` |
 | APP_TIMEZONE | web | IANA-часовой пояс тепловых карт, почасового распределения и рекомендации публикации; по умолчанию `Europe/Moscow` |
 | APP_COMMIT_SHA | web | SHA исходного коммита для подписи версии в шапке. `update.sh` выставляет его после `git pull`; локальный dev читает `.git/HEAD` без этой переменной |
-| HEALTH_STUCK_THRESHOLD_MINUTES | web health и захват SyncJob в worker | 120; Compose передаёт одинаковое значение обоим сервисам |
+| HEALTH_STUCK_THRESHOLD_MINUTES | web health, запуск и восстановление SyncJob в worker | 120 минут без обновления прогресса |
 | HEALTH_STALE_THRESHOLD_MINUTES | web health и восстановление worker при холодном старте | 720; Compose передаёт обоим сервисам одинаковое значение |
 | MY_CHANNEL_USERNAME | Никем не читается | Сохранён в примере, но не назначает «Мой канал» |
 
@@ -231,7 +231,9 @@ curl -i http://localhost:4000/api/health
 - Seed удаляет посты, снимки и каналы, затем создаёт демонстрационные данные. Для отдельной тестовой БД подтвердите очистку через `npm run seed -- --confirm-destructive` или `ALLOW_DESTRUCTIVE_SEED=true`. При `NODE_ENV=production` скрипт заблокирован.
 - Для Windows `EPERM` при `prisma generate` проверьте запущенные Node-процессы этого проекта, которые могут удерживать Prisma Query Engine, и остановите их перед генерацией.
 
-Последние миграции включают (всего 38 миграций в `prisma/migrations/`):
+Перед запуском web и worker для #146 примените `20261223090000_sync_job_updated_at` через `npm run prisma:migrate`. В dev Compose выполните `npm run prisma:generate` в обоих контейнерах и перезапустите web и worker. У них отдельные тома `node_modules`. PostgreSQL перезапускать не требуется.
+
+Другие миграции включают:
 - `20261202213000_post_drafts` - таблицы `post_drafts` и `post_draft_references` для Студии автора (с переносом активных карточек из `user_saved_posts`);
 - `20261117090000_ai_budgets` – поля суточных/месячных бюджетов в `system_settings`, enum `AiBudgetMode` и таблица `ai_budget_notices`;
 - `20261116100000_publication_collection_runs` – журнал диагностических проходов адресных замеров `publication_collection_runs`;
@@ -295,33 +297,30 @@ flowchart TD
     Req["GET /api/health"] --> DBCheck{"SELECT 1 в PostgreSQL успешен?"}
 
     DBCheck -->|"Нет"| ErrDB["503 Service Unavailable (Database error)"]
-    DBCheck -->|"Да"| ActiveCh{"Есть активные каналы (Channel.isActive = true)?"}
-
+    DBCheck -->|"Да"| StuckCheck{"Незавершённый SyncJob без прогресса более 120 мин?"}
+    StuckCheck -->|"Да"| Stuck["503 Service Unavailable (sync job stuck)"]
+    StuckCheck -->|"Нет"| ActiveCh{"Есть активные каналы?"}
     ActiveCh -->|"Нет"| Idle["200 OK (status: idle)"]
-    ActiveCh -->|"Да"| HasSync{"Есть хотя бы один SyncJob в БД?"}
-
-    HasSync -->|"Нет"| InitWin{"Прошло <= 720 мин со старта web или создания канала?"}
+    ActiveCh -->|"Да"| HasSync{"Есть SyncJob в БД?"}
+    HasSync -->|"Нет"| InitWin{"Прошло не более 720 мин со старта web или создания канала?"}
     InitWin -->|"Да"| Init["200 OK (status: initializing)"]
-    InitWin -->|"Нет"| StaleInit["503 Service Unavailable (sync job stale)"]
-
-    HasSync -->|"Да"| RunningCheck{"Последний SyncJob в статусе RUNNING?"}
-    RunningCheck -->|"Да, старше 120 мин"| Stuck["503 Service Unavailable (sync job stuck)"]
-    RunningCheck -->|"Да, <= 120 мин"| HealthyRun["200 OK (status: healthy, RUNNING)"]
-    RunningCheck -->|"Нет (завершён)"| AgeCheck{"С момента завершения прошло > 720 мин?"}
-
-    AgeCheck -->|"Да"| Stale["503 Service Unavailable (sync job stale)"]
-    AgeCheck -->|"Нет"| HealthyDone["200 OK (status: healthy; проверять lastSyncStatus и channelsFailed)"]
+    InitWin -->|"Нет"| Stale["503 Service Unavailable (sync job stale)"]
+    HasSync -->|"Да"| AgeCheck{"Последний цикл завершился более 720 мин назад?"}
+    AgeCheck -->|"Да"| Stale
+    AgeCheck -->|"Нет"| Healthy["200 OK (status: ok, проверить lastSyncStatus и channelsFailed)"]
 ```
 
 Логи нужного сервиса можно изучить локально через `docker compose logs --tail=100 worker` или `web`; они могут содержать данные каналов, поэтому перед публикацией их нужно обезличить.
 
-Health проверяет соединение с БД через `SELECT 1` (`GET /api/health?scope=web` возвращает 200 `{ status: 'ok', scope: 'web' }` или 503 при отказе БД и используется встроенным `HEALTHCHECK` Docker-образа `web`, чтобы сбой цикла MTProto не помечал сам `web` как `unhealthy`). Без `?scope=web` без активных каналов health возвращает 200 `idle`. Если активные каналы есть, но SyncJob ещё нет, в пределах 720 минут с запуска web или создания самого раннего активного канала возвращается 200 `initializing`; после этого 503 `sync job stale`. Перезапуск web начинает это окно ожидания заново. Зависший незавершённый цикл старше 120 минут и завершённый старше 720 минут при активных каналах дают 503. Недоступная БД также даёт 503. **Свежий FAILED/PARTIAL может вернуть 200**: проверяйте lastSyncStatus и channelsFailed в теле. UI отдельно считает канал stale после 3 часов. Внутренний сервер worker (`:4001`) дополнительно отдаёт неаутентифицированный `GET /health -> 200` для встроенного Docker `HEALTHCHECK` (все маршруты `/internal/*` по-прежнему требуют Bearer-токен).
+Health проверяет соединение с БД через `SELECT 1` (`GET /api/health?scope=web` возвращает 200 `{ status: 'ok', scope: 'web' }` или 503 при отказе БД и используется встроенным `HEALTHCHECK` Docker-образа `web`, чтобы сбой цикла MTProto не помечал сам `web` как `unhealthy`). Без `?scope=web` без активных каналов health возвращает 200 `idle`. Если активные каналы есть, но SyncJob ещё нет, в пределах 720 минут с запуска web или создания самого раннего активного канала возвращается 200 `initializing`; после этого 503 `sync job stale`. Перезапуск web начинает это окно ожидания заново. Health возвращает 503, если незавершённый цикл не обновлялся более 120 минут или при активных каналах с завершения последнего цикла прошло более 720 минут. Недоступная БД также даёт 503. **Свежий FAILED/PARTIAL может вернуть 200**: проверяйте lastSyncStatus и channelsFailed в теле. UI отдельно считает канал stale после 3 часов. Внутренний сервер worker (`:4001`) дополнительно отдаёт неаутентифицированный `GET /health -> 200` для встроенного Docker `HEALTHCHECK` (все маршруты `/internal/*` по-прежнему требуют Bearer-токен).
 
-При `COLLECT_ON_STARTUP=false` worker проверяет последний SyncJob. Если активные каналы есть, а задание устарело по настроенному порогу health (по умолчанию 720 минут после завершения или 120 минут для незавершённого задания), он запускает один восстановительный сбор. При свежем задании worker ждёт следующего cron или ручного запроса кнопкой в UI / `POST /api/collect/run`; второй одновременный запуск получит 409. Проверяйте `result.successCount/errorCount`, затем `lastSyncStatus=COMPLETED` и `channelsFailed=0`. Сам ответ `success:true` не гарантирует успех всех каналов.
+Для `RUNNING` health и worker отсчитывают время с `updatedAt` (при отсутствии поля с `startedAt`). Prisma обновляет метку при записи успеха или ошибки канала. Отдельного таймера нет. Если один канал или ожидание `FLOOD_WAIT` занимает больше порога без записи прогресса, цикл может быть признан зависшим.
+
+При включённом cron и `COLLECT_ON_STARTUP=false` worker проверяет последний SyncJob. Если активные каналы есть, а задание устарело по настроенному порогу health (по умолчанию 720 минут после завершения или 120 минут без прогресса), он запускает один восстановительный сбор. При свежем задании worker ждёт следующего cron или ручного запроса кнопкой в UI / `POST /api/collect/run`; второй одновременный запуск получит 409. Проверяйте `result.successCount/errorCount`, затем `lastSyncStatus=COMPLETED` и `channelsFailed=0`. Сам ответ `success:true` не гарантирует успех всех каналов.
 
 Если работающий worker пропустил один или несколько запусков основного cron, например после паузы хоста, событие `execution:missed` запускает один восстановительный сбор через общую очередь задач. Пока процесс не возобновился, health может показывать `sync job stale`. При полном перезапуске старое задание проверяется отдельно, поэтому пропущенные до запуска интервалы не вызывают серию отдельных сборов.
 
-При остановке worker новые задачи отклоняются, активному заданию даётся до 30 секунд; основной сбор останавливается между каналами. Если он не завершился, текущий SyncJob переводится в PARTIAL или FAILED и TelegramClient отключается. Compose задаёт `stop_grace_period: 45s`, чтобы Docker не прервал эту процедуру раньше времени.
+При остановке worker отклоняет новые задачи и ждёт до 30 секунд. Сборщик проверяет отмену между каналами, перед запросом страницы, обработкой сообщения и сохранением изображения. Текущий сетевой вызов может задержать остановку. Прерванный канал не получает ошибку и не учитывается как успешный. Уже записанные посты остаются в БД, а курсор не сдвигается. Следующий сбор повторно прочитает незаконченный диапазон. Если есть успешно собранные каналы, прерванный `SyncJob` получает `PARTIAL`, иначе `FAILED`. При таймауте worker пытается завершить запись задания перед отключением TelegramClient. Compose задаёт `stop_grace_period: 45s`.
 
 Проверьте доступность главной, добавленного канала и последних метрик. Отсутствие демографии не обязательно ошибка запуска: задание недельное и требует canViewStats. Рекламные точки появляются отдельным cron в :15, если найдены подходящие isAd-посты. Ни демография, ни рекламный сбор не выполняются startup-триггером основного цикла.
 

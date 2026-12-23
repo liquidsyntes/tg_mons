@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest';
 
 const db = vi.hoisted(() => ({
+  activeChannels: vi.fn(),
+  syncJobUpdate: vi.fn(),
   postUpsert: vi.fn(),
   postFindFirst: vi.fn(),
   postFindUnique: vi.fn(),
@@ -30,7 +32,8 @@ vi.mock('@/lib/prisma', () => {
     deleteMany: db.fraudDeleteMany,
   };
   return { prisma: {
-    channel: { findUnique: vi.fn(), findMany: vi.fn(), update: vi.fn() },
+    channel: { findUnique: vi.fn(), findMany: db.activeChannels, update: vi.fn() },
+    syncJob: { updateMany: db.syncJobUpdate },
     snapshot: { findFirst: vi.fn(), findMany: vi.fn(), create: vi.fn() },
     post: { findMany: vi.fn().mockResolvedValue([]), count: vi.fn(), upsert: db.postUpsert,
       findFirst: db.postFindFirst, findUnique: db.postFindUnique },
@@ -55,7 +58,10 @@ import { StringSession } from 'telegram/sessions';
 import bigInt from 'big-integer';
 import { prisma } from '@/lib/prisma';
 import { logger } from '@/lib/logger';
-import { collectChannelData } from '../collector';
+import * as metrics from '@/lib/materialize';
+import { collectChannelData, runCollectCycle } from '../collector';
+import * as telegram from '../client';
+import * as images from '../post-image';
 import { withRateLimitAndRetry, sleep } from '@/worker/fetcher';
 import { cleanupOldPostEngagementHours, cleanupOldPostSnapshots, getExistingGroupPost, saveFraudSignal, saveMentions, upsertPostWithStatus } from '@/worker/persister';
 
@@ -159,7 +165,10 @@ describe('collector persistence policy', () => {
     beforeEach(() => {
       getMessages.mockReset();
     });
-    afterEach(() => vi.restoreAllMocks());
+    afterEach(() => {
+      vi.restoreAllMocks();
+      vi.unstubAllEnvs();
+    });
 
     async function collect(backfill = false, signal?: AbortSignal) {
       const [result] = await Promise.all([collectChannelData(client, channel, backfill, signal), vi.runAllTimersAsync()]);
@@ -265,6 +274,68 @@ describe('collector persistence policy', () => {
       expect(prisma.channel.update).not.toHaveBeenCalled();
       expect(db.postUpsert).not.toHaveBeenCalled();
     });
+
+    it('keeps a saved post and skips its image if shutdown starts during persistence', async () => {
+      const controller = new AbortController();
+      const image = vi.spyOn(images, 'savePostImage');
+      getMessages.mockResolvedValueOnce(page(150, 50));
+      db.postUpsert.mockImplementationOnce(() => {
+        controller.abort();
+        return { id: 101 };
+      });
+
+      expect(await collect(false, controller.signal)).toMatchObject({ interrupted: true, postsAdded: 1 });
+      expect(image).not.toHaveBeenCalled();
+      expect(prisma.channel.update).not.toHaveBeenCalled();
+    });
+
+    it.each([[0, 'FAILED'], [1, 'PARTIAL']] as const)(
+      'stops between messages without penalizing the channel after %i completed channels (%s)',
+      async (completed, status) => {
+        vi.stubEnv('WEB_INTERNAL_URL', '');
+        vi.stubEnv('TELEGRAM_BOT_TOKEN', '');
+        const controller = new AbortController();
+        vi.spyOn(telegram, 'getTelegramClient').mockResolvedValue(client);
+        const materialize = vi.spyOn(metrics, 'materializeDailyMetrics').mockResolvedValue(undefined);
+        db.activeChannels.mockResolvedValue(completed ? [{ ...channel, id: 2 }, channel] : [channel]);
+        db.syncJobUpdate.mockResolvedValue({ count: 1 });
+        db.transaction.mockImplementationOnce(async (callback: (tx: object) => Promise<unknown>) => callback({
+          $queryRaw: async () => [{ acquired: true }],
+          syncJob: { updateMany: vi.fn(), findFirst: vi.fn(), create: async () => ({ id: 9 }) },
+        }));
+        if (completed) getMessages.mockResolvedValueOnce([]);
+        getMessages.mockResolvedValueOnce(page(150, 50));
+        const saved = new Set<bigint>();
+        db.postFindUnique.mockImplementation(({ where }) => saved.has(where.channelId_messageId.messageId) ? {} : null);
+        db.postUpsert.mockImplementation(({ create }) => {
+          saved.add(create.messageId);
+          return { id: Number(create.messageId) };
+        });
+        vi.spyOn(images, 'savePostImage').mockImplementation(async () => {
+          if (saved.size === 7) controller.abort();
+        });
+
+        const [result] = await Promise.all([runCollectCycle(controller.signal), vi.runAllTimersAsync()]);
+
+        expect(result).toMatchObject({ successCount: completed, errorCount: 0, totalPosts: 7 });
+        expect(db.postUpsert).toHaveBeenCalledTimes(7);
+        expect(prisma.channel.update).toHaveBeenCalledTimes(completed);
+        expect(materialize).toHaveBeenCalledTimes(completed);
+        expect(db.syncJobUpdate).toHaveBeenLastCalledWith(expect.objectContaining({
+          data: expect.objectContaining({
+            status, channelsSucceeded: completed, channelsFailed: 0, postsAdded: 7,
+            errorSummary: 'Сбор прерван при остановке worker',
+          }),
+        }));
+
+        getMessages.mockResolvedValueOnce(page(150, 50));
+        expect((await collect()).postsAdded).toBe(43);
+        expect(saved.size).toBe(50);
+        expect(prisma.channel.update).toHaveBeenLastCalledWith(expect.objectContaining({
+          where: { id: channel.id }, data: expect.objectContaining({ lastMessageId: 150n }),
+        }));
+      },
+    );
   });
 
   const post = (publishedAt: Date) => ({

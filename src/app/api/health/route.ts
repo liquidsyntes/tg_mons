@@ -13,7 +13,13 @@ export async function GET(req: Request) {
     }
 
     const [lastJob, oldestActiveChannel] = await Promise.all([
-      prisma.syncJob.findFirst({ orderBy: { startedAt: 'desc' } }),
+      prisma.syncJob.findFirst({
+        orderBy: { startedAt: 'desc' },
+        select: {
+          startedAt: true, updatedAt: true, endedAt: true,
+          status: true, channelsSucceeded: true, channelsFailed: true,
+        },
+      }),
       prisma.channel.findFirst({
         where: { isActive: true },
         orderBy: { createdAt: 'asc' },
@@ -25,7 +31,7 @@ export async function GET(req: Request) {
     const stuckThresholdMs = parseInt(process.env.HEALTH_STUCK_THRESHOLD_MINUTES || '120', 10) * 60 * 1000;
     const staleThresholdMs = parseInt(process.env.HEALTH_STALE_THRESHOLD_MINUTES || '720', 10) * 60 * 1000;
 
-    if (lastJob && !lastJob.endedAt && now - lastJob.startedAt.getTime() > stuckThresholdMs) {
+    if (lastJob && !lastJob.endedAt && now - (lastJob.updatedAt ?? lastJob.startedAt).getTime() > stuckThresholdMs) {
       return NextResponse.json({ status: 'error', message: 'sync job stuck' }, { status: 503 });
     }
 

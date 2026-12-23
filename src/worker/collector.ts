@@ -213,7 +213,7 @@ export async function collectChannelData(
   channel: CollectionChannel,
   isBackfill = false,
   signal?: AbortSignal,
-): Promise<{ snapshotsAdded: number; postsAdded: number; durationMs: number }> {
+): Promise<{ snapshotsAdded: number; postsAdded: number; durationMs: number; interrupted: boolean }> {
   signal?.throwIfAborted();
   const startTime = Date.now();
   const identifier = channel.username || (channel.tgId ? channel.tgId.toString() : null);
@@ -247,6 +247,9 @@ export async function collectChannelData(
 
   // 2. Collect Posts
   let postsAdded = 0;
+  const result = (interrupted: boolean) => ({
+    snapshotsAdded, postsAdded, durationMs: Date.now() - startTime, interrupted,
+  });
   const { sortedMessages, maxMessageId, pendingOffset } = await fetchMessageBatch(
     client, entity, identifier, channel, isBackfill, startTime, signal,
   );
@@ -260,6 +263,7 @@ export async function collectChannelData(
   const albumMentionsInBatch = new Map<bigint, AlbumMentionsBatchState>();
 
   for (const msg of sortedMessages) {
+    if (signal?.aborted) return result(true);
     const msgDateSec = msg.date;
 
     const messageId = BigInt(msg.id);
@@ -405,13 +409,13 @@ export async function collectChannelData(
       }
     }
 
+    if (created) postsAdded++;
+    if (signal?.aborted) return result(true);
     try {
       await savePostImage(client, msg, post.id);
     } catch {
       logger.warn('Could not save Telegram post image', { channelId: channel.id, messageId: msg.id });
     }
-
-    if (created) postsAdded++;
   }
 
   // 3. Update channel state
@@ -424,8 +428,7 @@ export async function collectChannelData(
     pendingHistory.delete(channel.id);
   }
 
-  const durationMs = Date.now() - startTime;
-  return { snapshotsAdded, postsAdded, durationMs };
+  return result(false);
 }
 
 export async function runCollectCycle(signal?: AbortSignal): Promise<{
@@ -477,9 +480,13 @@ export async function runCollectCycle(signal?: AbortSignal): Promise<{
         const isInitial = !channel.lastCollectedAt;
         const result = await collectChannelData(client, channel, isInitial, signal);
 
-        successCount++;
         totalPosts += result.postsAdded;
         totalSnapshots += result.snapshotsAdded;
+        if (result.interrupted) {
+          interrupted = true;
+          break;
+        }
+        successCount++;
 
         if (syncJobId) {
           await updateSyncJobProgress(syncJobId, successCount, undefined, totalPosts).catch((dbErr) => logger.error('SyncJob update failed', undefined, dbErr));

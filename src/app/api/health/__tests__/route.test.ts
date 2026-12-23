@@ -85,7 +85,17 @@ describe('GET /api/health', () => {
     expect((await response.json()).message).toBe('sync job stale');
   });
 
-  it('returns 503 when a running job exceeds the stuck threshold', async () => {
+  it('keeps a long-running job healthy while progress is recent', async () => {
+    vi.stubEnv('HEALTH_STUCK_THRESHOLD_MINUTES', '120');
+    db.syncJobFindFirst.mockResolvedValue({ ...job(minutesAgo(180), null), updatedAt: minutesAgo(5) });
+
+    const response = await GET(defaultReq());
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ status: 'ok', lastSyncStatus: 'RUNNING' });
+  });
+
+  it('falls back to the start time when the progress timestamp is missing', async () => {
     db.syncJobFindFirst.mockResolvedValue(job(minutesAgo(130), null));
 
     const response = await GET(defaultReq());
@@ -95,7 +105,7 @@ describe('GET /api/health', () => {
   });
 
   it('returns 503 for an old completed job with active channels', async () => {
-    db.syncJobFindFirst.mockResolvedValue(job(minutesAgo(13 * 60), minutesAgo(13 * 60)));
+    db.syncJobFindFirst.mockResolvedValue({ ...job(minutesAgo(13 * 60), minutesAgo(13 * 60)), updatedAt: minutesAgo(1) });
 
     const response = await GET(defaultReq());
 

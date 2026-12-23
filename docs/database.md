@@ -166,7 +166,9 @@ erDiagram
     SyncJob {
         int id PK
         SyncStatus status
-        datetime started_at
+        datetime startedAt
+        datetime updatedAt
+        datetime endedAt
     }
     SystemSetting {
         string id PK
@@ -576,6 +578,7 @@ erDiagram
 |---|---|---|---|---|---|
 | `id` | `Int` | `id` | Нет | `autoincrement()` | Первичный ключ |
 | `startedAt` | `DateTime` | `startedAt` | Нет | – | Время старта цикла |
+| `updatedAt` | `DateTime` | `updatedAt` | Нет | `now()` | Время последней записи прогресса или финализации. Prisma обновляет его через `@updatedAt` |
 | `endedAt` | `DateTime` | `endedAt` | Да | – | Время завершения цикла |
 | `status` | `SyncStatus` | `status` | Нет | – | Статус: `RUNNING`, `COMPLETED`, `PARTIAL`, `FAILED` |
 | `channelsTotal` | `Int` | `channelsTotal` | Нет | `0` | Общее число каналов в очереди цикла |
@@ -826,7 +829,8 @@ flowchart TD
 ## Миграции и версионирование схемы
 
 Файлы миграций расположены в каталоге `prisma/migrations/`.
-- На **22 декабря 2026 года** в проекте **44 миграции**. Последние миграции:
+- На **23 декабря 2026 года** в проекте **45 миграций**. Последние миграции:
+  - [`20261223090000_sync_job_updated_at`](../prisma/migrations/20261223090000_sync_job_updated_at/migration.sql) добавляет `sync_jobs."updatedAt"` с `DEFAULT CURRENT_TIMESTAMP`. Существующие строки получают время миграции. Для завершённых циклов давность по-прежнему определяется по `endedAt` без пересчёта истории.
   - `20261222200000_preserve_channel_reports` меняет только `ai_reports_channel_id_fkey` на `ON DELETE SET NULL`. Применить до физического удаления каналов. Ранее удалённые отчёты не восстанавливаются.
   - `20261218162000_post_draft_versions` добавляет таблицу версий, enum причин, индекс и каскадную связь с черновиком.
   - `20261219001000_draft_creation_key` добавляет nullable UUID и уникальный индекс. Старые карточки и клиенты без ключа сохраняют NULL, заполнение задним числом не требуется. Применить до запуска обновлённого web.

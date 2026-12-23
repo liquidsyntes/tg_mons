@@ -19,7 +19,7 @@ export async function shouldRecoverSyncJobOnStartup(now: Date = new Date()): Pro
 
   const latestJob = await prisma.syncJob.findFirst({
     orderBy: { startedAt: 'desc' },
-    select: { startedAt: true, endedAt: true },
+    select: { startedAt: true, updatedAt: true, endedAt: true },
   });
   if (!latestJob) return false;
 
@@ -28,7 +28,7 @@ export async function shouldRecoverSyncJobOnStartup(now: Date = new Date()): Pro
   const configuredMinutes = Number.parseInt(process.env[thresholdName] || String(defaultMinutes), 10);
   const thresholdMinutes = Number.isFinite(configuredMinutes) && configuredMinutes > 0
     ? configuredMinutes : defaultMinutes;
-  const lastActivity = latestJob.endedAt ?? latestJob.startedAt;
+  const lastActivity = latestJob.endedAt ?? latestJob.updatedAt ?? latestJob.startedAt;
   return now.getTime() - lastActivity.getTime() > thresholdMinutes * 60_000;
 }
 
@@ -44,11 +44,11 @@ export async function createSyncJob(totalChannels: number): Promise<SyncJob> {
     const now = new Date();
     const staleBefore = new Date(now.getTime() - thresholdMs);
     await tx.syncJob.updateMany({
-      where: { status: 'RUNNING', startedAt: { lt: staleBefore } },
+      where: { status: 'RUNNING', updatedAt: { lt: staleBefore } },
       data: { status: 'FAILED', endedAt: now, errorSummary: 'Прерванный цикл превысил срок ожидания' },
     });
     const active = await tx.syncJob.findFirst({
-      where: { status: 'RUNNING', startedAt: { gte: staleBefore } },
+      where: { status: 'RUNNING' },
       select: { id: true },
     });
     if (active) throw new CollectAlreadyRunningError();

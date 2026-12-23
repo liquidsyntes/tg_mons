@@ -183,7 +183,9 @@ flowchart LR
     CronEvents -->|"HTTP Bearer к Web"| EventsJob
 ```
 
-`src/worker/task-coordinator.ts` ставит основной сбор, демографию, рекламный охват и первичный backfill (как из web, так и из команды `/add` Telegram-бота) в одну последовательную очередь. Повторный запрос основного сбора получает 409. Создание `SyncJob` сериализовано транзакционным advisory lock PostgreSQL; активный `RUNNING` блокирует второй цикл между процессами. `RUNNING` старше порога `HEALTH_STUCK_THRESHOLD_MINUTES` (по умолчанию 120 минут) помечается `FAILED` перед новым запуском; при холодном старте с устаревшим последним `SyncJob` и пропущенных интервалах cron (`execution:missed`) запускается восстановительный цикл сбора. При `SIGINT`/`SIGTERM` worker прекращает приём задач, останавливает `BotPoller`, ждёт активное задание до 30 секунд и останавливает основной сбор между каналами, завершает `SyncJob` как `PARTIAL`/`FAILED` при прерывании и отключает `TelegramClient`.
+`src/worker/task-coordinator.ts` ставит основной сбор, демографию, рекламный охват и первичный backfill (как из web, так и из команды `/add` Telegram-бота) в одну последовательную очередь. Повторный запрос основного сбора получает 409. Создание `SyncJob` сериализовано транзакционным advisory lock PostgreSQL. Под блокировкой worker переводит в `FAILED` задания `RUNNING`, у которых с `updatedAt` прошло больше `HEALTH_STUCK_THRESHOLD_MINUTES` (по умолчанию 120 минут). Любой оставшийся `RUNNING` блокирует второй запуск. При холодном старте с устаревшим последним `SyncJob` и пропущенных интервалах cron (`execution:missed`) запускается восстановительный цикл сбора.
+
+При `SIGINT`/`SIGTERM` worker прекращает приём задач, останавливает `BotPoller`, ждёт активное задание до 30 секунд и отключает `TelegramClient`. Если остановка прервала обработку сообщений, сборщик возвращает число записанных постов без изменения `lastMessageId`, `lastCollectedAt` и позиции продолжения в памяти. Прерванный канал не увеличивает счётчики успешных каналов и ошибок. Подробности в [описании остановки и health](deployment.md#проверка-после-запуска).
 
 Очередь действует в одном процессе worker. Для одновременного запуска нескольких worker демография и рекламный охват потребуют отдельной межпроцессной координации; штатный Compose запускает один worker.
 
@@ -260,7 +262,7 @@ flowchart TB
 | `PostEngagementHour` | `post_engagement_hours` | Почасовые приросты реакций и пересылок постов (для активности 48ч и ночного антифрода); unique `(postId, hourStart)` |
 | `PostViewSnapshot` | `post_view_snapshots` | Рекламные контрольные точки (1, 12, 24, 48 часов); unique `(postId, hoursAfterPost)` |
 | `Mention` | `mentions` | Ссылка из собранного поста на `username`/`tgId`/`targetMessageId`; target не является внешним ключом на Channel |
-| `SyncJob` | `sync_jobs` | Начало/конец цикла, статус (`SyncStatus`), счётчики и краткая ошибка |
+| `SyncJob` | `sync_jobs` | Начало, последнее обновление и завершение цикла, статус (`SyncStatus`), счётчики и краткая ошибка |
 | `ChannelMetricDaily` | `channel_metrics_daily` | Дневные агрегаты UTC; unique `(channelId, date)` |
 | `AudienceDemographics` | `audience_demographics` | Языковые доли, доля включённых уведомлений (`notificationsEnabledPercent`), дата снимка, nullable JSONB `countryBreakdown` |
 | `AiReport` | `ai_reports` | Тип (11 видов отчётов, включая `post_analysis`) и строковый JSON-ответ LLM, необязательный `channelId` и `userId` владельца отчёта |
@@ -278,7 +280,7 @@ flowchart TB
 | `FraudSignal` | `fraud_signals` | Тип (6 эвристик), значение, причина и время срабатывания эвристики |
 | `AdPlacement` | `ad_placements` | Зафиксированные рекламные сделки пользователя (бюджет, формат, статус, `inviteLink`, `actualJoins`, связка с постом/донором) |
 
-Миграции находятся в `prisma/migrations/` (**38 миграций**). Последние миграции в репозитории:
+Миграции находятся в `prisma/migrations/`. См. [историю изменений схемы](database.md#миграции-и-версионирование-схемы). Примеры миграций:
 - `20261202213000_post_drafts`: таблицы `post_drafts` и `post_draft_references` для Студии поста (с переносом активных карточек из `user_saved_posts`);
 - `20261117090000_ai_budgets`: бюджеты AI в `system_settings`, enum `AiBudgetMode` и таблица `ai_budget_notices`;
 - `20261116100000_publication_collection_runs`: диагностика проходов адресных замеров `publication_collection_runs`;
@@ -321,22 +323,27 @@ sequenceDiagram
             C->>T: Предыдущая страница по offsetId после проверки отмены
         end
         C->>C: Удалить дубли по ID и отсортировать до склейки альбомов
-        opt Частичная статья (richMessage.part = true)
-            C->>T: getRichMessage с retry и timeout
-        end
-        C->>C: Разбор текста, реакций, формата, рекламы (detectAd) и упоминаний
-        C->>D: Upsert Post и запись PostSnapshot по правилам сбора
-        C->>D: Сравнить Mention и записать только при изменении состава или даты
-        opt Подходящее фото или изображение-документ до 1 МБ
-            C->>T: Скачать изображение поста
-            C->>D: Upsert PostImage
+        loop Каждое сообщение
+            break Получен сигнал остановки
+                C->>D: Завершить SyncJob без сдвига курсора канала (PARTIAL или FAILED)
+            end
+            opt Частичная статья (richMessage.part = true)
+                C->>T: getRichMessage с retry и timeout
+            end
+            C->>C: Разбор текста, реакций, формата, рекламы (detectAd) и упоминаний
+            C->>D: Upsert Post и запись PostSnapshot по правилам сбора
+            C->>D: Сравнить Mention и записать только при изменении состава или даты
+            opt Подходящее фото или изображение-документ до 1 МБ
+                C->>T: Скачать изображение поста
+                C->>D: Upsert PostImage
+            end
         end
         alt Достигнута граница истории
             C->>D: Обновить lastMessageId и lastCollectedAt
         else Остался добор после лимита
             C->>C: Запомнить позицию продолжения в worker
         end
-        C->>D: Обновить прогресс SyncJob
+        C->>D: Обновить счётчики и updatedAt в SyncJob
         C->>D: materializeDailyMetrics(channelId, 30)
         C->>D: Проверка числовых AlertRule (резерв AlertRuleFire, cooldown 24ч)
         C->>D: Проверка постовых AlertRule (keyword и viralPostMultiplier, резерв AlertRulePostFire)
@@ -345,7 +352,8 @@ sequenceDiagram
         end
         C->>D: Запуск 6 эвристик антифрода (fraud-evaluator.ts) и синхронизация FraudSignal
     end
-    C->>D: Очистка старых PostSnapshot (>30 дней) и завершение SyncJob (COMPLETED / PARTIAL)
+    C->>D: Завершить SyncJob (COMPLETED / PARTIAL / FAILED)
+    C->>D: Удалить старые PostSnapshot и PostEngagementHour при штатной работе
     C->>W: POST /api/internal/invalidate-cache (Bearer)
 ```
 
