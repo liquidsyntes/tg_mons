@@ -133,8 +133,8 @@ bash update.sh
 
 | Переменная | Использование |
 | --- | --- |
-| `DATABASE_URL` | PostgreSQL для web, worker и Prisma CLI |
-| `POSTGRES_PASSWORD` | Пароль БД для production Compose (`docker-compose.prod.yml`) |
+| `DATABASE_URL` | Подключение Prisma CLI на хосте к `127.0.0.1:5432`. В Compose адрес для web и worker формируется отдельно |
+| `POSTGRES_PASSWORD` | Пароль PostgreSQL в Compose. Локально по умолчанию `password`, в production обязателен [собственный пароль](docs/deployment.md#подключение-к-postgresql) |
 | `TG_API_ID`, `TG_API_HASH` | Ключи приложения Telegram (`my.telegram.org`) |
 | `TG_SESSION` | Серверная MTProto-сессия (живёт только на сервере в worker) |
 | `TG_SESSION_LOCAL` | Локальная MTProto-сессия для `worker:local` (создаётся через `npm run auth:local` / `auth:local:qr`) |

@@ -10,7 +10,7 @@ flowchart TB
         DevCompose["docker-compose.yml + docker-compose.dev.yml (Hot Reload)"]
         LocalWeb["tgmon-web (:4000, npm run dev)"]
         LocalWorker["tgmon-worker (:4001, WORKER_LOCAL_MODE=true)"]
-        LocalDB[("tgmon-postgres (:5432)")]
+        LocalDB[("tgmon-postgres (127.0.0.1:5432)")]
         LocalSession["Локальный .env: TG_SESSION_LOCAL (устройство TgMon Local Dev)"]
 
         DevCompose --> LocalWeb
@@ -24,7 +24,7 @@ flowchart TB
         ProdCompose["docker-compose.yml + docker-compose.prod.yml"]
         ProdWeb["tgmon-web (:4000, production build)"]
         ProdWorker["tgmon-worker (:4001, полный cron + дайджесты)"]
-        ProdDB[("tgmon-postgres (127.0.0.1:5432)")]
+        ProdDB[("postgres:5432 (только сеть Compose)")]
         ProdSession["Серверный .env: TG_SESSION (устройство TgMon Server Worker)"]
 
         Nginx --> ProdWeb
@@ -105,8 +105,8 @@ cp .env.example .env
 
 | Переменная | Потребитель | Default / смысл |
 | --- | --- | --- |
-| DATABASE_URL | Prisma, web, worker | URL PostgreSQL; локально `127.0.0.1:5432/tgmon`, внутри Compose - `postgres:5432/tgmon` |
-| POSTGRES_PASSWORD | docker-compose.prod.yml | Пароль БД для production-контейнера PostgreSQL (обязателен в `.env` на сервере) |
+| DATABASE_URL | Prisma, web, worker | Для Prisma CLI на хосте задаётся в `.env` с адресом `127.0.0.1:5432/tgmon`. Для web и worker Compose формирует URL с адресом `postgres:5432/tgmon` и паролем из `POSTGRES_PASSWORD` |
+| POSTGRES_PASSWORD | postgres, web, worker | В базовом и dev Compose при пустой или отсутствующей переменной используется `password`. В production непустое значение обязательно |
 | TG_API_ID, TG_API_HASH | auth, MTProto | Ключи приложения Telegram (`my.telegram.org`) |
 | TG_PHONE | auth | Телефон; при отсутствии CLI запросит его |
 | TG_SESSION | серверный worker и `npm run auth` | Серверная MTProto-сессия (`TgMon Server Worker`); локально не используется |
@@ -133,6 +133,14 @@ cp .env.example .env
 | HEALTH_STUCK_THRESHOLD_MINUTES | web health, запуск и восстановление SyncJob в worker | 120 минут без обновления прогресса |
 | HEALTH_STALE_THRESHOLD_MINUTES | web health и восстановление worker при холодном старте | 720; Compose передаёт обоим сервисам одинаковое значение |
 | MY_CHANNEL_USERNAME | Никем не читается | Сохранён в примере, но не назначает «Мой канал» |
+
+### Подключение к PostgreSQL
+
+Базовый Compose с dev override или без него публикует порт БД только на `127.0.0.1:5432`. В production используйте базовый файл вместе с `docker-compose.prod.yml`. Этот override полностью отключает публикацию порта БД на хосте.
+
+Compose подставляет пароль в URL без кодирования. Выбирайте длинный случайный пароль из символов `A-Z`, `a-z`, `0-9`, `-`, `.`, `_`, `~`. Для локальных миграций укажите тот же пароль в `DATABASE_URL` на хосте. При существующем томе `postgres_data` изменение `POSTGRES_PASSWORD` не меняет пароль роли PostgreSQL. Используйте действующий пароль этой роли.
+
+Если в WSL есть отдельный PostgreSQL, перед миграциями с хоста убедитесь, что порт занимает нужная БД. Команда `docker compose -f docker-compose.yml -f docker-compose.dev.yml port postgres 5432` должна вывести `127.0.0.1:5432`. Сам по себе успешный `pg_isready` не отличает локальный кластер WSL от контейнера.
 
 ---
 
