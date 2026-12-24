@@ -32,6 +32,7 @@ yarn-error.log*
 
 # local agent artifacts
 .agents/
+/tmp/
 
 # local env files
 .env

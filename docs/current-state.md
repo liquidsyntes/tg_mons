@@ -2,9 +2,11 @@
 
 Снимок от 2026-12-25.
 
-Ветка `main`. Базовая ревизия старта `b4fd796`.
+Ветка `main`. Базовая ревизия старта `ffadc49`.
 
 ## Реализовано
+
+- [Очистка репозитория от временных изображений #153](https://github.com/liquidsyntes/tg_mons/issues/153). Из индекса Git удалены временный скриншот `tmp/ux-audit-2026-09-17/01-dashboard-overview.png` и неиспользуемый каталог `img/` (4 PNG-файла), в `.gitignore` добавлено правило `/tmp/`. Рабочие ассеты в `public/` сохранены без изменений. Миграции и новые зависимости не требуются.
 
 - [Превью PostImage и ротация таблиц старше 90 дней #152](https://github.com/liquidsyntes/tg_mons/issues/152). Для фото в `savePostImage` выбирается наибольший вариант не крупнее 150 КБ (с резервом до 1 МБ), для изображений-документов лимит снижен до 250 КБ; сообщения старше 90 дней пропускаются при обновлении превью. После штатного `runCollectCycle` независимые пакетные очистители удаляют `PostImage`, `Snapshot` (с сохранением последнего снимка каждого канала), `FraudSignal` и завершённые `SyncJob` старше 90 дней. См. [базу данных](database.md) и [архитектуру](architecture.md). Миграции и новые зависимости не требуются.
 
@@ -25,6 +27,9 @@
 - [Исправление зависимостей npm (#139)](https://github.com/liquidsyntes/tg_mons/issues/139). Обновлены уязвимые транзитивные зависимости. Для `@prisma/config` закреплён `effect@3.22.1`. Prisma и клиент остались на 6.19.3. [Применение и проверка](deployment.md#зависимости-и-ci).
 
 ## Выполненные проверки
+
+- #153. `git ls-files tmp/ img/` пусто, `git check-ignore -v tmp/probe.png` сработал по `.gitignore:35:/tmp/`, ассеты в `public/` (`ef.png`, `tg_mon_logo.png`) сохранены. Прошли профильные тесты (`route.test.ts`, `Header-version.test.ts`, `NichesHubClient.test.tsx`: 3/3, 6 passed), `npx tsc --noEmit`, `npx eslint src`, полный `npm test` (227 passed, 6 skipped; 1674 passed, 18 skipped) и `npm run build`.
+- В локальном dev Compose пересборка и перезапуск не требовались (bind mount `.:/app`); контейнеры `tgmon-postgres` (healthy), `tgmon-web` и `tgmon-worker` работают, в контейнере отсутствуют `/app/img` и `/app/tmp` и сохранены `/app/public/ef.png` и `/app/public/tg_mon_logo.png`. Внутренний `/health` worker, `/api/health?scope=web` и `/api/health` вернули HTTP 200 (`status: ok`). UI не менялся.
 
 - #152. Прошли профильные и все тесты воркера (`npx vitest run src/worker/__tests__/`: 28/28 файлов, 220 passed, 1 integration skipped), `npx tsc --noEmit`, `npx eslint src`, полный `npm test -- --maxWorkers=2` (227 passed, 6 skipped; 1674 passed, 18 skipped) и `npm run build`.
 - Перезапущен локальный dev `tgmon-worker` (`docker compose -f docker-compose.yml -f docker-compose.dev.yml restart worker`), внутренний `/health` вернул HTTP 200. Проверены `/api/health?scope=web` и `/api/health` (HTTP 200). UI не менялся.
@@ -47,4 +52,4 @@
 
 ## Следующий конкретный шаг
 
-По #152 дополнительных действий не требуется.
+По #153 дополнительных действий не требуется.
