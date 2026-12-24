@@ -704,7 +704,7 @@ erDiagram
 | `id` | `String` | `id` | Нет | `"global"` | Первичный ключ (единственная запись `"global"`) |
 | `aiProvider` | `String` | `ai_provider` | Нет | `"openrouter"` | Имя провайдера нейросети |
 | `aiModel` | `String` | `ai_model` | Нет | `"meta-llama/llama-3.1-8b-instruct:free"` | Идентификатор модели для инференса |
-| `aiToken` | `String` | `ai_token` | Да | – | API-токен для обращения к AI-провайдеру |
+| `aiToken` | `String` | `ai_token` | Да | – | Ключ OpenRouter в формате `enc:v1:<iv>.<tag>.<ciphertext>` (AES-256-GCM, поля в base64url). Старые открытые значения шифруются при следующем [сохранении настроек](api-reference.md#настройки) |
 | `digestEnabled` | `Boolean` | `digest_enabled` | Нет | `false` | Флаг активности регулярного дайджеста |
 | `digestHour` | `Int` | `digest_hour` | Нет | `9` | Час суток (0..23) для отправки дайджеста |
 | `lastDigestAt` | `DateTime` | `last_digest_at` | Да | – | Время последней успешной отправки дайджеста |

@@ -225,7 +225,7 @@ flowchart TB
         Ch["Channel, Snapshot, ChannelMetricDaily, AudienceDemographics, FraudSignal"]
         Posts["Post, PostImage, PostSnapshot, PostEngagementHour, PostViewSnapshot, Mention"]
         Ev["Event, EventMention"]
-        Sys["SystemSetting (общий ключ и модель OpenRouter, глобальный дайджест)"]
+        Sys["SystemSetting (зашифрованный ключ и модель OpenRouter, глобальный дайджест)"]
     end
 
     LoginPass --> CookieV2
@@ -294,7 +294,9 @@ flowchart TB
 - `20261027092200_add_user_saved_posts` – таблица личных закладок `user_saved_posts`;
 - `20261027081700_add_user_channel_tags` – массив персональных тегов `user_channels.tags`.
 
-Схема включает `pg_trgm` и GIN-индекс текста постов. Отключение канала меняет `isActive`; физическое удаление использует каскады связей Prisma. `isMine` переносится транзакцией, но уникального ограничения в БД нет. `SystemSetting.aiToken` хранится в БД; API возвращает только признак наличия и маскированное превью.
+Схема включает `pg_trgm` и GIN-индекс текста постов. Отключение канала меняет `isActive`; физическое удаление использует каскады связей Prisma. `isMine` переносится транзакцией, но уникального ограничения в БД нет.
+
+Web шифрует `SystemSetting.aiToken` до записи в PostgreSQL. В `src/lib/ai-config.ts` для AES-256-GCM используется SHA-256 от `tgmon-ai-token-v1:` и следующего за ним `COLLECT_API_TOKEN`, случайный IV длиной 12 байт и тег аутентификации длиной 16 байт. При сохранении без замены или очистки ключа API читает строку `global` с `FOR UPDATE` и шифрует прежнее открытое значение в той же транзакции. Так параллельное сохранение модели не вернёт заменённый или удалённый ключ. Правила выдачи маски и использования резерва описаны в [API](api-reference.md#настройки).
 
 ---
 

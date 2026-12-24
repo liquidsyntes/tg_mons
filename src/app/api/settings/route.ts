@@ -2,14 +2,17 @@ import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { logger } from '@/lib/logger';
 import { verifyBearerToken } from '@/lib/auth';
-import { DEFAULT_AI_MODEL, invalidateAiConfigCache, maskAiToken } from '@/lib/ai-config';
+import {
+  AI_TOKEN_PREFIX, DEFAULT_AI_MODEL, decryptAiToken, encryptAiToken, invalidateAiConfigCache, maskAiToken,
+} from '@/lib/ai-config';
 
 export const dynamic = 'force-dynamic';
 
 type StoredSettings = NonNullable<Awaited<ReturnType<typeof prisma.systemSetting.findUnique>>>;
 
 function publicSettings(settings: StoredSettings) {
-  const effectiveToken = settings.aiToken?.trim() || process.env.OPENROUTER_API_KEY?.trim() || null;
+  const savedToken = decryptAiToken(settings.aiToken)?.trim();
+  const effectiveToken = savedToken || process.env.OPENROUTER_API_KEY?.trim() || null;
   return {
     id: settings.id,
     aiProvider: settings.aiProvider,
@@ -20,7 +23,7 @@ function publicSettings(settings: StoredSettings) {
     updatedAt: settings.updatedAt,
     hasToken: Boolean(effectiveToken),
     tokenPreview: maskAiToken(effectiveToken),
-    tokenSource: settings.aiToken?.trim() ? 'saved' : effectiveToken ? 'environment' : null,
+    tokenSource: savedToken ? 'saved' : effectiveToken ? 'environment' : null,
   };
 }
 
@@ -35,8 +38,8 @@ export async function GET(req: NextRequest) {
 
     const { aiProvider, aiModel, hasToken } = view;
     return NextResponse.json({ settings: { aiProvider, aiModel, hasToken } });
-  } catch (error) {
-    logger.error('GET /api/settings error:', undefined, error);
+  } catch {
+    logger.error('GET /api/settings failed');
     return NextResponse.json({ error: 'Internal Server Error' }, { status: 500 });
   }
 }
@@ -74,21 +77,31 @@ export async function POST(req: NextRequest) {
     const suppliedToken = typeof input.aiToken === 'string' ? input.aiToken.trim() : '';
     const newToken = suppliedToken && suppliedToken !== '***' && !/^([a-z0-9-]+)?\.\.\.[^\s]*$/i.test(suppliedToken)
       ? suppliedToken : undefined;
-    const tokenUpdate = input.clearToken === true ? { aiToken: null } : newToken ? { aiToken: newToken } : {};
     const digestUpdate = {
       ...(typeof input.digestEnabled === 'boolean' ? { digestEnabled: input.digestEnabled } : {}),
       ...(typeof input.digestHour === 'number' ? { digestHour: input.digestHour } : {}),
     };
-    const settings = await prisma.systemSetting.upsert({
-      where: { id: 'global' },
-      update: { ...(aiModel !== undefined ? { aiModel } : {}), ...tokenUpdate, ...digestUpdate },
-      create: { id: 'global', aiProvider: 'openrouter', aiModel: aiModel ?? DEFAULT_AI_MODEL,
-        aiToken: newToken && input.clearToken !== true ? newToken : null, ...digestUpdate },
+    const settings = await prisma.$transaction(async tx => {
+      let aiToken = input.clearToken === true ? null : newToken ? encryptAiToken(newToken) : undefined;
+      if (aiToken === undefined) {
+        // Keep a concurrent replacement or clear from racing the legacy upgrade.
+        const [current] = await tx.$queryRaw<{ aiToken: string | null }[]>`
+          SELECT "ai_token" AS "aiToken" FROM "system_settings" WHERE "id" = 'global' FOR UPDATE
+        `;
+        const stored = current?.aiToken;
+        if (stored?.trim() && !stored.startsWith(AI_TOKEN_PREFIX)) aiToken = encryptAiToken(stored.trim());
+      }
+      return tx.systemSetting.upsert({
+        where: { id: 'global' },
+        update: { ...(aiModel !== undefined ? { aiModel } : {}), ...(aiToken !== undefined ? { aiToken } : {}), ...digestUpdate },
+        create: { id: 'global', aiProvider: 'openrouter', aiModel: aiModel ?? DEFAULT_AI_MODEL,
+          aiToken: aiToken ?? null, ...digestUpdate },
+      });
     });
     invalidateAiConfigCache();
     return NextResponse.json({ success: true, settings: publicSettings(settings) });
-  } catch (error) {
-    logger.error('POST /api/settings error:', undefined, error);
+  } catch {
+    logger.error('POST /api/settings failed');
     return NextResponse.json({ error: 'Internal Server Error' }, { status: 500 });
   }
 }
