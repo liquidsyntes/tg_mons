@@ -511,7 +511,11 @@ AI-обработчики проходят единый контур резер�
 
 ```mermaid
 flowchart TD
-    Start["Запуск POST /api/events/scan (кнопка в UI или EVENTS_SCAN_CRON)"] --> Fetch["Выборка до 2000 непроверенных постов за 14 дней (eventsScannedAt IS NULL)"]
+    Start["POST /api/events/scan из UI или EVENTS_SCAN_CRON"] --> Admission{"Резервирование events-scan"}
+    Admission -->|"Свой ключ уже известен"| Replay["Ответ по состоянию операции"]
+    Admission -->|"Свой активный скан"| Join["202 RUNNING, повтор через 2 секунды"]
+    Admission -->|"Чужой активный скан"| Busy["409, Retry-After 15 без данных операции"]
+    Admission -->|"Новая операция разрешена"| Fetch["Выборка до 2000 непроверенных постов за 14 дней (eventsScannedAt IS NULL)"]
     Fetch --> PreFilter["Предварительный отсев явных дайджестов и подборок (isLikelyEventDigestPost)"]
     PreFilter --> JevStage["Этап 1: OpenRouter Jev (~typesafe/jev-latest) - оценка признаков одного будущего анонса и условий участия"]
     JevStage -->|"Успех Jev"| Rank["Отсев score < 0.2 и дайджестов >= 0.8; ранжирование топ-100 кандидатов"]
@@ -544,6 +548,9 @@ sequenceDiagram
     alt Existing operation
         DB-->>API: State or stored response
         API-->>UI: 202 or saved result
+    else Another actor is scanning events and this request starts a scan
+        DB-->>API: Scan already running
+        API-->>UI: 409 with Retry-After 15
     else New operation
         API->>DB: Reserve each provider call under global limit
         API->>AI: Request outside transaction
@@ -554,6 +561,8 @@ sequenceDiagram
 ```
 
 Транзакционный advisory lock `870001` сериализует короткие admission-транзакции между web-процессами. HTTP не выполняется под блокировкой. AsyncLocalStorage передаёт ID операции внутренним вызовам без изменения возвращаемой строки `callOpenRouter`. Вызов провайдера без контекста отклоняется; автономный eval CLI остаётся отдельным экспериментальным инструментом и не учитывается в журнале приложения.
+
+Для `events-scan` выборки постов разных инициаторов могут пересекаться. Под той же блокировкой `reserveOperation` проверяет собственный ключ и активный скан инициатора, затем наличие чужого скана в состоянии `RUNNING` до проверки лимитов и создания записи. При конфликте обработчик не читает посты и не вызывает Jev или OpenRouter. Worker при 202 и 409 пишет информационное сообщение и пропускает цикл.
 
 Lease операции 120 секунд продлевается каждые 30 секунд. Lease HTTP-вызова 180 секунд. Просроченные записи переводятся в UNKNOWN при следующем резервировании; платный запрос не восстанавливается автоматически. Завершение обновляет только RUNNING, чтобы поздний ответ не воскресил просроченную операцию. Локальное ограничение параллелизма не гарантирует отмену запроса на стороне провайдера после сетевого таймаута.
 

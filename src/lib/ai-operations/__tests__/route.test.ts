@@ -6,6 +6,7 @@ vi.mock('@/lib/user-niches',()=>({resolveRequestNiche:mocks.resolveNiche}));
 vi.mock('@/lib/prisma',()=>({prisma:{userChannel:{findFirst:mocks.channel,findMany:mocks.channels},aiReport:{findFirst:mocks.report},postDraft:{findFirst:mocks.postDraftFindFirst},post:{count:mocks.postCount},aiOperation:{updateMany:mocks.update},aiProviderCall:{count:mocks.count}}}));
 vi.mock('../store',async original=>({...await original<typeof import('../store')>(),reserveOperation:mocks.reserve}));
 import {checkOperationAccess,withAiOperation} from '../route';
+import { AiOperationError } from '../store';
 beforeEach(()=>{vi.clearAllMocks();mocks.auth.mockResolvedValue({authorized:true,userId:1,role:'USER'});mocks.resolveNiche.mockImplementation(async(_req:unknown,userId:number|null)=>({userId,nicheId:userId!==null?1:null,niche:userId!==null?{id:1,userId,name:'Основная ниша'}:null}));mocks.channel.mockResolvedValue({});mocks.channels.mockResolvedValue([{channelId:1,isActive:true,isMine:false}]);mocks.postCount.mockResolvedValue(0);mocks.count.mockResolvedValue(0);mocks.update.mockResolvedValue({count:1});});
 const request=(body:unknown={channelId:1})=>new NextRequest('http://localhost/api/ai/summary',{method:'POST',headers:{'Idempotency-Key':'abcdefgh'},body:JSON.stringify(body)});
 it('returns stored results without rerunning the handler and checks source access first',async()=>{
@@ -20,17 +21,31 @@ it('returns the original action key when joining an in-flight request',async()=>
  const response=await withAiOperation('summary',vi.fn())(request());
  expect(response.status).toBe(202);expect(response.headers.get('X-AI-Operation-Key')).toBe('original-key');
 });
-it('passes separate actors for manual and scheduled event scans', async () => {
- const scan = withAiOperation('events-scan', vi.fn());
+it('returns the active scan only to its owner and a private conflict to the worker', async () => {
+ const handler = vi.fn();
+ const scan = withAiOperation('events-scan', handler);
  const scanUrl = 'http://localhost/api/events/scan';
- mocks.reserve.mockResolvedValue({created:false,operation:{id:'scan',key:'active-scan',status:'RUNNING'}});
+ const message = 'Сканирование событий уже выполняется. Повторите попытку позже.';
+ mocks.reserve.mockResolvedValueOnce({created:false,operation:{id:'scan',key:'active-scan',status:'RUNNING'}})
+   .mockRejectedValueOnce(new AiOperationError(message, 409, 15));
 
- expect((await scan(new NextRequest(scanUrl, {method:'POST'}))).status).toBe(202);
+ const repeat = await scan(new NextRequest(scanUrl, {method:'POST'}));
+ expect(repeat.status).toBe(202);
+ expect(await repeat.json()).toEqual({operationId:'scan',status:'RUNNING'});
+ expect(repeat.headers.get('Retry-After')).toBe('2');
+ expect(repeat.headers.get('X-AI-Operation-Key')).toBe('active-scan');
  expect(mocks.reserve).toHaveBeenLastCalledWith('user:1', 1, 'events-scan', expect.any(String), expect.any(String));
 
  mocks.auth.mockResolvedValueOnce({authorized:true,userId:null,role:'ADMIN'});
- expect((await scan(new NextRequest(scanUrl, {method:'POST',headers:{Authorization:'Bearer test-collect-token'}}))).status).toBe(202);
+ const conflict = await scan(new NextRequest(scanUrl, {method:'POST',headers:{Authorization:'Bearer test-collect-token'}}));
  expect(mocks.reserve).toHaveBeenLastCalledWith('system:bearer', null, 'events-scan', expect.any(String), expect.any(String));
+ expect(conflict.status).toBe(409);
+ expect(await conflict.json()).toEqual({error:message});
+ expect(conflict.headers.get('Retry-After')).toBe('15');
+ expect(conflict.headers.has('X-AI-Operation-Id')).toBe(false);
+ expect(conflict.headers.has('X-AI-Operation-Key')).toBe(false);
+ expect(conflict.headers.has('X-AI-Operation-State')).toBe(false);
+ expect(handler).not.toHaveBeenCalled();
 });
 it('does not expose another user report or allow downgraded persona replay',async()=>{
  mocks.report.mockResolvedValue(null);

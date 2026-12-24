@@ -32,6 +32,20 @@ describe('runEventsScan', () => {
     expect(fetcher).toHaveBeenCalledOnce();
   });
 
+  it.each([202, 409])('skips an active scan on HTTP %i without retrying or reading the body', async status => {
+    const json = vi.fn();
+    const fetcher = vi.fn()
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ settings: { hasToken: true } }) })
+      .mockResolvedValueOnce({ ok: status === 202, status, json });
+    vi.stubGlobal('fetch', fetcher);
+
+    await runEventsScan();
+
+    expect(fetcher).toHaveBeenCalledTimes(2);
+    expect(json).not.toHaveBeenCalled();
+    expect(mocks.info).toHaveBeenCalledWith('Event scan skipped: scan already running');
+  });
+
   it('reports a failed scan without exposing its response body', async () => {
     const fetcher = vi.fn()
       .mockResolvedValueOnce({ ok: true, json: async () => ({ settings: { hasToken: true } }) })

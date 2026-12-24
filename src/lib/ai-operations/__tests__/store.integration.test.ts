@@ -64,18 +64,38 @@ describe.skipIf(!enabled)('AI admission with real PostgreSQL',()=>{
     expect(a.operation.id).not.toBe(b.operation.id);
     await expect(reserveOperation('user:1',1,'summary','key-a','b')).rejects.toMatchObject({status:409});
   });
-  it('allows concurrent event scans from different actors and joins an active scan from the same actor', async () => {
+  it('joins the same actor but blocks other users and the worker until the scan finishes', async () => {
     const userScan = await reserveOperation('user:2', 2, 'events-scan', 'scan-user-2', 'niche-a');
-    const [systemScan, otherUserScan, repeat] = await Promise.all([
-      reserveOperation('system:bearer', null, 'events-scan', 'scan-system', 'global'),
-      reserveOperation('user:3', 3, 'events-scan', 'scan-user-3', 'niche-a'),
-      reserveOperation('user:2', 2, 'events-scan', 'scan-user-repeat', 'niche-b'),
-    ]);
-
-    expect([userScan, systemScan, otherUserScan].every(scan => scan.created)).toBe(true);
-    expect(new Set([userScan, systemScan, otherUserScan].map(scan => scan.operation.id)).size).toBe(3);
+    const repeat = await reserveOperation('user:2', 2, 'events-scan', 'scan-user-repeat', 'niche-b');
     expect(repeat.created).toBe(false);
     expect(repeat.operation.id).toBe(userScan.operation.id);
+    const conflict = {
+      status: 409, retryAfter: 15, message: 'Сканирование событий уже выполняется. Повторите попытку позже.',
+    };
+    await expect(reserveOperation('user:3', 3, 'events-scan', 'scan-user-2', 'niche-a')).rejects.toMatchObject(conflict);
+    const startWorker = () => reserveOperation('system:bearer', null, 'events-scan', 'scan-system', 'global');
+    await expect(startWorker()).rejects.toMatchObject(conflict);
+    expect(await prisma.aiOperation.count()).toBe(1);
+
+    await prisma.aiOperation.update({ where: { id: userScan.operation.id }, data: { status: 'SUCCEEDED' } });
+    expect((await startWorker()).created).toBe(true);
+    const replay = await reserveOperation('user:2', 2, 'events-scan', 'scan-user-2', 'niche-a');
+    expect(replay.operation.status).toBe('SUCCEEDED');
+  });
+  it('admits exactly one competing scan across actors after an expired lease', async () => {
+    const stale = await reserveOperation('admin:master', null, 'events-scan', 'scan-old', 'global');
+    await prisma.aiOperation.update({ where: { id: stale.operation.id }, data: { expiresAt: new Date(0) } });
+    const results = await Promise.allSettled([
+      reserveOperation('system:bearer', null, 'events-scan', 'scan-system', 'global'),
+      reserveOperation('user:1', 1, 'events-scan', 'scan-user-1', 'niche-a'),
+      reserveOperation('user:2', 2, 'events-scan', 'scan-user-2', 'niche-b'),
+    ]);
+    expect(results.filter(result => result.status === 'fulfilled')).toHaveLength(1);
+    for (const result of results) {
+      if (result.status === 'rejected') expect(result.reason).toMatchObject({ status: 409, retryAfter: 15 });
+    }
+    expect(await prisma.aiOperation.count({ where: { status: 'RUNNING' } })).toBe(1);
+    expect(await prisma.aiOperation.findUnique({ where: { id: stale.operation.id } })).toMatchObject({ status: 'UNKNOWN' });
   });
   it('reconciles expired operations without dispatching again',async()=>{
     const a=await reserveOperation('user:1',1,'summary','key-a','a');
@@ -86,7 +106,7 @@ describe.skipIf(!enabled)('AI admission with real PostgreSQL',()=>{
   it('enforces shared provider slots across actors and records unknown transport outcomes',async()=>{
     await prisma.systemSetting.update({where:{id:'global'},data:{aiProviderConcurrency:1}});
     const a=await reserveOperation('user:1',1,'events-scan','key-a','a');
-    const b=await reserveOperation('system:bearer',null,'events-scan','key-b','b');
+    const b=await reserveOperation('system:bearer',null,'summary','key-b','b');
     let release: (()=>void)|undefined;
     vi.spyOn(globalThis,'fetch').mockImplementation(async()=>{await new Promise<void>(r=>{release=r;});throw new Error('transport');});
     const running=operationContext.run({id:a.operation.id},()=>trackedProviderFetch('test','chat','https://example.org',{})).catch(e=>e);

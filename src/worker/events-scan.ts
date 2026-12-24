@@ -23,6 +23,10 @@ export async function runEventsScan(): Promise<void> {
   const response = await fetch(`${baseUrl}/api/events/scan`, {
     method: 'POST', headers: {...headers, 'Idempotency-Key': randomUUID()}, signal: AbortSignal.timeout(20 * 60 * 1000),
   });
+  if (response.status === 202 || response.status === 409) {
+    logger.info('Event scan skipped: scan already running');
+    return;
+  }
   if (!response.ok) throw new Error(`Event scan failed: HTTP ${response.status}`);
   const result: unknown = await response.json();
   if (!result || typeof result !== 'object' || !('success' in result) || result.success !== true) {

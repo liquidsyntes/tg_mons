@@ -33,6 +33,13 @@ export async function reserveOperation(actor: string, userId: number | null, kin
       where: { status: 'RUNNING', actor, kind, ...(kind === 'events-scan' ? {} : { requestHash }) },
     });
     if (active) return { operation: active, created: false };
+    if (kind === 'events-scan') {
+      const otherScan = await tx.aiOperation.findFirst({
+        where: { kind, status: 'RUNNING', actor: { not: actor } },
+        select: { status: true },
+      });
+      if (otherScan) throw new AiOperationError('Сканирование событий уже выполняется. Повторите попытку позже.', 409, 15);
+    }
     const settings = await tx.systemSetting.findUnique({where:{id:'global'}});
     const budget = await budgetSnapshot(tx, now);
     if (settings?.aiBudgetMode === 'BLOCK' && budget.periods.some(p => p.reached)) throw new AiOperationError('Достигнут бюджет AI в USD (UTC). Новые операции заблокированы',429);

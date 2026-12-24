@@ -1,8 +1,9 @@
-vi.mock('@/lib/ai-operations/route', () => ({ withAiOperation: (_kind: string, handler: unknown) => handler }));
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { NextRequest, NextResponse } from 'next/server';
+import { AiOperationError } from '@/lib/ai-operations/store';
 
 const mocks = vi.hoisted(() => ({
+  reserve: vi.fn(),
   findPosts: vi.fn(),
   findEvents: vi.fn(),
   createEvent: vi.fn(),
@@ -15,8 +16,15 @@ const mocks = vi.hoisted(() => ({
   mergeEvents: vi.fn(),
 }));
 
+vi.mock('@/lib/ai-operations/store', async original => ({
+  ...await original<typeof import('@/lib/ai-operations/store')>(),
+  reserveOperation: mocks.reserve,
+}));
 vi.mock('@/lib/prisma', () => ({
   prisma: {
+    userChannel: { findMany: async () => [] },
+    aiOperation: { updateMany: async () => ({ count: 1 }) },
+    aiProviderCall: { count: async () => 0 },
     post: { findMany: mocks.findPosts, updateMany: mocks.markPosts },
     event: { findMany: mocks.findEvents, create: mocks.createEvent },
     eventMention: { upsert: mocks.upsertMention },
@@ -44,6 +52,7 @@ const posts = [
 describe('POST /api/events/scan', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mocks.reserve.mockResolvedValue({ created: true, operation: { id: 'scan', key: 'scan-key', status: 'RUNNING' } });
     mocks.verifyAuth.mockResolvedValue({ authorized: true, userId: null, role: 'ADMIN' });
     mocks.resolveNiche.mockImplementation(async (_req: unknown, userId: number | null) => ({
       userId,
@@ -60,6 +69,22 @@ describe('POST /api/events/scan', () => {
     mocks.callOpenRouter.mockResolvedValue(JSON.stringify({
       events: [{ title: 'Вечеринка', date: '2026-10-17', sourcePostIds: [1, 2] }],
     }));
+  });
+
+  it('stops a competing user before fetching posts, calling providers or changing events', async () => {
+    mocks.verifyAuth.mockResolvedValue({ authorized: true, userId: 2, role: 'USER' });
+    mocks.reserve.mockRejectedValueOnce(new AiOperationError('Сканирование событий уже выполняется. Повторите попытку позже.', 409, 15));
+
+    const response = await POST(request);
+
+    expect(mocks.reserve).toHaveBeenCalledWith('user:2', 2, 'events-scan', expect.any(String), expect.any(String));
+    expect(response.status).toBe(409);
+    expect(response.headers.get('Retry-After')).toBe('15');
+    expect(mocks.findPosts).not.toHaveBeenCalled();
+    expect(mocks.selectCandidates).not.toHaveBeenCalled();
+    expect(mocks.callOpenRouter).not.toHaveBeenCalled();
+    expect(mocks.markPosts).not.toHaveBeenCalled();
+    expect(mocks.mergeEvents).not.toHaveBeenCalled();
   });
 
   it('rejects an unauthorized scan before reading posts or calling providers', async () => {
@@ -289,7 +314,7 @@ describe('POST /api/events/scan', () => {
     mocks.resolveNiche.mockResolvedValueOnce({ userId: 7, nicheId: null, niche: null });
     expect((await POST(request)).status).toBe(400);
 
-    mocks.resolveNiche.mockResolvedValueOnce({ userId: 7, nicheId: 3, niche: { id: 3 } });
+    mocks.resolveNiche.mockResolvedValue({ userId: 7, nicheId: 3, niche: { id: 3 } });
     mocks.findPosts.mockResolvedValueOnce([]);
     expect((await POST(request)).status).toBe(200);
     expect(mocks.findPosts).toHaveBeenCalledWith(expect.objectContaining({
