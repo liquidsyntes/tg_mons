@@ -2,10 +2,16 @@ import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest';
 
 const db = vi.hoisted(() => ({
   activeChannels: vi.fn(),
+  syncJobFindMany: vi.fn(),
   syncJobUpdate: vi.fn(),
+  syncJobDeleteMany: vi.fn(),
+  snapshotFindMany: vi.fn(),
+  snapshotDeleteMany: vi.fn(),
+  postFindMany: vi.fn(),
   postUpsert: vi.fn(),
   postFindFirst: vi.fn(),
   postFindUnique: vi.fn(),
+  postImageDeleteMany: vi.fn(),
   engagementUpsert: vi.fn(),
   engagementFindMany: vi.fn(),
   engagementDeleteMany: vi.fn(),
@@ -13,6 +19,7 @@ const db = vi.hoisted(() => ({
   postSnapshotCreate: vi.fn(),
   postSnapshotFindMany: vi.fn(),
   postSnapshotDeleteMany: vi.fn(),
+  fraudFindMany: vi.fn(),
   fraudFindFirst: vi.fn(),
   fraudUpdate: vi.fn(),
   fraudCreate: vi.fn(),
@@ -26,6 +33,7 @@ const db = vi.hoisted(() => ({
 // Keep persistence and retry tests isolated from the database and Telegram.
 vi.mock('@/lib/prisma', () => {
   const fraudSignal = {
+    findMany: db.fraudFindMany,
     findFirst: db.fraudFindFirst,
     update: db.fraudUpdate,
     create: db.fraudCreate,
@@ -33,10 +41,11 @@ vi.mock('@/lib/prisma', () => {
   };
   return { prisma: {
     channel: { findUnique: vi.fn(), findMany: db.activeChannels, update: vi.fn() },
-    syncJob: { updateMany: db.syncJobUpdate },
-    snapshot: { findFirst: vi.fn(), findMany: vi.fn(), create: vi.fn() },
-    post: { findMany: vi.fn().mockResolvedValue([]), count: vi.fn(), upsert: db.postUpsert,
+    syncJob: { findMany: db.syncJobFindMany, updateMany: db.syncJobUpdate, deleteMany: db.syncJobDeleteMany },
+    snapshot: { findFirst: vi.fn(), findMany: db.snapshotFindMany, create: vi.fn(), deleteMany: db.snapshotDeleteMany },
+    post: { findMany: db.postFindMany, count: vi.fn(), upsert: db.postUpsert,
       findFirst: db.postFindFirst, findUnique: db.postFindUnique },
+    postImage: { deleteMany: db.postImageDeleteMany },
     postEngagementHour: { upsert: db.engagementUpsert, findMany: db.engagementFindMany,
       deleteMany: db.engagementDeleteMany },
     postSnapshot: {
@@ -63,7 +72,18 @@ import { collectChannelData, runCollectCycle } from '../collector';
 import * as telegram from '../client';
 import * as images from '../post-image';
 import { withRateLimitAndRetry, sleep } from '@/worker/fetcher';
-import { cleanupOldPostEngagementHours, cleanupOldPostSnapshots, getExistingGroupPost, saveFraudSignal, saveMentions, upsertPostWithStatus } from '@/worker/persister';
+import {
+  cleanupOldFraudSignals,
+  cleanupOldPostEngagementHours,
+  cleanupOldPostImages,
+  cleanupOldPostSnapshots,
+  cleanupOldSnapshots,
+  cleanupOldSyncJobs,
+  getExistingGroupPost,
+  saveFraudSignal,
+  saveMentions,
+  upsertPostWithStatus,
+} from '@/worker/persister';
 
 describe('withRateLimitAndRetry', () => {
   it('returns result on first success', async () => {
@@ -119,15 +139,23 @@ describe('collector persistence policy', () => {
     vi.useFakeTimers();
     vi.setSystemTime(now);
     vi.clearAllMocks();
+    db.syncJobFindMany.mockResolvedValue([]);
+    db.syncJobDeleteMany.mockResolvedValue({ count: 0 });
+    db.snapshotFindMany.mockResolvedValue([]);
+    db.snapshotDeleteMany.mockResolvedValue({ count: 0 });
+    db.postFindMany.mockResolvedValue([]);
     db.postUpsert.mockResolvedValue({ id: 7 });
     db.postFindFirst.mockResolvedValue(null);
     db.postFindUnique.mockResolvedValue(null);
+    db.postImageDeleteMany.mockResolvedValue({ count: 0 });
     db.engagementFindMany.mockResolvedValue([]);
     db.engagementDeleteMany.mockResolvedValue({ count: 0 });
     db.postSnapshotFindFirst.mockResolvedValue(null);
     db.postSnapshotFindMany.mockResolvedValue([]);
     db.postSnapshotDeleteMany.mockResolvedValue({ count: 0 });
+    db.fraudFindMany.mockResolvedValue([]);
     db.fraudFindFirst.mockResolvedValue(null);
+    db.fraudDeleteMany.mockResolvedValue({ count: 0 });
     db.mentionFindMany.mockResolvedValue([]);
     db.mentionDeleteMany.mockResolvedValue({ count: 0 });
     db.mentionCreateMany.mockResolvedValue({ count: 0 });
@@ -287,6 +315,60 @@ describe('collector persistence policy', () => {
       expect(await collect(false, controller.signal)).toMatchObject({ interrupted: true, postsAdded: 1 });
       expect(image).not.toHaveBeenCalled();
       expect(prisma.channel.update).not.toHaveBeenCalled();
+    });
+
+    it('skips savePostImage for messages older than 90 days during refresh', async () => {
+      const image = vi.spyOn(images, 'savePostImage').mockResolvedValue(undefined);
+      const oldMsg = new Api.Message({
+        id: 101,
+        message: 'Старый пост',
+        date: Math.floor(now.getTime() / 1000) - 91 * 86400,
+        peerId,
+      });
+      getMessages.mockResolvedValueOnce([oldMsg]);
+
+      await collect();
+
+      expect(image).not.toHaveBeenCalled();
+    });
+
+    it('runs all cleanup routines after normal cycle and isolates cleanup failures', async () => {
+      vi.stubEnv('WEB_INTERNAL_URL', '');
+      vi.stubEnv('TELEGRAM_BOT_TOKEN', '');
+      const warn = vi.spyOn(logger, 'warn');
+      vi.spyOn(telegram, 'getTelegramClient').mockResolvedValue(client);
+      vi.spyOn(metrics, 'materializeDailyMetrics').mockResolvedValue(undefined);
+      db.activeChannels.mockResolvedValue([channel]);
+      db.syncJobUpdate.mockResolvedValue({ count: 1 });
+      db.transaction.mockImplementationOnce(async (callback: (tx: object) => Promise<unknown>) => callback({
+        $queryRaw: async () => [{ acquired: true }],
+        syncJob: { updateMany: vi.fn(), findFirst: vi.fn(), create: async () => ({ id: 10 }) },
+      }));
+      getMessages.mockResolvedValueOnce([]);
+      db.postFindMany.mockImplementation(async (args?: { where?: { image?: unknown } }) => {
+        if (args?.where && 'image' in args.where) {
+          throw new Error('image cleanup db error');
+        }
+        return [];
+      });
+      db.fraudFindMany.mockResolvedValueOnce([{ id: 33 }]);
+      db.fraudDeleteMany.mockResolvedValueOnce({ count: 1 });
+      db.syncJobFindMany.mockResolvedValueOnce([{ id: 44 }]);
+      db.syncJobDeleteMany.mockResolvedValueOnce({ count: 1 });
+
+      const [result] = await Promise.all([runCollectCycle(), vi.runAllTimersAsync()]);
+
+      expect(result).toMatchObject({ successCount: 1, errorCount: 0 });
+      expect(warn).toHaveBeenCalledWith('Post image cleanup failed', undefined, expect.any(Error));
+      expect(db.postSnapshotFindMany).toHaveBeenCalledOnce();
+      expect(db.engagementFindMany).toHaveBeenCalledOnce();
+      expect(db.snapshotFindMany).toHaveBeenCalledOnce();
+      expect(db.fraudDeleteMany).toHaveBeenCalledWith({
+        where: { id: { in: [33] }, detectedAt: { lt: expect.any(Date) } },
+      });
+      expect(db.syncJobDeleteMany).toHaveBeenCalledWith({
+        where: { id: { in: [44] }, status: { not: 'RUNNING' }, startedAt: { lt: expect.any(Date) } },
+      });
     });
 
     it.each([[0, 'FAILED'], [1, 'PARTIAL']] as const)(
@@ -614,6 +696,130 @@ describe('collector persistence policy', () => {
     expect(db.postSnapshotDeleteMany).toHaveBeenLastCalledWith({ where: {
       id: { in: [1001] }, collectedAt: { lt: new Date('2026-09-17T12:00:00.000Z') },
     } });
+  });
+
+  it('deletes old post images in bounded batches by post publishedAt', async () => {
+    const cutoff = new Date('2026-07-19T12:00:00.000Z');
+    db.postFindMany
+      .mockResolvedValueOnce(Array.from({ length: 1000 }, (_, index) => ({ id: index + 1 })))
+      .mockResolvedValueOnce([{ id: 1005 }]);
+    db.postImageDeleteMany
+      .mockResolvedValueOnce({ count: 1000 })
+      .mockResolvedValueOnce({ count: 1 });
+
+    expect(await cleanupOldPostImages(now)).toBe(1001);
+    expect(db.postFindMany).toHaveBeenCalledTimes(2);
+    expect(db.postFindMany).toHaveBeenCalledWith({
+      where: { publishedAt: { lt: cutoff }, image: { isNot: null } },
+      select: { id: true },
+      orderBy: { id: 'asc' },
+      take: 1000,
+    });
+    expect(db.postImageDeleteMany).toHaveBeenLastCalledWith({ where: { postId: { in: [1005] } } });
+  });
+
+  it('deletes old snapshots in batches while preserving the latest snapshot of each channel', async () => {
+    const cutoff = new Date('2026-07-19T12:00:00.000Z');
+    interface SnapshotRow {
+      id: number;
+      channelId: number;
+      collectedAt: Date;
+    }
+    const rows: SnapshotRow[] = [
+      // Неактивный канал с единственным старым снимком: должен сохраниться
+      { id: 1, channelId: 10, collectedAt: new Date('2026-07-01T00:00:00.000Z') },
+      // Неактивный канал с двумя старыми снимками: сохраняется самый свежий (id: 3)
+      { id: 2, channelId: 20, collectedAt: new Date('2026-06-01T00:00:00.000Z') },
+      { id: 3, channelId: 20, collectedAt: new Date('2026-07-10T00:00:00.000Z') },
+      // Активный канал со старым и свежим снимками: старый (id: 4) удаляется
+      { id: 4, channelId: 30, collectedAt: new Date('2026-06-15T00:00:00.000Z') },
+      { id: 5, channelId: 30, collectedAt: new Date('2026-10-15T00:00:00.000Z') },
+    ];
+    let currentRows = [...rows];
+    db.snapshotFindMany.mockImplementation(async (args: {
+      where?: {
+        collectedAt?: { lt: Date };
+        channelId?: { in: number[] };
+        id?: { notIn: number[] };
+      };
+      distinct?: string[];
+      orderBy?: Array<{ collectedAt?: 'desc' | 'asc'; id?: 'desc' | 'asc' }> | { channelId?: 'asc'; id?: 'asc' };
+      take?: number;
+    }) => {
+      let result = [...currentRows];
+      if (args.where?.channelId) {
+        const allowed = new Set(args.where.channelId.in);
+        result = result.filter(row => allowed.has(row.channelId));
+      }
+      if (args.where?.collectedAt) {
+        result = result.filter(row => row.collectedAt < args.where!.collectedAt!.lt);
+      }
+      if (args.where?.id) {
+        const excluded = new Set(args.where.id.notIn);
+        result = result.filter(row => !excluded.has(row.id));
+      }
+      if (Array.isArray(args.orderBy)) {
+        result.sort((a, b) => b.collectedAt.getTime() - a.collectedAt.getTime() || b.id - a.id);
+      } else if (args.orderBy?.channelId === 'asc') {
+        result.sort((a, b) => a.channelId - b.channelId);
+      } else {
+        result.sort((a, b) => a.id - b.id);
+      }
+      if (args.distinct?.includes('channelId')) {
+        const seen = new Set<number>();
+        result = result.filter(row => {
+          if (seen.has(row.channelId)) return false;
+          seen.add(row.channelId);
+          return true;
+        });
+      }
+      return args.take ? result.slice(0, args.take) : result;
+    });
+    db.snapshotDeleteMany.mockImplementation(async (args: { where: { id: { in: number[] }; collectedAt: { lt: Date } } }) => {
+      const toDelete = new Set(args.where.id.in);
+      const before = currentRows.length;
+      currentRows = currentRows.filter(row => !(toDelete.has(row.id) && row.collectedAt < args.where.collectedAt.lt));
+      return { count: before - currentRows.length };
+    });
+
+    expect(await cleanupOldSnapshots(now)).toBe(2);
+    expect(currentRows.map(row => row.id).sort((a, b) => a - b)).toEqual([1, 3, 5]);
+    expect(db.snapshotDeleteMany).toHaveBeenCalledWith({
+      where: { id: { in: [2, 4] }, collectedAt: { lt: cutoff } },
+    });
+  });
+
+  it('deletes old fraud signals and finished sync jobs in bounded batches', async () => {
+    const cutoff = new Date('2026-07-19T12:00:00.000Z');
+    db.fraudFindMany.mockResolvedValueOnce([{ id: 7 }, { id: 8 }]);
+    db.fraudDeleteMany.mockResolvedValueOnce({ count: 2 });
+    db.syncJobFindMany.mockResolvedValueOnce([{ id: 15 }]);
+    db.syncJobDeleteMany.mockResolvedValueOnce({ count: 1 });
+
+    expect(await cleanupOldFraudSignals(now)).toBe(2);
+    expect(db.fraudFindMany).toHaveBeenCalledWith({
+      where: { detectedAt: { lt: cutoff } },
+      select: { id: true },
+      orderBy: { id: 'asc' },
+      take: 1000,
+    });
+    expect(db.fraudDeleteMany).toHaveBeenCalledWith({
+      where: { id: { in: [7, 8] }, detectedAt: { lt: cutoff } },
+    });
+
+    expect(await cleanupOldSyncJobs(now)).toBe(1);
+    expect(db.syncJobFindMany).toHaveBeenCalledWith({
+      where: { status: { not: 'RUNNING' }, startedAt: { lt: cutoff } },
+      select: { id: true },
+      orderBy: { id: 'asc' },
+      take: 1000,
+    });
+    expect(db.syncJobDeleteMany).toHaveBeenCalledWith({
+      where: { id: { in: [15] }, status: { not: 'RUNNING' }, startedAt: { lt: cutoff } },
+    });
+
+    expect(await cleanupOldPostImages(now, 0)).toBe(0);
+    expect(await cleanupOldSnapshots(now, -5)).toBe(0);
   });
 
   it('orders album root lookup ascending and ignores blank text or undefined metadata on updates', async () => {

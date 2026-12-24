@@ -69,7 +69,7 @@ erDiagram
     Channel ||--o{ AlertRuleFire : "cooldown правил (Cascade)"
     Channel ||--o{ AdPlacement : "цель или донор закупки (Cascade)"
 
-    Post ||--o| PostImage : "изображение до 1 МБ (Cascade)"
+    Post ||--o| PostImage : "превью до 150 КБ / 250 КБ (Cascade)"
     Post ||--o{ PostSnapshot : "замеры LTV 72ч (Cascade)"
     Post ||--o{ PostEngagementHour : "прирост реакций и пересылок (Cascade)"
     Post ||--o{ PostViewSnapshot : "точки охвата рекламы (Cascade)"
@@ -205,15 +205,15 @@ erDiagram
 | `UserDismissedEvent` | `user_dismissed_events` | `id` (Int, autoincrement) | `@@unique([userId, eventId])`<br>`@@index([userId])`<br>`@@index([eventId])` | `user` -> `User` (`Cascade`)<br>`event` -> `Event` (`Cascade`) | Индивидуальное скрытие мероприятий из «Афиши» для конкретного пользователя |
 | `UserSavedPost` | `user_saved_posts` | `id` (Int, autoincrement) | `@@unique([userId, postId])`<br>`@@index([userId, createdAt])`<br>`@@index([userId, status])` | `user` -> `User` (`Cascade`)<br>`post` -> `Post` (`Cascade`) | Личные закладки, заметки и карточки контент-плана пользователя |
 | `Channel` | `channels` | `id` (Int, autoincrement) | `@unique username`<br>`@unique tgId` | Связи 1:N со всеми дочерними сущностями (`onDelete: Cascade`), включая `userChannels`, `postEngagementHours`, `adPlacementsTarget` и `adPlacementsDonor` | Telegram-каналы и группы, отслеживаемые системой, флаги и метаданные |
-| `Snapshot` | `snapshots` | `id` (Int, autoincrement) | `@@index([channelId, collectedAt])` | `channel` -> `Channel` (`Cascade`) | Временные снимки численности аудитории (подписчиков) канала |
+| `Snapshot` | `snapshots` | `id` (Int, autoincrement) | `@@index([channelId, collectedAt])` | `channel` -> `Channel` (`Cascade`) | Временные снимки численности аудитории (подписчиков) канала; хранение 90 дней с сохранением последнего снимка каждого канала |
 | `Post` | `posts` | `id` (Int, autoincrement) | `@@unique([channelId, messageId])`<br>`@@index([channelId, groupedId])`<br>`@@index([channelId, publishedAt])`<br>`@@index([channelId, contentType])`<br>`@@index([eventsScannedAt, publishedAt])`<br>`@@index([text], type: Gin)` | `channel` -> `Channel` (`Cascade`)<br>Дочерние: `mentions`, `snapshots`, `viewSnapshots`, `engagementHours`, `eventMentions`, `image`, `alertRulePostFires`, `savedByUsers` (`Cascade`), `adPlacements` (`SetNull`) | Собранные публикации Telegram: просмотры, реакции, репосты, удаления и текст |
-| `PostImage` | `post_images` | `postId` (Int) | Нет | `post` -> `Post` (`Cascade`) | Одно ограниченное по размеру изображение публикации |
+| `PostImage` | `post_images` | `postId` (Int) | Нет | `post` -> `Post` (`Cascade`) | Компактное превью публикации (фото до 150 КБ с резервом до 1 МБ, документ до 250 КБ); хранение 90 дней |
 | `PostSnapshot` | `post_snapshots` | `id` (Int, autoincrement) | `@@index([postId, collectedAt])` | `post` -> `Post` (`Cascade`) | Снимки просмотров первых 72 часов для LTV; удаляются после 30 дней хранения |
 | `PostEngagementHour` | `post_engagement_hours` | `id` (Int, autoincrement) | `@@unique([postId, hourStart])`<br>`@@index([channelId, hourStart])`<br>`@@index([hourStart])` | `channel` -> `Channel` (`Cascade`)<br>`post` -> `Post` (`Cascade`) | Положительные изменения реакций и пересылок, замеченные worker в UTC-часе; хранение 7 дней |
 | `PostViewSnapshot` | `post_view_snapshots` | `id` (Int, autoincrement) | `@@unique([postId, hoursAfterPost])`<br>`@@index([postId])` | `post` -> `Post` (`Cascade`) | Контрольные точки просмотров рекламных постов (1, 12, 24, 48 часов) для оценки рекламного охвата |
 | `AdPlacement` | `ad_placements` | `id` (Int, autoincrement) | `@@index([userId, targetChannelId])`<br>`@@index([userId, donorChannelId])`<br>`@@index([targetChannelId])`<br>`@@index([donorChannelId])`<br>`@@index([postId])` | `user` -> `User?` (`Cascade`)<br>`targetChannel` / `donorChannel` -> `Channel` (`Cascade`)<br>`post` -> `Post?` (`SetNull`) | Зафиксированные пользователем рекламные сделки: бюджет, формат (`1/24`, `2/48`), статус, `inviteLink` и фактические вступления |
 | `Mention` | `mentions` | `id` (Int, autoincrement) | `@@index([sourcePostId])`<br>`@@index([sourceChannelId])`<br>`@@index([targetUsername])`<br>`@@index([targetTgId, createdAt])` | `sourcePost` -> `Post` (`Cascade`)<br>`sourceChannel` -> `Channel` (`Cascade`) | Упоминания и репосты других каналов, найденные в собранных постах (без FK на целевой канал) |
-| `SyncJob` | `sync_jobs` | `id` (Int, autoincrement) | – | Нет внешних связей | История и аудит запусков циклов сбора данных: статус `SyncStatus`, счётчики, длительность |
+| `SyncJob` | `sync_jobs` | `id` (Int, autoincrement) | - | Нет внешних связей | История и аудит запусков циклов сбора данных: статус `SyncStatus`, счётчики, длительность; завершённые хранятся 90 дней |
 | `ChannelMetricDaily` | `channel_metrics_daily` | `id` (Int, autoincrement) | `@@unique([channelId, date])`<br>`@@index([date])` | `channel` -> `Channel` (`Cascade`) | Материализованные суточные агрегаты метрик канала (UTC) для быстрых аналитических выборок |
 | `AudienceDemographics` | `audience_demographics` | `id` (Int, autoincrement) | `@@index([channelId, capturedAt])` | `channel` -> `Channel` (`Cascade`) | Снимки языкового и географического распределения аудитории канала |
 | `AiReport` | `ai_reports` | `id` (Int, autoincrement) | `@@index([userId, createdAt])`<br>`@@index([channelId, createdAt])` | `user` -> `User?` (`Cascade`)<br>`channel` -> `Channel?` (`SetNull`) | Сохранённые аналитические отчёты, сгенерированные LLM через OpenRouter |
@@ -223,7 +223,7 @@ erDiagram
 | `AlertRule` | `alert_rules` | `id` (Int, autoincrement) | `@@index([userId])`<br>`@@index([channelId])` | `user` -> `User?` (`Cascade`)<br>`channel` -> `Channel?` (`Cascade`) | Правила мониторинга и алертинга по метрикам канала, ключевым словам и виральным постам |
 | `AlertRuleFire` | `alert_rule_fires` | `id` (Int, autoincrement) | `@@unique([ruleId, channelId])`<br>`@@index([channelId])` | `rule` -> `AlertRule` (`Cascade`)<br>`channel` -> `Channel` (`Cascade`) | Состояние cooldown для пары «правило и канал» |
 | `AlertRulePostFire` | `alert_rule_post_fires` | `id` (Int, autoincrement) | `@@unique([ruleId, postId])`<br>`@@index([postId])` | `rule` -> `AlertRule` (`Cascade`)<br>`post` -> `Post` (`Cascade`) | Фиксация отправленных уведомлений по ключевым словам и виральным постам для пары «правило и пост» |
-| `FraudSignal` | `fraud_signals` | `id` (Int, autoincrement) | `@@index([channelId, detectedAt])` | `channel` -> `Channel` (`Cascade`) | Зафиксированные 6 эвристиками факты подозрительной активности (накрутка подписчиков, реакций, просмотров, ночной бот-трафик) |
+| `FraudSignal` | `fraud_signals` | `id` (Int, autoincrement) | `@@index([channelId, detectedAt])` | `channel` -> `Channel` (`Cascade`) | Зафиксированные 6 эвристиками факты подозрительной активности (накрутка подписчиков, реакций, просмотров, ночной бот-трафик); хранение 90 дней |
 
 ---
 
@@ -358,6 +358,7 @@ erDiagram
   - `@@index([channelId, collectedAt])`
 - **Связи:**
   - `channel`: `Channel` (`fields: [channelId], references: [id], onDelete: Cascade`)
+- **Ротация:** после штатного завершения `runCollectCycle` воркер удаляет снимки старше 90 дней партиями по 1000 (до 10 партий за цикл), обязательно сохраняя самый свежий снимок каждого `channelId` (в том числе у давно неактивных каналов).
 
 ---
 
@@ -407,7 +408,7 @@ erDiagram
 ---
 
 ### 3a. `PostImage` (`post_images`)
-Одно изображение поста, сохранённое при сборе отдельного фото или изображения-документа Telegram. Размер загружаемого файла ограничен 1 МБ; байты не включаются в ответы со списком событий.
+Одно компактное превью поста, сохранённое при сборе отдельного фото или изображения-документа Telegram. Для фото выбирается наибольший вариант не крупнее 150 КБ; если все варианты крупнее 150 КБ, но есть допустимые до 1 МБ, берётся наименьший из них. Для изображений-документов (`image/jpeg`, `image/png`, `image/webp`) лимит составляет 250 КБ. Байты не включаются в ответы со списком событий.
 
 | Поле | Тип Prisma | SQL колонка | Nullable | По умолчанию | Описание |
 |---|---|---|---|---|---|
@@ -416,7 +417,7 @@ erDiagram
 | `data` | `Bytes` | `data` | Нет | Нет | Байты изображения |
 | `createdAt` | `DateTime` | `created_at` | Нет | `now()` | Время сохранения |
 
-Удаление поста каскадно удаляет его изображение. Миграция: `20261016000000_add_post_images`.
+Удаление поста каскадно удаляет его изображение. После штатного цикла сбора воркер удаляет превью постов с `publishedAt` старше 90 дней партиями по 1000 (до 10 партий за цикл) и не скачивает повторно изображения для публикаций старше 90 дней. Миграция: `20261016000000_add_post_images`.
 
 ---
 
@@ -588,6 +589,8 @@ erDiagram
 | `durationMs` | `Int` | `durationMs` | Да | – | Длительность выполнения цикла в миллисекундах |
 | `errorSummary` | `String` | `errorSummary` | Да | – | Краткая сводка возникших ошибок |
 | `createdAt` | `DateTime` | `createdAt` | Нет | `now()` | Время создания записи |
+
+После штатного цикла сбора воркер удаляет завершённые записи (`status != RUNNING`) с `startedAt` старше 90 дней партиями по 1000 (до 10 партий за цикл).
 
 ---
 
@@ -783,7 +786,7 @@ erDiagram
 - **Связи:**
   - `channel`: `Channel` (`fields: [channelId], references: [id], onDelete: Cascade`)
 
-Worker сохраняет не более одного актуального сигнала каждого типа на канал за UTC-сутки. Если проверка перестала срабатывать, записи этого типа за последние 30 дней удаляются. Это политика записи и очистки, отдельного уникального ограничения в схеме нет.
+Worker сохраняет не более одного актуального сигнала каждого типа на канал за UTC-сутки. Если проверка перестала срабатывать, записи этого типа за последние 30 дней удаляются. Это политика записи и очистки, отдельного уникального ограничения в схеме нет. Кроме того, после штатного цикла сбора воркер удаляет записи старше 90 дней партиями по 1000 (до 10 партий за цикл).
 
 ---
 

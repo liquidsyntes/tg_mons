@@ -2,9 +2,11 @@
 
 Снимок от 2026-12-25.
 
-Ветка `main`. Базовая ревизия старта `c945abb`.
+Ветка `main`. Базовая ревизия старта `b4fd796`.
 
 ## Реализовано
+
+- [Превью PostImage и ротация таблиц старше 90 дней #152](https://github.com/liquidsyntes/tg_mons/issues/152). Для фото в `savePostImage` выбирается наибольший вариант не крупнее 150 КБ (с резервом до 1 МБ), для изображений-документов лимит снижен до 250 КБ; сообщения старше 90 дней пропускаются при обновлении превью. После штатного `runCollectCycle` независимые пакетные очистители удаляют `PostImage`, `Snapshot` (с сохранением последнего снимка каждого канала), `FraudSignal` и завершённые `SyncJob` старше 90 дней. См. [базу данных](database.md) и [архитектуру](architecture.md). Миграции и новые зависимости не требуются.
 
 - [Доступ к PostgreSQL в Compose #151](https://github.com/liquidsyntes/tg_mons/issues/151). Базовый и dev Compose публикуют БД только на `127.0.0.1:5432`. PostgreSQL, web и worker используют общий `POSTGRES_PASSWORD`. В production пароль обязателен, порт остаётся внутри сети Compose. См. [подключение к PostgreSQL](deployment.md#подключение-к-postgresql). Миграции и новые зависимости не требуются.
 - [Шифрование ключа OpenRouter #150](https://github.com/liquidsyntes/tg_mons/issues/150). Web шифрует ключ перед записью в PostgreSQL с помощью AES-256-GCM. Прежнее открытое значение остаётся доступным и шифруется при следующем сохранении настроек. См. [контракт API](api-reference.md#настройки) и [порядок обновления и смены секрета](deployment.md#ai-и-настройки). Миграции и новые зависимости не требуются.
@@ -24,6 +26,9 @@
 
 ## Выполненные проверки
 
+- #152. Прошли профильные и все тесты воркера (`npx vitest run src/worker/__tests__/`: 28/28 файлов, 220 passed, 1 integration skipped), `npx tsc --noEmit`, `npx eslint src`, полный `npm test -- --maxWorkers=2` (227 passed, 6 skipped; 1674 passed, 18 skipped) и `npm run build`.
+- Перезапущен локальный dev `tgmon-worker` (`docker compose -f docker-compose.yml -f docker-compose.dev.yml restart worker`), внутренний `/health` вернул HTTP 200. Проверены `/api/health?scope=web` и `/api/health` (HTTP 200). UI не менялся.
+
 - #151. Добавлен регрессионный тест `src/__tests__/docker-compose-config.test.ts` (4 теста) для защиты инвариантов Compose в CI. Проверены базовый, dev и prod Compose с пустым, отсутствующим и заданным `POSTGRES_PASSWORD`, адрес порта `127.0.0.1:5432` и оба `DATABASE_URL`. Прошли профильные тесты (4 + 12 health), `npx tsc --noEmit`, `npx eslint src`, `npm run build` и `npx prisma migrate status` (45 миграций, схема актуальна). В полном параллельном `npm test` тест оглавления `/help` превысил 5000 мс при параллельной нагрузке (отдельно прошёл 3/3), остальные 1664 теста прошли, 18 интеграционных пропущены без флагов БД.
 - Применён dev Compose (`up -d`): `tgmon-postgres` healthy на `127.0.0.1:5432`, кластер контейнера совпадает с подключением с хоста по `pg_control_system()`. У `tgmon-worker` (пересоздан, `WORKER_LOCAL_MODE=true`, `WORKER_DISABLE_CRON=false`, `TELEGRAM_BOT_POLLING_ENABLED=false`) HTTP 200 на `/health`, у web HTTP 200 на `/api/health?scope=web` и `/api/health` (`lastSyncStatus: RUNNING`, `channelsSucceeded: 4`, `channelsFailed: 0`). UI не менялся.
 
@@ -42,4 +47,4 @@
 
 ## Следующий конкретный шаг
 
-По #151 дополнительных действий не требуется.
+По #152 дополнительных действий не требуется.

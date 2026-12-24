@@ -26,8 +26,13 @@ import {
   upsertPostWithStatus,
   saveMentions,
   updateChannelTitle,
+  DEFAULT_RETENTION_DAYS,
   cleanupOldPostSnapshots,
   cleanupOldPostEngagementHours,
+  cleanupOldPostImages,
+  cleanupOldSnapshots,
+  cleanupOldFraudSignals,
+  cleanupOldSyncJobs,
 } from './persister';
 import { evaluateAndSaveChannelFraudSignals } from './fraud-evaluator';
 import { detectAd } from '../lib/adDetector';
@@ -411,10 +416,14 @@ export async function collectChannelData(
 
     if (created) postsAdded++;
     if (signal?.aborted) return result(true);
-    try {
-      await savePostImage(client, msg, post.id);
-    } catch {
-      logger.warn('Could not save Telegram post image', { channelId: channel.id, messageId: msg.id });
+    // Avoid re-downloading rotated thumbnails when refreshing older messages on quiet channels.
+    const imagePublishedAt = post.publishedAt instanceof Date ? post.publishedAt : publishedAt;
+    if (imagePublishedAt.getTime() >= startTime - DEFAULT_RETENTION_DAYS * 24 * 60 * 60 * 1000) {
+      try {
+        await savePostImage(client, msg, post.id);
+      } catch {
+        logger.warn('Could not save Telegram post image', { channelId: channel.id, messageId: msg.id });
+      }
     }
   }
 
@@ -576,6 +585,26 @@ export async function runCollectCycle(signal?: AbortSignal): Promise<{
           if (deleted > 0) logger.info('Old hourly engagement removed', { deleted });
         })
         .catch(error => logger.warn('Hourly engagement cleanup failed', undefined, error));
+      await cleanupOldPostImages()
+        .then(deleted => {
+          if (deleted > 0) logger.info('Old post images removed', { deleted });
+        })
+        .catch(error => logger.warn('Post image cleanup failed', undefined, error));
+      await cleanupOldSnapshots()
+        .then(deleted => {
+          if (deleted > 0) logger.info('Old channel snapshots removed', { deleted });
+        })
+        .catch(error => logger.warn('Channel snapshot cleanup failed', undefined, error));
+      await cleanupOldFraudSignals()
+        .then(deleted => {
+          if (deleted > 0) logger.info('Old fraud signals removed', { deleted });
+        })
+        .catch(error => logger.warn('Fraud signal cleanup failed', undefined, error));
+      await cleanupOldSyncJobs()
+        .then(deleted => {
+          if (deleted > 0) logger.info('Old sync jobs removed', { deleted });
+        })
+        .catch(error => logger.warn('Sync job cleanup failed', undefined, error));
     }
     await invalidateWebCacheBestEffort();
 

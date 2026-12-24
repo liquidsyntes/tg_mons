@@ -2,7 +2,9 @@ import { Api, TelegramClient } from 'telegram';
 import { prisma } from '../lib/prisma';
 import { withRateLimitAndRetry, withTimeout } from './fetcher';
 
-const MAX_IMAGE_BYTES = 1_000_000;
+export const MAX_IMAGE_BYTES = 1_000_000;
+export const TARGET_THUMB_BYTES = 150_000;
+export const MAX_DOCUMENT_IMAGE_BYTES = 250_000;
 const IMAGE_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp']);
 
 function photoSizeBytes(size: Api.TypePhotoSize): number | null {
@@ -21,15 +23,18 @@ export async function savePostImage(client: TelegramClient, message: Api.Message
 
   let thumbIndex: number | undefined;
   let contentType = 'image/jpeg';
+  let maxAllowedBytes = MAX_IMAGE_BYTES;
   if (media instanceof Api.MessageMediaPhoto) {
     if (!(media.photo instanceof Api.Photo)) return;
-    const sizes = media.photo.sizes
+    const eligible = media.photo.sizes
       .map(size => ({ size, bytes: photoSizeBytes(size) }))
       .filter((entry): entry is { size: Api.PhotoSize | Api.PhotoSizeProgressive; bytes: number } =>
         (entry.size instanceof Api.PhotoSize || entry.size instanceof Api.PhotoSizeProgressive) &&
-        entry.bytes !== null && entry.bytes > 0 && entry.bytes <= MAX_IMAGE_BYTES)
-      .sort((a, b) => b.bytes - a.bytes);
-    const thumb = sizes[0]?.size;
+        entry.bytes !== null && entry.bytes > 0 && entry.bytes <= MAX_IMAGE_BYTES);
+    const withinTarget = eligible.filter(entry => entry.bytes <= TARGET_THUMB_BYTES);
+    const thumb = (withinTarget.length > 0
+      ? withinTarget.sort((a, b) => b.bytes - a.bytes)[0]
+      : eligible.sort((a, b) => a.bytes - b.bytes)[0])?.size;
     if (!thumb) return;
     // teleproto accepts a numeric index for progressive sizes, but not their object.
     const orderedSizes = [...media.photo.sizes, ...(media.photo.videoSizes ?? [])]
@@ -49,14 +54,15 @@ export async function savePostImage(client: TelegramClient, message: Api.Message
     const document = media.document;
     if (!(document instanceof Api.Document) || !IMAGE_TYPES.has(document.mimeType)) return;
     const documentBytes = Number(document.size.toString());
-    if (!Number.isSafeInteger(documentBytes) || documentBytes <= 0 || documentBytes > MAX_IMAGE_BYTES) return;
+    if (!Number.isSafeInteger(documentBytes) || documentBytes <= 0 || documentBytes > MAX_DOCUMENT_IMAGE_BYTES) return;
     contentType = document.mimeType;
+    maxAllowedBytes = MAX_DOCUMENT_IMAGE_BYTES;
   }
 
   const result = await withRateLimitAndRetry(() =>
     withTimeout(() => client.downloadMedia(message, thumbIndex === undefined ? {} : { thumb: thumbIndex }), 'downloadMedia')
   );
-  if (!Buffer.isBuffer(result) || result.length === 0 || result.length > MAX_IMAGE_BYTES) return;
+  if (!Buffer.isBuffer(result) || result.length === 0 || result.length > maxAllowedBytes) return;
 
   await prisma.postImage.upsert({
     where: { postId },

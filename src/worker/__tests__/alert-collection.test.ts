@@ -33,8 +33,13 @@ vi.mock('../persister', () => ({
   saveMentions: vi.fn(),
   updateChannelTitle: vi.fn(),
   saveFraudSignal: mocks.fraudSave,
+  DEFAULT_RETENTION_DAYS: 90,
   cleanupOldPostSnapshots: mocks.cleanup,
   cleanupOldPostEngagementHours: mocks.cleanup,
+  cleanupOldPostImages: mocks.cleanup,
+  cleanupOldSnapshots: mocks.cleanup,
+  cleanupOldFraudSignals: mocks.cleanup,
+  cleanupOldSyncJobs: mocks.cleanup,
 }));
 vi.mock('@/lib/materialize', () => ({ materializeDailyMetrics: mocks.materialize }));
 vi.mock('@/lib/metrics', () => ({ calculateChannelMetrics: mocks.calculateMetrics }));
