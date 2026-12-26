@@ -56,11 +56,16 @@ describe('PUT /api/channels/[id]/favorite', () => {
     expect(mocks.channelUpdate).not.toHaveBeenCalled();
   });
 
-  it('returns 400 when channel id is invalid', async () => {
-    const response = await PUT(makeRequest('abc'), { params: Promise.resolve({ id: 'abc' }) });
-    expect(response.status).toBe(400);
-    expect(await response.json()).toEqual({ error: 'Invalid ID' });
-  });
+  it.each(['abc', '0', '-1', '12abc', '9999999999999'])(
+    'returns 400 when channel id is invalid (%s)',
+    async (badId) => {
+      const response = await PUT(makeRequest(badId), { params: Promise.resolve({ id: badId }) });
+      expect(response.status).toBe(400);
+      expect(await response.json()).toEqual({ error: 'Некорректный ID канала' });
+      expect(mocks.userChannelUpdate).not.toHaveBeenCalled();
+      expect(mocks.channelUpdate).not.toHaveBeenCalled();
+    },
+  );
 
   it('updates userChannel favorite flag and invalidates metrics cache for user session', async () => {
     mocks.userChannelUpdate.mockResolvedValue({ isFavorite: false });
@@ -90,12 +95,14 @@ describe('PUT /api/channels/[id]/favorite', () => {
     expect(mocks.invalidate).toHaveBeenCalledTimes(1);
   });
 
-  it('returns 500 when database update throws', async () => {
-    mocks.userChannelUpdate.mockRejectedValue(new Error('DB write error'));
+  it('returns 500 without leaking error message when database update throws', async () => {
+    mocks.userChannelUpdate.mockRejectedValue(new Error('SELECT * FROM secret_table -- internal schema detail'));
 
     const response = await PUT(makeRequest('7'), { params: Promise.resolve({ id: '7' }) });
     expect(response.status).toBe(500);
-    expect(await response.json()).toEqual({ error: 'DB write error' });
+    const body = await response.json();
+    expect(body).toEqual({ error: 'Ошибка обновления избранного' });
+    expect(JSON.stringify(body)).not.toContain('SELECT');
     expect(mocks.loggerError).toHaveBeenCalledTimes(1);
   });
 });

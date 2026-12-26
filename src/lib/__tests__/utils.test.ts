@@ -1,5 +1,15 @@
 import { describe, it, expect } from 'vitest';
-import { formatNumber, formatPercent, formatLocalePercent, formatDelta, serializeBigInt, formatRelativeTime } from '@/lib/utils';
+import {
+  formatNumber,
+  formatPercent,
+  formatLocalePercent,
+  formatDelta,
+  serializeBigInt,
+  formatRelativeTime,
+  parsePositiveIntId,
+} from '@/lib/utils';
+import { parsePositiveIntId as draftParsePositiveIntId } from '@/lib/post-drafts';
+import { parsePositiveNicheId } from '@/lib/user-niches';
 
 describe('formatNumber', () => {
   it('formats positive numbers with ru-RU locale', () => {
@@ -129,5 +139,49 @@ describe('formatRelativeTime', () => {
   it('returns hours for older', () => {
     const threeHoursAgo = new Date(Date.now() - 3 * 3600000).toISOString();
     expect(formatRelativeTime(threeHoursAgo)).toBe('3 ч назад');
+  });
+});
+
+describe('parsePositiveIntId', () => {
+  it.each([
+    [1, 1],
+    ['1', 1],
+    ['  42  ', 42],
+    [2_147_483_647, 2_147_483_647],
+    ['2147483647', 2_147_483_647],
+  ])('parses valid positive INT4 value %j as %i', (input, expected) => {
+    expect(parsePositiveIntId(input)).toBe(expected);
+  });
+
+  it.each([
+    0,
+    '0',
+    -1,
+    '-1',
+    '12abc',
+    '01',
+    '1.5',
+    1.5,
+    2_147_483_648,
+    '2147483648',
+    '9999999999999',
+    '',
+    '   ',
+    NaN,
+    Infinity,
+    -Infinity,
+    null,
+    undefined,
+    {},
+    [],
+  ])('rejects invalid value %j', (input) => {
+    expect(parsePositiveIntId(input)).toBeNull();
+  });
+
+  it('is shared by post-drafts and user-niches helpers', () => {
+    expect(draftParsePositiveIntId).toBe(parsePositiveIntId);
+    for (const sample of [1, '42', ' 7 ', 0, '-1', '12abc', '9999999999999', 2_147_483_647, 2_147_483_648]) {
+      expect(parsePositiveNicheId(sample)).toBe(parsePositiveIntId(sample));
+    }
   });
 });

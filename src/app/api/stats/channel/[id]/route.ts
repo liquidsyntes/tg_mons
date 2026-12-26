@@ -5,6 +5,7 @@ import { metricsCache } from '@/lib/cache';
 import { verifyBearerToken } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
 import { resolveRequestNiche } from '@/lib/user-niches';
+import { parsePositiveIntId } from '@/lib/utils';
 
 interface RouteContext {
   params: Promise<{ id: string }>;
@@ -18,8 +19,8 @@ export async function GET(req: NextRequest, context: RouteContext) {
     if (!auth.authorized) return auth.response;
 
     const { id } = await context.params;
-    const channelId = parseInt(id, 10);
-    if (isNaN(channelId)) {
+    const channelId = parsePositiveIntId(id);
+    if (channelId === null) {
       return NextResponse.json({ error: 'Некорректный ID канала' }, { status: 400 });
     }
 
@@ -91,7 +92,6 @@ export async function GET(req: NextRequest, context: RouteContext) {
     return NextResponse.json(detailStats);
   } catch (error: unknown) {
     logger.error('GET /api/stats/channel/[id] error:', undefined, error);
-    const message = error instanceof Error && error.message ? error.message : 'Internal Server Error';
-    return NextResponse.json({ error: message }, { status: 500 });
+    return NextResponse.json({ error: 'Внутренняя ошибка сервера' }, { status: 500 });
   }
 }

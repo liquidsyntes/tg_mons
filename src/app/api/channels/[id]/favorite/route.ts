@@ -4,6 +4,7 @@ import { prisma } from '@/lib/prisma';
 import { verifyBearerToken } from '@/lib/auth';
 import { metricsCache } from '@/lib/cache';
 import { resolveRequestNiche } from '@/lib/user-niches';
+import { parsePositiveIntId } from '@/lib/utils';
 
 export async function PUT(
   req: NextRequest,
@@ -13,9 +14,9 @@ export async function PUT(
     const authCheck = await verifyBearerToken(req);
     if (!authCheck.authorized) return authCheck.response;
     const { id } = await params;
-    const channelId = parseInt(id, 10);
-    if (isNaN(channelId)) {
-      return NextResponse.json({ error: 'Invalid ID' }, { status: 400 });
+    const channelId = parsePositiveIntId(id);
+    if (channelId === null) {
+      return NextResponse.json({ error: 'Некорректный ID канала' }, { status: 400 });
     }
 
     const body = await req.json();
@@ -44,7 +45,7 @@ export async function PUT(
   } catch (error: unknown) {
     logger.error('Failed to update favorite status:', undefined, error);
     return NextResponse.json(
-      { error: error instanceof Error && error.message ? error.message : 'Ошибка обновления избранного' },
+      { error: 'Ошибка обновления избранного' },
       { status: 500 }
     );
   }

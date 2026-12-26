@@ -6,6 +6,7 @@ const mocks = vi.hoisted(() => ({
   userChannelsFindMany: vi.fn(),
   verifyBearerToken: vi.fn(),
   resolveRequestNiche: vi.fn(),
+  loggerError: vi.fn(),
 }));
 
 vi.mock('@/lib/prisma', () => ({
@@ -16,7 +17,7 @@ vi.mock('@/lib/prisma', () => ({
 }));
 vi.mock('@/lib/auth', () => ({ verifyBearerToken: mocks.verifyBearerToken }));
 vi.mock('@/lib/user-niches', () => ({ resolveRequestNiche: mocks.resolveRequestNiche }));
-vi.mock('@/lib/logger', () => ({ logger: { error: vi.fn() } }));
+vi.mock('@/lib/logger', () => ({ logger: { error: mocks.loggerError } }));
 
 import { GET } from '../route';
 
@@ -135,5 +136,15 @@ describe('GET /api/events', () => {
 
     expect(await (await GET(req())).json()).toEqual({ events: [] });
     expect(mocks.findEvents).not.toHaveBeenCalled();
+  });
+
+  it('returns safe 500 message without leaking error details', async () => {
+    mocks.findEvents.mockRejectedValueOnce(new Error('SELECT * FROM secret_table -- internal schema detail'));
+    const res = await GET(req());
+    expect(res.status).toBe(500);
+    const body = await res.json();
+    expect(body).toEqual({ error: 'Внутренняя ошибка сервера' });
+    expect(JSON.stringify(body)).not.toContain('SELECT');
+    expect(mocks.loggerError).toHaveBeenCalledTimes(1);
   });
 });

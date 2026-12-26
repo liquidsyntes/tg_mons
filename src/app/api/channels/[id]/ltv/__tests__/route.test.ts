@@ -25,13 +25,17 @@ describe('GET /api/channels/[id]/ltv', () => {
     mocks.snapshotFindMany.mockResolvedValue([]);
   });
 
-  it('returns 400 when channel id is invalid or zero', async () => {
-    const res = await GET(new Request('http://localhost/api/channels/bad/ltv'), {
-      params: Promise.resolve({ id: 'bad' }),
-    });
-    expect(res.status).toBe(400);
-    expect(await res.json()).toEqual({ error: 'invalid id' });
-  });
+  it.each(['bad', '0', '-1', '12abc', '9999999999999'])(
+    'returns 400 when channel id is invalid (%s)',
+    async (badId) => {
+      const res = await GET(new Request(`http://localhost/api/channels/${badId}/ltv`), {
+        params: Promise.resolve({ id: badId }),
+      });
+      expect(res.status).toBe(400);
+      expect(await res.json()).toEqual({ error: 'Некорректный ID канала' });
+      expect(mocks.postFindMany).not.toHaveBeenCalled();
+    },
+  );
 
   it('returns empty ltv array when channel has no recent posts', async () => {
     const res = await GET(new Request('http://localhost/api/channels/5/ltv'), {
@@ -78,14 +82,16 @@ describe('GET /api/channels/[id]/ltv', () => {
     expect(body.ltv[71]).toEqual({ hour: 72, percent: 70 });
   });
 
-  it('returns 500 when database query fails', async () => {
-    mocks.postFindMany.mockRejectedValue(new Error('ltv failure'));
+  it('returns 500 without leaking error message when database query fails', async () => {
+    mocks.postFindMany.mockRejectedValue(new Error('SELECT * FROM secret_table -- internal schema detail'));
 
     const res = await GET(new Request('http://localhost/api/channels/5/ltv'), {
       params: Promise.resolve({ id: '5' }),
     });
     expect(res.status).toBe(500);
-    expect(await res.json()).toEqual({ error: 'ltv failure' });
+    const body = await res.json();
+    expect(body).toEqual({ error: 'Внутренняя ошибка сервера' });
+    expect(JSON.stringify(body)).not.toContain('SELECT');
     expect(mocks.loggerError).toHaveBeenCalledTimes(1);
   });
 });

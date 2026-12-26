@@ -54,6 +54,21 @@ export function serializeBigInt<T>(obj: T): T {
   );
 }
 
+const MAX_POSTGRES_INT4 = 2_147_483_647;
+
+export function parsePositiveIntId(raw: unknown): number | null {
+  if (typeof raw === 'number') {
+    return Number.isSafeInteger(raw) && raw > 0 && raw <= MAX_POSTGRES_INT4 ? raw : null;
+  }
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    if (!/^[1-9]\d*$/.test(trimmed)) return null;
+    const parsed = Number(trimmed);
+    return Number.isSafeInteger(parsed) && parsed > 0 && parsed <= MAX_POSTGRES_INT4 ? parsed : null;
+  }
+  return null;
+}
+
 export function formatRelativeTime(dateString: string | null | undefined): string {
   if (!dateString) return 'Никогда';
   const date = new Date(dateString);

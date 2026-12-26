@@ -1,6 +1,7 @@
 import type { UserNiche } from '@prisma/client';
 import { prisma } from './prisma';
 import { metricsCache } from './cache';
+import { parsePositiveIntId } from './utils';
 import type { NicheColor, UserNicheMyChannelSummary, UserNicheSummary } from './types';
 
 export const ACTIVE_NICHE_COOKIE_NAME = 'tgmon_niche';
@@ -25,16 +26,7 @@ export function normalizeNicheColor(raw: unknown): NicheColor {
 }
 
 export function parsePositiveNicheId(raw: unknown): number | null {
-  if (typeof raw === 'number') {
-    return Number.isSafeInteger(raw) && raw > 0 && raw <= 2_147_483_647 ? raw : null;
-  }
-  if (typeof raw === 'string') {
-    const trimmed = raw.trim();
-    if (!/^[1-9]\d*$/.test(trimmed)) return null;
-    const parsed = Number(trimmed);
-    return Number.isSafeInteger(parsed) && parsed > 0 && parsed <= 2_147_483_647 ? parsed : null;
-  }
-  return null;
+  return parsePositiveIntId(raw);
 }
 
 export function normalizeNicheName(raw: unknown): string | null {

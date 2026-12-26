@@ -9,6 +9,7 @@ const mocks = vi.hoisted(() => ({
   listUserChannels: vi.fn(),
   channelFindMany: vi.fn(),
   mentionFindMany: vi.fn(),
+  loggerError: vi.fn(),
 }));
 
 vi.mock('@/lib/auth', () => ({
@@ -32,7 +33,7 @@ vi.mock('@/lib/prisma', () => ({
   },
 }));
 vi.mock('@/lib/logger', () => ({
-  logger: { error: vi.fn(), warn: vi.fn(), info: vi.fn() },
+  logger: { error: mocks.loggerError, warn: vi.fn(), info: vi.fn() },
 }));
 
 import { GET } from '../route';
@@ -157,6 +158,28 @@ describe('GET /api/stats/compare & /api/channels/compare', () => {
 
     const singleNoTag = await GET(new NextRequest('http://localhost:4000/api/stats/compare?ids=1'));
     expect(singleNoTag.status).toBe(400);
+
+    for (const query of [
+      'ids=1,0',
+      'ids=1,-1',
+      'ids=1,12abc',
+      'ids=1,9999999999999',
+      'a=12abc&b=2',
+      'a=1&b=9999999999999',
+    ]) {
+      const badRes = await GET(new NextRequest(`http://localhost:4000/api/stats/compare?${query}`));
+      expect(badRes.status).toBe(400);
+    }
+  });
+
+  it('returns safe 500 message without leaking error details', async () => {
+    mocks.getChannelDetailStats.mockRejectedValueOnce(new Error('SELECT * FROM secret_table -- internal schema detail'));
+    const res = await GET(new NextRequest('http://localhost:4000/api/stats/compare?ids=1,2'));
+    expect(res.status).toBe(500);
+    const body = await res.json();
+    expect(body).toEqual({ error: 'Внутренняя ошибка сервера' });
+    expect(JSON.stringify(body)).not.toContain('SELECT');
+    expect(mocks.loggerError).toHaveBeenCalledTimes(1);
   });
 
   it('returns 403 when channel exists in DB but user lacks access, and 404 when missing', async () => {

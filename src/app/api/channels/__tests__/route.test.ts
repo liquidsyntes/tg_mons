@@ -8,6 +8,7 @@ const mocks = vi.hoisted(() => ({
   overview: vi.fn(),
   resolveRequestNiche: vi.fn(),
   invalidate: vi.fn(),
+  loggerError: vi.fn(),
 }));
 vi.mock('@/lib/auth', () => ({ verifyBearerToken: mocks.verify }));
 vi.mock('@/lib/user-niches', () => ({
@@ -21,7 +22,7 @@ vi.mock('@/lib/worker-client', async importOriginal => {
 });
 vi.mock('@/lib/metrics', () => ({ calculateChannelMetrics: mocks.metrics, getOverviewStats: mocks.overview }));
 vi.mock('@/lib/cache', () => ({ metricsCache: { invalidate: mocks.invalidate }, bestTimeCache: { invalidate: mocks.invalidate } }));
-vi.mock('@/lib/logger', () => ({ logger: { error: vi.fn() } }));
+vi.mock('@/lib/logger', () => ({ logger: { error: mocks.loggerError } }));
 import { WorkerRequestError } from '@/lib/worker-client';
 import { GET, POST } from '../route';
 
@@ -63,6 +64,16 @@ describe('GET /api/channels', () => {
     expect(adminRes.status).toBe(200);
     expect(mocks.overview).toHaveBeenCalledWith(null, undefined);
     expect(await adminRes.json()).toEqual([{ id: 1, title: 'Global' }]);
+  });
+
+  it('returns safe 500 message without leaking error details', async () => {
+    mocks.overview.mockRejectedValueOnce(new Error('SELECT * FROM secret_table -- internal schema detail'));
+    const res = await GET(new NextRequest('http://localhost:4000/api/channels'));
+    expect(res.status).toBe(500);
+    const body = await res.json();
+    expect(body).toEqual({ error: 'Внутренняя ошибка сервера' });
+    expect(JSON.stringify(body)).not.toContain('SELECT');
+    expect(mocks.loggerError).toHaveBeenCalledTimes(1);
   });
 });
 

@@ -180,7 +180,7 @@ async function handlePost(request: NextRequest) {
   } catch (error: unknown) {
     if (error instanceof AiOperationError) return NextResponse.json({error:error.message},{status:error.status,headers:error.retryAfter?{'Retry-After':String(error.retryAfter)}:undefined});
     logger.error('Error scanning events:', undefined, error);
-    return NextResponse.json({ error: error instanceof Error ? error.message : 'Не удалось выполнить сканирование' }, { status: 500 });
+    return NextResponse.json({ error: 'Не удалось выполнить сканирование' }, { status: 500 });
   }
 }
 

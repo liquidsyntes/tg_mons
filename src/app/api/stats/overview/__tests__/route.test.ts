@@ -71,12 +71,14 @@ describe('GET /api/stats/overview', () => {
     expect(mocks.cacheSet).toHaveBeenCalledWith('overview', { channels: [{ id: 2 }] });
   });
 
-  it('returns 500 when getOverviewStats throws', async () => {
-    mocks.getOverviewStats.mockRejectedValue(new Error('overview failed'));
+  it('returns 500 without leaking error details when getOverviewStats throws', async () => {
+    mocks.getOverviewStats.mockRejectedValue(new Error('SELECT * FROM secret_table -- internal schema detail'));
 
     const res = await GET(req());
     expect(res.status).toBe(500);
-    expect(await res.json()).toEqual({ error: 'overview failed' });
+    const body = await res.json();
+    expect(body).toEqual({ error: 'Внутренняя ошибка сервера' });
+    expect(JSON.stringify(body)).not.toContain('SELECT');
     expect(mocks.loggerError).toHaveBeenCalledTimes(1);
   });
 });

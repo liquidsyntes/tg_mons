@@ -148,8 +148,13 @@ describe('GET /api/reports/:id/export', () => {
     expect(response.headers.get('Content-Disposition')).not.toMatch(/[\r\n]/);
   });
 
-  it('returns 400 for a malformed id', async () => {
-    expect((await GET(request(), context('missing'))).status).toBe(400);
-    expect(mocks.report).not.toHaveBeenCalled();
-  });
+  it.each(['missing', '0', '-1', '12abc', '9999999999999'])(
+    'returns 400 for a malformed id (%s)',
+    async (badId) => {
+      const response = await GET(request(), context(badId));
+      expect(response.status).toBe(400);
+      expect(await response.text()).toBe('Invalid ID');
+      expect(mocks.report).not.toHaveBeenCalled();
+    },
+  );
 });

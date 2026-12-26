@@ -294,8 +294,12 @@ describe('POST /api/events/scan', () => {
   });
 
   it('keeps selected posts available for retry when extraction fails', async () => {
-    mocks.callOpenRouter.mockRejectedValue(new Error('Provider unavailable'));
-    expect((await POST(request)).status).toBe(500);
+    mocks.callOpenRouter.mockRejectedValue(new Error('SELECT * FROM secret_table -- Provider unavailable'));
+    const res = await POST(request);
+    expect(res.status).toBe(500);
+    const body = await res.json();
+    expect(body).toEqual({ error: 'Не удалось выполнить сканирование' });
+    expect(JSON.stringify(body)).not.toContain('SELECT');
     expect(mocks.markPosts).toHaveBeenCalledWith({
       where: { id: { in: [2] }, eventsScannedAt: null }, data: { eventsScannedAt: expect.any(Date) },
     });
@@ -305,7 +309,9 @@ describe('POST /api/events/scan', () => {
   it('keeps selected posts available when extraction returns an invalid response', async () => {
     mocks.callOpenRouter.mockResolvedValue('{"message":"unexpected response"}');
 
-    expect((await POST(request)).status).toBe(500);
+    const res = await POST(request);
+    expect(res.status).toBe(500);
+    expect(await res.json()).toEqual({ error: 'Не удалось выполнить сканирование' });
     expect(mocks.markPosts).not.toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ id: { in: [1] } }) }));
   });
 

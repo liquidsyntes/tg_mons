@@ -2,9 +2,11 @@
 
 Снимок от 2026-12-26.
 
-Ветка `main`. Базовая ревизия старта `8972160`.
+Ветка `main`. Базовая ревизия старта `9426170`.
 
 ## Реализовано
+
+- [Закрытие утечки error.message в ответах 500 и унификация валидации INT4 ID #155](https://github.com/liquidsyntes/tg_mons/issues/155). В `src/lib/utils.ts` вынесен единый строгий валидатор `parsePositiveIntId` (положительный PostgreSQL `INT4`, `1..2147483647`), переиспользованный в `src/lib/post-drafts.ts` (реэкспорт), `src/lib/user-niches.ts` (`parsePositiveNicheId`) и `src/app/api/stats/compare/route.ts` (удалён локальный `parsePositiveIntegerId`). Маршруты `/api/channels/[id]`, `/api/channels/[id]/favorite`, `/api/channels/[id]/ltv`, `/api/stats/channel/[id]` и `/api/reports/[id]/export` переведены на строгую проверку ID (HTTP `400`). В ответах HTTP `500` перечисленных маршрутов (а также `GET /api/channels`, `GET /api/events`, `POST /api/events/scan`, `GET /api/stats/best-time`, `GET /api/stats/compare`, `GET /api/stats/dashboard`, `GET /api/stats/overview`) сырые `error.message` заменены на статические безопасные сообщения с полным логированием через `logger.error`; контролируемые доменные ошибки (`WorkerRequestError`, `AiOperationError`, `NicheTransferError`) сохранены. См. [справочник API](api-reference.md). Миграции и новые зависимости не требуются.
 
 - [Материализация метрик и антифрод-сигналов после первичного сбора #154](https://github.com/liquidsyntes/tg_mons/issues/154). В `addChannelWithInitialBackfill` (`src/worker/add-channel.ts`) после успешного и непрерванного `collectChannelData` добавлены изолированные вызовы `materializeDailyMetrics(channel.id, 30)` и `evaluateAndSaveChannelFraudSignals(channel)` с проверкой `signal.aborted`, маскированием секретов в логах и без записи ошибок пост-обработки в `Channel.lastError`. См. [архитектуру](architecture.md#4-основной-цикл-сбора-алертинга-и-антифрода) и [карту проекта](project-map.md). Миграции и новые зависимости не требуются.
 
@@ -29,6 +31,9 @@
 - [Исправление зависимостей npm (#139)](https://github.com/liquidsyntes/tg_mons/issues/139). Обновлены уязвимые транзитивные зависимости. Для `@prisma/config` закреплён `effect@3.22.1`. Prisma и клиент остались на 6.19.3. [Применение и проверка](deployment.md#зависимости-и-ci).
 
 ## Выполненные проверки
+
+- #155. Добавлены тесты `parsePositiveIntId` (включая проверку общего использования с `post-drafts.ts` и `user-niches.ts`) в `src/lib/__tests__/utils.test.ts` и проверки невалидных ID (`0`, `-1`, `12abc`, `9999999999999`) и безопасных ответов `500` без утечки `error.message` во всех затронутых `route.test.ts`. Прошли профильные тесты (15/15 файлов, 177 passed), `npx tsc --noEmit`, `npx eslint src`, полный `npm test -- --maxWorkers=2` (228 passed, 6 skipped; 1736 passed, 18 skipped) и `npm run build`.
+- В локальном dev Compose пересборка и перезапуск не требовались (bind mount `C:\TgMon->/app`, `next dev`). Контейнеры `tgmon-postgres` (healthy), `tgmon-web` и `tgmon-worker` работают; в `tgmon-web` подтверждён `parsePositiveIntId` в `/app/src/lib/utils.ts`. Внутренний `/health` worker, `/api/health?scope=web` и `/api/health` вернули HTTP 200 (`lastSyncStatus: COMPLETED`, `channelsSucceeded: 27`, `channelsFailed: 0`). Живые проверки на `http://localhost:4000` для `0`, `-1`, `12abc`, `9999999999999` на `/api/channels/[id]`, `PUT /api/channels/[id]/favorite`, `/api/channels/[id]/ltv`, `/api/stats/channel/[id]`, `/api/reports/[id]/export` и `/api/stats/compare?ids=1,9999999999999` (21/21 запрос) вернули HTTP `400`. UI не менялся.
 
 - #154. Добавлен `src/worker/__tests__/add-channel.test.ts` (7 тестов) и обновлены моки в `src/worker/__tests__/server.test.ts`. Прошли все тесты воркера с недоступным `DATABASE_URL` (`npx vitest run src/worker/__tests__/`: 29/29 passed, 1 integration skipped; 227 passed, 1 skipped), `npx tsc --noEmit`, `npx eslint src`, полный `npm test -- --maxWorkers=2` (228 passed, 6 skipped; 1681 passed, 18 skipped) и `npm run build`.
 - В локальном dev Compose пересборка и перезапуск не требовались (bind mount `C:\TgMon->/app`, `tsx watch`). Контейнеры `tgmon-postgres` (healthy), `tgmon-web` и `tgmon-worker` работают; в `tgmon-worker` подтверждён обновлённый `/app/src/worker/add-channel.ts`, последний цикл сбора завершился `COMPLETED` (`channelsSucceeded: 27`, `channelsFailed: 0`). Внутренний `/health` worker, `/api/health?scope=web` и `/api/health` вернули HTTP 200. UI не менялся.
@@ -57,4 +62,4 @@
 
 ## Следующий конкретный шаг
 
-По #154 дополнительных действий не требуется.
+По #155 дополнительных действий не требуется.

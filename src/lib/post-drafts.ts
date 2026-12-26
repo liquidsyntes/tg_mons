@@ -1,7 +1,10 @@
 import { BRIEF_LIMITS } from './draft-brief';
 import type { Prisma } from '@prisma/client';
 import { prisma } from './prisma';
+import { parsePositiveIntId } from './utils';
 import { normalizeContentPlanStatus } from './metrics/content-plan';
+
+export { parsePositiveIntId };
 import { PERFORMANCE_HOURS, selectPerformanceSample } from './metrics/publication-performance';
 import type { PublicationResult } from './publication-results';
 import type {
@@ -104,17 +107,6 @@ export function postDraftInclude(userId: number, nicheId: number) {
 export type PostDraftRecord = Prisma.PostDraftGetPayload<{
   include: typeof POST_DRAFT_INCLUDE;
 }>;
-
-export function parsePositiveIntId(raw: unknown): number | null {
-  if (typeof raw === 'number') {
-    return Number.isSafeInteger(raw) && raw > 0 && raw <= 2147483647 ? raw : null;
-  }
-  if (typeof raw === 'string' && /^[1-9]\d*$/.test(raw.trim())) {
-    const parsed = Number(raw.trim());
-    return parsePositiveIntId(parsed);
-  }
-  return null;
-}
 
 export function parsePlannedForDate(
   raw: unknown,

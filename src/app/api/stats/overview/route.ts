@@ -44,7 +44,6 @@ export async function GET(req: NextRequest) {
     return NextResponse.json(stats);
   } catch (error: unknown) {
     logger.error('GET /api/stats/overview error:', undefined, error);
-    const message = error instanceof Error && error.message ? error.message : 'Internal Server Error';
-    return NextResponse.json({ error: message }, { status: 500 });
+    return NextResponse.json({ error: 'Внутренняя ошибка сервера' }, { status: 500 });
   }
 }

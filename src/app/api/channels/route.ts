@@ -27,7 +27,7 @@ export async function GET(req: NextRequest) {
   } catch (error: unknown) {
     logger.error('GET /api/channels error:', undefined, error);
     return NextResponse.json(
-      { error: error instanceof Error && error.message ? error.message : 'Internal Server Error' },
+      { error: 'Внутренняя ошибка сервера' },
       { status: 500 }
     );
   }

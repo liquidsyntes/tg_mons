@@ -13,6 +13,7 @@ import { prisma } from '@/lib/prisma';
 import type { ChannelDetailStats } from '@/lib/types';
 import { listUserChannels } from '@/lib/user-channels';
 import { resolveRequestNiche } from '@/lib/user-niches';
+import { parsePositiveIntId } from '@/lib/utils';
 
 const MAX_COMPARE_CHANNELS = 4;
 const MAX_TAG_LENGTH = 30;
@@ -22,13 +23,6 @@ interface ParsedCompareQuery {
   ids: number[];
   benchmarkTag: string | null;
   period: ComparePeriod;
-}
-
-function parsePositiveIntegerId(raw: string): number | null {
-  const trimmed = raw.trim();
-  if (!/^[1-9]\d*$/.test(trimmed)) return null;
-  const parsed = Number(trimmed);
-  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : null;
 }
 
 function parseCompareQuery(searchParams: URLSearchParams): { data?: ParsedCompareQuery; error?: string } {
@@ -49,7 +43,7 @@ function parseCompareQuery(searchParams: URLSearchParams): { data?: ParsedCompar
     }
     const parts = rawIds.split(',');
     for (const part of parts) {
-      const parsed = parsePositiveIntegerId(part);
+      const parsed = parsePositiveIntId(part);
       if (parsed === null) {
         return { error: 'Некорректные ID каналов в параметре ids' };
       }
@@ -59,14 +53,14 @@ function parseCompareQuery(searchParams: URLSearchParams): { data?: ParsedCompar
     const rawA = searchParams.get('a');
     const rawB = searchParams.get('b');
     if (rawA !== null && rawA.trim() !== '') {
-      const parsedA = parsePositiveIntegerId(rawA);
+      const parsedA = parsePositiveIntId(rawA);
       if (parsedA === null) {
         return { error: 'Некорректный ID канала a' };
       }
       ids.push(parsedA);
     }
     if (rawB !== null && rawB.trim() !== '') {
-      const parsedB = parsePositiveIntegerId(rawB);
+      const parsedB = parsePositiveIntId(rawB);
       if (parsedB === null) {
         return { error: 'Некорректный ID канала b' };
       }
@@ -237,7 +231,6 @@ export async function GET(req: NextRequest) {
     });
   } catch (error: unknown) {
     logger.error('GET /api/stats/compare error:', undefined, error);
-    const message = error instanceof Error && error.message ? error.message : 'Internal Server Error';
-    return NextResponse.json({ error: message }, { status: 500 });
+    return NextResponse.json({ error: 'Внутренняя ошибка сервера' }, { status: 500 });
   }
 }

@@ -82,12 +82,16 @@ describe('GET /api/stats/channel/[id]', () => {
     expect(mocks.getChannelDetailStats).toHaveBeenCalledWith(9, '7d', 5, 2, 'Кофейни');
   });
 
-  it('returns 400 for non-numeric channel id', async () => {
-    const req = new NextRequest('http://localhost:4000/api/stats/channel/abc');
-    const res = await GET(req, { params: Promise.resolve({ id: 'abc' }) });
-    expect(res.status).toBe(400);
-    expect(await res.json()).toEqual({ error: 'Некорректный ID канала' });
-  });
+  it.each(['abc', '0', '-1', '12abc', '9999999999999'])(
+    'returns 400 for invalid channel id (%s)',
+    async (badId) => {
+      const req = new NextRequest(`http://localhost:4000/api/stats/channel/${badId}`);
+      const res = await GET(req, { params: Promise.resolve({ id: badId }) });
+      expect(res.status).toBe(400);
+      expect(await res.json()).toEqual({ error: 'Некорректный ID канала' });
+      expect(mocks.getChannelDetailStats).not.toHaveBeenCalled();
+    },
+  );
 
   it('returns cached stats when available in metricsCache', async () => {
     const cached = { channel: { id: 9, title: 'Cached' } };
@@ -146,13 +150,15 @@ describe('GET /api/stats/channel/[id]', () => {
     expect(mocks.getChannelDetailStats).toHaveBeenCalledWith(9, '7d', 5, 7, 'БДСМ');
   });
 
-  it('returns 500 on unexpected errors', async () => {
-    mocks.getChannelDetailStats.mockRejectedValue(new Error('detail boom'));
+  it('returns 500 without leaking error details on unexpected errors', async () => {
+    mocks.getChannelDetailStats.mockRejectedValue(new Error('SELECT * FROM secret_table -- internal schema detail'));
 
     const req = new NextRequest('http://localhost:4000/api/stats/channel/9');
     const res = await GET(req, { params: Promise.resolve({ id: '9' }) });
     expect(res.status).toBe(500);
-    expect(await res.json()).toEqual({ error: 'detail boom' });
+    const body = await res.json();
+    expect(body).toEqual({ error: 'Внутренняя ошибка сервера' });
+    expect(JSON.stringify(body)).not.toContain('SELECT');
     expect(mocks.loggerError).toHaveBeenCalledTimes(1);
   });
 });

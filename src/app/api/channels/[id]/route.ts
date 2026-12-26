@@ -1,4 +1,4 @@
-import { serializeBigInt } from '@/lib/utils';
+import { serializeBigInt, parsePositiveIntId } from '@/lib/utils';
 import { logger } from '@/lib/logger';
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
@@ -20,8 +20,8 @@ export async function GET(req: NextRequest, context: RouteContext) {
     if (!authCheck.authorized) return authCheck.response;
 
     const { id } = await context.params;
-    const channelId = parseInt(id, 10);
-    if (isNaN(channelId)) {
+    const channelId = parsePositiveIntId(id);
+    if (channelId === null) {
       return NextResponse.json({ error: 'Некорректный ID канала' }, { status: 400 });
     }
 
@@ -37,7 +37,7 @@ export async function GET(req: NextRequest, context: RouteContext) {
   } catch (error: unknown) {
     logger.error('GET /api/channels/[id] error:', undefined, error);
     return NextResponse.json(
-      { error: error instanceof Error && error.message ? error.message : 'Internal Server Error' },
+      { error: 'Внутренняя ошибка сервера' },
       { status: 500 }
     );
   }
@@ -48,8 +48,8 @@ export async function PATCH(req: NextRequest, context: RouteContext) {
     const authCheck = await verifyBearerToken(req);
     if (!authCheck.authorized) return authCheck.response;
     const { id } = await context.params;
-    const channelId = parseInt(id, 10);
-    if (isNaN(channelId)) {
+    const channelId = parsePositiveIntId(id);
+    if (channelId === null) {
       return NextResponse.json({ error: 'Некорректный ID канала' }, { status: 400 });
     }
 
@@ -158,7 +158,7 @@ export async function PATCH(req: NextRequest, context: RouteContext) {
   } catch (error: unknown) {
     logger.error('PATCH /api/channels/[id] error:', undefined, error);
     return NextResponse.json(
-      { error: error instanceof Error && error.message ? error.message : 'Ошибка обновления канала' },
+      { error: 'Ошибка обновления канала' },
       { status: 500 }
     );
   }
@@ -169,8 +169,8 @@ export async function DELETE(req: NextRequest, context: RouteContext) {
     const authCheck = await verifyBearerToken(req);
     if (!authCheck.authorized) return authCheck.response;
     const { id } = await context.params;
-    const channelId = parseInt(id, 10);
-    if (isNaN(channelId)) {
+    const channelId = parsePositiveIntId(id);
+    if (channelId === null) {
       return NextResponse.json({ error: 'Некорректный ID канала' }, { status: 400 });
     }
 
@@ -249,7 +249,7 @@ export async function DELETE(req: NextRequest, context: RouteContext) {
   } catch (error: unknown) {
     logger.error('DELETE /api/channels/[id] error:', undefined, error);
     return NextResponse.json(
-      { error: error instanceof Error && error.message ? error.message : 'Ошибка удаления канала' },
+      { error: 'Ошибка удаления канала' },
       { status: 500 }
     );
   }

@@ -15,6 +15,7 @@ const mocks = vi.hoisted(() => ({
   metrics: vi.fn(),
   invalidate: vi.fn(),
   resolveRequestNiche: vi.fn(),
+  loggerError: vi.fn(),
 }));
 
 vi.mock('@/lib/auth', () => ({
@@ -47,7 +48,7 @@ vi.mock('@/lib/cache', () => ({
   bestTimeCache: { invalidate: mocks.invalidate },
 }));
 vi.mock('@/lib/logger', () => ({
-  logger: { error: vi.fn() },
+  logger: { error: mocks.loggerError },
 }));
 
 import { DELETE, GET, PATCH } from '../route';
@@ -202,6 +203,47 @@ describe('PATCH and DELETE /api/channels/[id]', () => {
       data: { isMine: true },
     });
   });
+
+  it.each(['0', '-1', '12abc', '9999999999999'])(
+    'returns 400 for invalid channel id %s on PATCH and DELETE',
+    async (badId) => {
+      const patchRes = await PATCH(makePatchRequest({ isMine: true }), {
+        params: Promise.resolve({ id: badId }),
+      });
+      expect(patchRes.status).toBe(400);
+      expect(await patchRes.json()).toEqual({ error: 'Некорректный ID канала' });
+
+      const deleteRes = await DELETE(
+        new NextRequest(`http://localhost:4000/api/channels/${badId}`, { method: 'DELETE' }),
+        { params: Promise.resolve({ id: badId }) },
+      );
+      expect(deleteRes.status).toBe(400);
+      expect(await deleteRes.json()).toEqual({ error: 'Некорректный ID канала' });
+      expect(mocks.channelFindUnique).not.toHaveBeenCalled();
+    },
+  );
+
+  it('returns safe 500 messages on PATCH and DELETE errors without leaking details', async () => {
+    mocks.channelFindUnique.mockRejectedValueOnce(new Error('SELECT * FROM secret_table -- internal schema detail'));
+    const patchRes = await PATCH(makePatchRequest({ isMine: true }), {
+      params: Promise.resolve({ id: '7' }),
+    });
+    expect(patchRes.status).toBe(500);
+    const patchBody = await patchRes.json();
+    expect(patchBody).toEqual({ error: 'Ошибка обновления канала' });
+    expect(JSON.stringify(patchBody)).not.toContain('SELECT');
+
+    mocks.channelFindUnique.mockRejectedValueOnce(new Error('SELECT * FROM secret_table -- internal schema detail'));
+    const deleteRes = await DELETE(
+      new NextRequest('http://localhost:4000/api/channels/7', { method: 'DELETE' }),
+      { params: Promise.resolve({ id: '7' }) },
+    );
+    expect(deleteRes.status).toBe(500);
+    const deleteBody = await deleteRes.json();
+    expect(deleteBody).toEqual({ error: 'Ошибка удаления канала' });
+    expect(JSON.stringify(deleteBody)).not.toContain('SELECT');
+    expect(mocks.loggerError).toHaveBeenCalledTimes(2);
+  });
 });
 
 describe('GET /api/channels/[id]', () => {
@@ -254,5 +296,29 @@ describe('GET /api/channels/[id]', () => {
     });
     expect(res.status).toBe(200);
     expect(mocks.metrics).toHaveBeenCalledWith(7);
+  });
+
+  it.each(['0', '-1', '12abc', '9999999999999'])(
+    'returns 400 for invalid channel id %s on GET',
+    async (badId) => {
+      const res = await GET(new NextRequest(`http://localhost:4000/api/channels/${badId}`), {
+        params: Promise.resolve({ id: badId }),
+      });
+      expect(res.status).toBe(400);
+      expect(await res.json()).toEqual({ error: 'Некорректный ID канала' });
+      expect(mocks.metrics).not.toHaveBeenCalled();
+    },
+  );
+
+  it('returns safe 500 message on GET error without leaking details', async () => {
+    mocks.metrics.mockRejectedValueOnce(new Error('SELECT * FROM secret_table -- internal schema detail'));
+    const res = await GET(new NextRequest('http://localhost:4000/api/channels/7'), {
+      params: Promise.resolve({ id: '7' }),
+    });
+    expect(res.status).toBe(500);
+    const body = await res.json();
+    expect(body).toEqual({ error: 'Внутренняя ошибка сервера' });
+    expect(JSON.stringify(body)).not.toContain('SELECT');
+    expect(mocks.loggerError).toHaveBeenCalledTimes(1);
   });
 });

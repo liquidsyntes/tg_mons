@@ -71,12 +71,14 @@ describe('GET /api/stats/dashboard', () => {
     expect(mocks.cacheSet).toHaveBeenCalledWith('dashboard', { totalChannels: 18 });
   });
 
-  it('returns 500 when getDashboardStats fails', async () => {
-    mocks.getDashboardStats.mockRejectedValue(new Error('dashboard error'));
+  it('returns 500 without leaking error details when getDashboardStats fails', async () => {
+    mocks.getDashboardStats.mockRejectedValue(new Error('SELECT * FROM secret_table -- internal schema detail'));
 
     const res = await GET(req());
     expect(res.status).toBe(500);
-    expect(await res.json()).toEqual({ error: 'dashboard error' });
+    const body = await res.json();
+    expect(body).toEqual({ error: 'Внутренняя ошибка сервера' });
+    expect(JSON.stringify(body)).not.toContain('SELECT');
     expect(mocks.loggerError).toHaveBeenCalledTimes(1);
   });
 });

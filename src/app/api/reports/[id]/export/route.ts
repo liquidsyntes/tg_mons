@@ -4,6 +4,7 @@ import { prisma } from '@/lib/prisma';
 import { verifyBearerToken } from '@/lib/auth';
 import { AI_REPORT_TITLES, resolveReportChannelSubtitle } from '@/lib/ai-reports';
 import { renderAiReportErrorHtml, renderAiReportHtml } from '@/lib/ai-report-html';
+import { parsePositiveIntId } from '@/lib/utils';
 
 function errorResponse(kind: 'format' | 'render'): NextResponse {
   const headers = new Headers();
@@ -18,8 +19,8 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
     if (!auth.authorized) return auth.response;
 
     const { id } = await params;
-    const reportId = Number(id);
-    if (isNaN(reportId)) return new NextResponse('Invalid ID', { status: 400 });
+    const reportId = parsePositiveIntId(id);
+    if (reportId === null) return new NextResponse('Invalid ID', { status: 400 });
 
     const report = await prisma.aiReport.findUnique({
       where: { id: reportId },

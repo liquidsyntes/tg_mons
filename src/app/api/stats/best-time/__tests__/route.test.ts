@@ -72,12 +72,14 @@ describe('GET /api/stats/best-time', () => {
     expect(mocks.cacheSet).toHaveBeenCalledWith('best-time', { bestHourUtc: 18, slots: [] });
   });
 
-  it('returns 500 when recommendation calculation fails', async () => {
-    mocks.getBestTimeRecommendation.mockRejectedValue(new Error('best-time failure'));
+  it('returns 500 without leaking error details when recommendation calculation fails', async () => {
+    mocks.getBestTimeRecommendation.mockRejectedValue(new Error('SELECT * FROM secret_table -- internal schema detail'));
 
     const res = await GET(req());
     expect(res.status).toBe(500);
-    expect(await res.json()).toEqual({ error: 'best-time failure' });
+    const body = await res.json();
+    expect(body).toEqual({ error: 'Внутренняя ошибка сервера' });
+    expect(JSON.stringify(body)).not.toContain('SELECT');
     expect(mocks.loggerError).toHaveBeenCalledTimes(1);
   });
 });

@@ -1,6 +1,7 @@
 import { logger } from '@/lib/logger';
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
+import { parsePositiveIntId } from '@/lib/utils';
 
 export const dynamic = 'force-dynamic';
 
@@ -10,9 +11,9 @@ export async function GET(
 ) {
   try {
     const { id } = await params;
-    const channelId = parseInt(id, 10);
-    if (!channelId) {
-      return NextResponse.json({ error: 'invalid id' }, { status: 400 });
+    const channelId = parsePositiveIntId(id);
+    if (channelId === null) {
+      return NextResponse.json({ error: 'Некорректный ID канала' }, { status: 400 });
     }
 
     // Get posts from the last 14 days
@@ -95,7 +96,7 @@ export async function GET(
   } catch (error: unknown) {
     logger.error('LTV API error:', undefined, error);
     return NextResponse.json(
-      { error: error instanceof Error && error.message ? error.message : 'Internal Server Error' },
+      { error: 'Внутренняя ошибка сервера' },
       { status: 500 }
     );
   }
