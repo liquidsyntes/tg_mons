@@ -1,10 +1,12 @@
 # Текущее состояние проекта
 
-Снимок от 2026-12-26.
+Снимок от 2026-12-27.
 
-Ветка `main`. Базовая ревизия старта `9426170`.
+Ветка `main`. Базовая ревизия старта `9a43ce1`.
 
 ## Реализовано
+
+- [Перевод 30-дневных графиков getDashboardStats на ChannelMetricDaily в UTC #156](https://github.com/liquidsyntes/tg_mons/issues/156). В `src/lib/dashboard.ts` `getDashboardStats` читает готовый `overview` из `metricsCache` (без перезаписи `overview:*`) и строит `postsTimeline` и `subscribersTimeline` за 30 календарных UTC-дней (`todayUTC - 29д .. todayUTC`) с русскими подписями `dd MMM` (`Intl.DateTimeFormat('ru-RU', { day: '2-digit', month: 'short', timeZone: 'UTC' })`) из одного запроса к `ChannelMetricDaily` (сумма `postsCount` и carry-forward `followers` с учётом последней строки до окна). Fallback на `Post`/`Snapshot` сохранён только для активных каналов без материализованных строк и на случай отсутствия `prisma.channelMetricDaily?.findMany`. Контракт `DashboardStats` и `Dashboard.tsx` не менялись. См. [формулы](analytics-formulas.md#лучшее-время-и-kpi) и [справочник API](api-reference.md#статистика). Миграции и новые зависимости не требуются.
 
 - [Закрытие утечки error.message в ответах 500 и унификация валидации INT4 ID #155](https://github.com/liquidsyntes/tg_mons/issues/155). В `src/lib/utils.ts` вынесен единый строгий валидатор `parsePositiveIntId` (положительный PostgreSQL `INT4`, `1..2147483647`), переиспользованный в `src/lib/post-drafts.ts` (реэкспорт), `src/lib/user-niches.ts` (`parsePositiveNicheId`) и `src/app/api/stats/compare/route.ts` (удалён локальный `parsePositiveIntegerId`). Маршруты `/api/channels/[id]`, `/api/channels/[id]/favorite`, `/api/channels/[id]/ltv`, `/api/stats/channel/[id]` и `/api/reports/[id]/export` переведены на строгую проверку ID (HTTP `400`). В ответах HTTP `500` перечисленных маршрутов (а также `GET /api/channels`, `GET /api/events`, `POST /api/events/scan`, `GET /api/stats/best-time`, `GET /api/stats/compare`, `GET /api/stats/dashboard`, `GET /api/stats/overview`) сырые `error.message` заменены на статические безопасные сообщения с полным логированием через `logger.error`; контролируемые доменные ошибки (`WorkerRequestError`, `AiOperationError`, `NicheTransferError`) сохранены. См. [справочник API](api-reference.md). Миграции и новые зависимости не требуются.
 
@@ -31,6 +33,9 @@
 - [Исправление зависимостей npm (#139)](https://github.com/liquidsyntes/tg_mons/issues/139). Обновлены уязвимые транзитивные зависимости. Для `@prisma/config` закреплён `effect@3.22.1`. Prisma и клиент остались на 6.19.3. [Применение и проверка](deployment.md#зависимости-и-ci).
 
 ## Выполненные проверки
+
+- #156. Обновлены `src/lib/__tests__/dashboard.test.ts` (12 тестов: добавлены проверки одного запроса к `ChannelMetricDaily`, русских UTC-подписей в поздний UTC-вечер, carry-forward подписчиков при пропусках и baseline до окна, частичного fallback и отсутствия `channelMetricDaily`, переиспользования `metricsCache` для `overview:*` и пустого списка активных каналов) и `src/app/api/stats/dashboard/__tests__/route.test.ts` (5 тестов: добавлена проверка sentinel-ключа `dashboard:3:-1`). Прошли профильные тесты (2/2 файлов, 17 passed), `npx tsc --noEmit`, `npx eslint src`, полный `npm test -- --maxWorkers=2` (228 passed, 6 skipped; 1743 passed, 18 skipped) и `npm run build` (`prisma generate && next build`).
+- В локальном dev Compose пересборка и перезапуск не требовались (bind mount `.:/app`, `next dev`). Контейнеры `tgmon-postgres` (healthy), `tgmon-web` и `tgmon-worker` работают; в `tgmon-web` подтверждён `utcShortDateFormatter` в `/app/src/lib/dashboard.ts`. Внутренний `/health` worker, `/api/health?scope=web` и `/api/health` вернули HTTP 200 (`lastSyncStatus: COMPLETED`, `channelsSucceeded: 27`, `channelsFailed: 0`). После `POST /api/internal/invalidate-cache` (HTTP 200) живой `GET http://localhost:4000/api/stats/dashboard` с сервисным Bearer вернул HTTP 200, `postsTimeline.length = 30`, `subscribersTimeline.length = 30`, диапазон `27 нояб.` - `26 дек.` (UTC), `ALL_RU_FORMAT = true`, `HAS_ENGLISH_MONTH = false`, `totalChannels = 27`. В браузере `http://localhost:4000/` штатно перенаправил на `/login` без ошибок в консоли; аутентифицированный UI графиков в браузере без cookie не открывался.
 
 - #155. Добавлены тесты `parsePositiveIntId` (включая проверку общего использования с `post-drafts.ts` и `user-niches.ts`) в `src/lib/__tests__/utils.test.ts` и проверки невалидных ID (`0`, `-1`, `12abc`, `9999999999999`) и безопасных ответов `500` без утечки `error.message` во всех затронутых `route.test.ts`. Прошли профильные тесты (15/15 файлов, 177 passed), `npx tsc --noEmit`, `npx eslint src`, полный `npm test -- --maxWorkers=2` (228 passed, 6 skipped; 1736 passed, 18 skipped) и `npm run build`.
 - В локальном dev Compose пересборка и перезапуск не требовались (bind mount `C:\TgMon->/app`, `next dev`). Контейнеры `tgmon-postgres` (healthy), `tgmon-web` и `tgmon-worker` работают; в `tgmon-web` подтверждён `parsePositiveIntId` в `/app/src/lib/utils.ts`. Внутренний `/health` worker, `/api/health?scope=web` и `/api/health` вернули HTTP 200 (`lastSyncStatus: COMPLETED`, `channelsSucceeded: 27`, `channelsFailed: 0`). Живые проверки на `http://localhost:4000` для `0`, `-1`, `12abc`, `9999999999999` на `/api/channels/[id]`, `PUT /api/channels/[id]/favorite`, `/api/channels/[id]/ltv`, `/api/stats/channel/[id]`, `/api/reports/[id]/export` и `/api/stats/compare?ids=1,9999999999999` (21/21 запрос) вернули HTTP `400`. UI не менялся.
@@ -62,4 +67,4 @@
 
 ## Следующий конкретный шаг
 
-По #155 дополнительных действий не требуется.
+По #156 дополнительных действий не требуется.

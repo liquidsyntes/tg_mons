@@ -71,6 +71,16 @@ describe('GET /api/stats/dashboard', () => {
     expect(mocks.cacheSet).toHaveBeenCalledWith('dashboard', { totalChannels: 18 });
   });
 
+  it('uses sentinel cache key -1 when user has no active niche', async () => {
+    mocks.resolveRequestNiche.mockResolvedValue({ userId: 3, nicheId: null, niche: null });
+
+    const res = await GET(req());
+    expect(res.status).toBe(200);
+    expect(mocks.cacheGet).toHaveBeenCalledWith('dashboard:3:-1');
+    expect(mocks.getDashboardStats).toHaveBeenCalledWith(3, -1);
+    expect(mocks.cacheSet).toHaveBeenCalledWith('dashboard:3:-1', { totalChannels: 4 });
+  });
+
   it('returns 500 without leaking error details when getDashboardStats fails', async () => {
     mocks.getDashboardStats.mockRejectedValue(new Error('SELECT * FROM secret_table -- internal schema detail'));
 
