@@ -1,10 +1,12 @@
 # Текущее состояние проекта
 
-Снимок от 2026-12-25.
+Снимок от 2026-12-26.
 
-Ветка `main`. Базовая ревизия старта `ffadc49`.
+Ветка `main`. Базовая ревизия старта `8972160`.
 
 ## Реализовано
+
+- [Материализация метрик и антифрод-сигналов после первичного сбора #154](https://github.com/liquidsyntes/tg_mons/issues/154). В `addChannelWithInitialBackfill` (`src/worker/add-channel.ts`) после успешного и непрерванного `collectChannelData` добавлены изолированные вызовы `materializeDailyMetrics(channel.id, 30)` и `evaluateAndSaveChannelFraudSignals(channel)` с проверкой `signal.aborted`, маскированием секретов в логах и без записи ошибок пост-обработки в `Channel.lastError`. См. [архитектуру](architecture.md#4-основной-цикл-сбора-алертинга-и-антифрода) и [карту проекта](project-map.md). Миграции и новые зависимости не требуются.
 
 - [Очистка репозитория от временных изображений #153](https://github.com/liquidsyntes/tg_mons/issues/153). Из индекса Git удалены временный скриншот `tmp/ux-audit-2026-09-17/01-dashboard-overview.png` и неиспользуемый каталог `img/` (4 PNG-файла), в `.gitignore` добавлено правило `/tmp/`. Рабочие ассеты в `public/` сохранены без изменений. Миграции и новые зависимости не требуются.
 
@@ -27,6 +29,9 @@
 - [Исправление зависимостей npm (#139)](https://github.com/liquidsyntes/tg_mons/issues/139). Обновлены уязвимые транзитивные зависимости. Для `@prisma/config` закреплён `effect@3.22.1`. Prisma и клиент остались на 6.19.3. [Применение и проверка](deployment.md#зависимости-и-ci).
 
 ## Выполненные проверки
+
+- #154. Добавлен `src/worker/__tests__/add-channel.test.ts` (7 тестов) и обновлены моки в `src/worker/__tests__/server.test.ts`. Прошли все тесты воркера с недоступным `DATABASE_URL` (`npx vitest run src/worker/__tests__/`: 29/29 passed, 1 integration skipped; 227 passed, 1 skipped), `npx tsc --noEmit`, `npx eslint src`, полный `npm test -- --maxWorkers=2` (228 passed, 6 skipped; 1681 passed, 18 skipped) и `npm run build`.
+- В локальном dev Compose пересборка и перезапуск не требовались (bind mount `C:\TgMon->/app`, `tsx watch`). Контейнеры `tgmon-postgres` (healthy), `tgmon-web` и `tgmon-worker` работают; в `tgmon-worker` подтверждён обновлённый `/app/src/worker/add-channel.ts`, последний цикл сбора завершился `COMPLETED` (`channelsSucceeded: 27`, `channelsFailed: 0`). Внутренний `/health` worker, `/api/health?scope=web` и `/api/health` вернули HTTP 200. UI не менялся.
 
 - #153. `git ls-files tmp/ img/` пусто, `git check-ignore -v tmp/probe.png` сработал по `.gitignore:35:/tmp/`, ассеты в `public/` (`ef.png`, `tg_mon_logo.png`) сохранены. Прошли профильные тесты (`route.test.ts`, `Header-version.test.ts`, `NichesHubClient.test.tsx`: 3/3, 6 passed), `npx tsc --noEmit`, `npx eslint src`, полный `npm test` (227 passed, 6 skipped; 1674 passed, 18 skipped) и `npm run build`.
 - В локальном dev Compose пересборка и перезапуск не требовались (bind mount `.:/app`); контейнеры `tgmon-postgres` (healthy), `tgmon-web` и `tgmon-worker` работают, в контейнере отсутствуют `/app/img` и `/app/tmp` и сохранены `/app/public/ef.png` и `/app/public/tg_mon_logo.png`. Внутренний `/health` worker, `/api/health?scope=web` и `/api/health` вернули HTTP 200 (`status: ok`). UI не менялся.
@@ -52,4 +57,4 @@
 
 ## Следующий конкретный шаг
 
-По #153 дополнительных действий не требуется.
+По #154 дополнительных действий не требуется.

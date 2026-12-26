@@ -1,9 +1,18 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AddressInfo } from 'node:net';
 
-const mocks = vi.hoisted(() => ({ collect: vi.fn(), add: vi.fn(), backfill: vi.fn(), client: vi.fn() }));
+const mocks = vi.hoisted(() => ({
+  collect: vi.fn(),
+  add: vi.fn(),
+  backfill: vi.fn(),
+  client: vi.fn(),
+  materialize: vi.fn(),
+  evaluateFraud: vi.fn(),
+}));
 vi.mock('../collector', () => ({ runCollectCycle: mocks.collect, addChannelByInput: mocks.add, collectChannelData: mocks.backfill }));
 vi.mock('../client', () => ({ getTelegramClient: mocks.client }));
+vi.mock('@/lib/materialize', () => ({ materializeDailyMetrics: mocks.materialize }));
+vi.mock('../fraud-evaluator', () => ({ evaluateAndSaveChannelFraudSignals: mocks.evaluateFraud }));
 vi.mock('@/lib/prisma', () => ({ prisma: { channel: { update: vi.fn() } } }));
 vi.mock('@/lib/logger', () => ({ logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } }));
 import { logger } from '@/lib/logger';
@@ -92,6 +101,8 @@ describe('worker internal API', () => {
         where: { id: channel.id },
         data: { lastError: 'Timeout with [скрыто]' },
       });
+      expect(mocks.materialize).not.toHaveBeenCalled();
+      expect(mocks.evaluateFraud).not.toHaveBeenCalled();
     } finally {
       await new Promise<void>(resolve => server.close(() => resolve()));
     }
@@ -108,6 +119,8 @@ describe('worker internal API', () => {
     await expect(addChannelWithInitialBackfill(coordinator, '@example_channel')).resolves.toBe(channel);
     expect(mocks.client).not.toHaveBeenCalled();
     expect(mocks.backfill).not.toHaveBeenCalled();
+    expect(mocks.materialize).not.toHaveBeenCalled();
+    expect(mocks.evaluateFraud).not.toHaveBeenCalled();
     expect(prisma.channel.update).not.toHaveBeenCalled();
   });
 });
