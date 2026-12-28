@@ -1,5 +1,23 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
-import { parsePostSearchParams } from '../posts-search';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+const prismaMocks = vi.hoisted(() => ({
+  postCount: vi.fn(),
+  postFindMany: vi.fn(),
+  userChannelFindMany: vi.fn(),
+  channelFindMany: vi.fn(),
+  queryRaw: vi.fn(),
+}));
+
+vi.mock('@/lib/prisma', () => ({
+  prisma: {
+    post: { count: prismaMocks.postCount, findMany: prismaMocks.postFindMany },
+    userChannel: { findMany: prismaMocks.userChannelFindMany },
+    channel: { findMany: prismaMocks.channelFindMany },
+    $queryRaw: prismaMocks.queryRaw,
+  },
+}));
+
+import { parsePostSearchParams, searchPosts } from '../posts-search';
 
 const parse = (query: string) => parsePostSearchParams(new URLSearchParams(query));
 
@@ -61,5 +79,104 @@ describe('parsePostSearchParams', () => {
     'channelId=7&onlyAds=true&type=partners',
   ])('rejects invalid or incompatible input: %s', query => {
     expect(parse(query)).toBeNull();
+  });
+});
+
+describe('searchPosts onlyViral candidate query', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    prismaMocks.postCount.mockResolvedValue(0);
+    prismaMocks.postFindMany.mockResolvedValue([]);
+    prismaMocks.userChannelFindMany.mockResolvedValue([]);
+    prismaMocks.channelFindMany.mockResolvedValue([]);
+    prismaMocks.queryRaw.mockResolvedValue([]);
+  });
+
+  it('caps and orders legacy onlyViral candidates by publishedAt desc, id desc', async () => {
+    const params = parse('channelId=7&onlyViral=true');
+    expect(params).not.toBeNull();
+
+    const result = await searchPosts(params!, 3, 1);
+
+    expect(result).toMatchObject({ posts: [], total: 0, absoluteTotal: 0 });
+    expect(prismaMocks.postFindMany).toHaveBeenCalledTimes(1);
+    expect(prismaMocks.postFindMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ channelId: 7 }),
+      select: expect.objectContaining({ id: true, channelId: true, publishedAt: true }),
+      orderBy: [{ publishedAt: 'desc' }, { id: 'desc' }],
+      take: 5000,
+    }));
+  });
+
+  it('caps and orders global onlyViral candidates before classifying and sorting by views', async () => {
+    const normal = Array.from({ length: 5 }, (_, index) => ({
+      id: index + 2,
+      channelId: 7,
+      publishedAt: new Date('2026-10-23T10:00:00Z'),
+      views: 100,
+      reactions: 3,
+      comments: 0,
+      forwards: 2,
+      subscribersAtPublish: 5000,
+    }));
+    const outlierLow = {
+      id: 20,
+      channelId: 7,
+      publishedAt: new Date('2026-10-23T11:00:00Z'),
+      views: 250,
+      reactions: 3,
+      comments: 0,
+      forwards: 12,
+      subscribersAtPublish: 5000,
+    };
+    const outlierHigh = {
+      id: 21,
+      channelId: 7,
+      publishedAt: new Date('2026-10-23T09:00:00Z'),
+      views: 400,
+      reactions: 3,
+      comments: 0,
+      forwards: 12,
+      subscribersAtPublish: 5000,
+    };
+    const fullPost = (id: number, views: number, publishedAt: Date) => ({
+      id,
+      channelId: 7,
+      messageId: BigInt(id),
+      groupedId: null,
+      publishedAt,
+      text: 'Виральный пост',
+      isAd: false,
+      views,
+      reactions: 3,
+      comments: 0,
+      forwards: 12,
+      subscribersAtPublish: 5000,
+      channel: { id: 7, title: 'Технологии', username: 'tech', niche: 'tech', userChannels: [{ niche: 'tech' }] },
+      image: null,
+      mentions: [],
+      savedByUsers: [],
+      viewSnapshots: [],
+    });
+
+    prismaMocks.postFindMany
+      .mockResolvedValueOnce([...normal, outlierLow, outlierHigh])
+      .mockResolvedValueOnce(normal)
+      .mockResolvedValueOnce([
+        fullPost(20, 250, outlierLow.publishedAt),
+        fullPost(21, 400, outlierHigh.publishedAt),
+      ]);
+
+    const params = parse('days=30&onlyViral=true&sortBy=views');
+    expect(params).not.toBeNull();
+
+    const result = await searchPosts(params!, 3, 1);
+
+    expect(prismaMocks.postFindMany.mock.calls[0][0]).toMatchObject({
+      orderBy: [{ publishedAt: 'desc' }, { id: 'desc' }],
+      take: 5000,
+    });
+    expect(result.total).toBe(2);
+    expect(result.posts.map(post => post.id)).toEqual([21, 20]);
   });
 });

@@ -1,10 +1,12 @@
 # Текущее состояние проекта
 
-Снимок от 2026-12-27.
+Снимок от 2026-12-28.
 
-Ветка `main`. Базовая ревизия старта `9a43ce1`.
+Ветка `main`. Базовая ревизия старта `62d1b37`.
 
 ## Реализовано
+
+- [Ограничение параллелизма benchmarkTag в /api/stats/compare и выборки кандидатов onlyViral #157](https://github.com/liquidsyntes/tg_mons/issues/157). В `src/app/api/stats/compare/route.ts` (реэкспортируется в `/api/channels/compare`) добавлена константа `BENCHMARK_FETCH_CONCURRENCY = 4`: уже загруженные `ids` переиспользуются из `statsById`, а отсутствующие активные каналы папки `benchmarkTag` догружаются батчами не более 4 параллельных вызовов `fetchChannelStats` с сохранением детерминированного порядка `cohortStats`. В `src/lib/posts-search.ts` в ветке `params.onlyViral` добавлены `orderBy: [{ publishedAt: 'desc' }, { id: 'desc' }]` и потолок `take: 5000` (`VIRAL_CANDIDATES_LIMIT`). См. [справочник API](api-reference.md). Миграции и новые зависимости не требуются.
 
 - [Перевод 30-дневных графиков getDashboardStats на ChannelMetricDaily в UTC #156](https://github.com/liquidsyntes/tg_mons/issues/156). В `src/lib/dashboard.ts` `getDashboardStats` читает готовый `overview` из `metricsCache` (без перезаписи `overview:*`) и строит `postsTimeline` и `subscribersTimeline` за 30 календарных UTC-дней (`todayUTC - 29д .. todayUTC`) с русскими подписями `dd MMM` (`Intl.DateTimeFormat('ru-RU', { day: '2-digit', month: 'short', timeZone: 'UTC' })`) из одного запроса к `ChannelMetricDaily` (сумма `postsCount` и carry-forward `followers` с учётом последней строки до окна). Fallback на `Post`/`Snapshot` сохранён только для активных каналов без материализованных строк и на случай отсутствия `prisma.channelMetricDaily?.findMany`. Контракт `DashboardStats` и `Dashboard.tsx` не менялись. См. [формулы](analytics-formulas.md#лучшее-время-и-kpi) и [справочник API](api-reference.md#статистика). Миграции и новые зависимости не требуются.
 
@@ -33,6 +35,9 @@
 - [Исправление зависимостей npm (#139)](https://github.com/liquidsyntes/tg_mons/issues/139). Обновлены уязвимые транзитивные зависимости. Для `@prisma/config` закреплён `effect@3.22.1`. Prisma и клиент остались на 6.19.3. [Применение и проверка](deployment.md#зависимости-и-ci).
 
 ## Выполненные проверки
+
+- #157. Добавлены тесты ограничения параллелизма для 12 каналов `benchmarkTag` (`maxConcurrency === 4`), переиспользования `statsById` и фильтрации `null` в `src/app/api/stats/compare/__tests__/route.test.ts` (9 тестов), а также тесты `orderBy` и `take: 5000` в ветке `onlyViral` (legacy и глобальный режимы) в `src/lib/__tests__/posts-search.test.ts` (34 теста) и расширены проверки в `src/app/api/posts/search/__tests__/route.test.ts` (23 теста). Прошли профильные тесты (3/3 файлов, 66 passed), `npx tsc --noEmit`, `npx eslint src`, полный `npm test` (228 passed, 6 skipped; 1747 passed, 18 skipped; 51.69s) и `npm run build` (`prisma generate && next build`).
+- Локальный dev Compose (`docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d`): контейнеры `tgmon-postgres` (healthy), `tgmon-web` и `tgmon-worker` работают; пересборка не требовалась (bind mount `.:/app`, `next dev`). В `tgmon-web` подтверждены `BENCHMARK_FETCH_CONCURRENCY = 4` и `VIRAL_CANDIDATES_LIMIT = 5000`. Внутренний `/health` worker, `/api/health?scope=web` и `/api/health` вернули HTTP 200 (`lastSyncStatus: RUNNING`, `channelsSucceeded: 0`, `channelsFailed: 0`). Живые проверки на `http://localhost:4000` с сервисным Bearer: `GET /api/channels` (28 всего, 27 активных), `GET /api/stats/compare?ids=...&period=7d` (HTTP 200, `participants: 2`; `benchmarkTag` пропущен на живой БД из-за отсутствия тегов у активных каналов в мастер-сессии), `GET /api/posts/search?days=30&onlyViral=true&limit=5` (HTTP 200, `total: 77`, `returned: 5`, `allViral: true`). `GET /` дал `307` на `/login`, `GET /login` вернул `200`; UI не менялся.
 
 - #156. Обновлены `src/lib/__tests__/dashboard.test.ts` (12 тестов: добавлены проверки одного запроса к `ChannelMetricDaily`, русских UTC-подписей в поздний UTC-вечер, carry-forward подписчиков при пропусках и baseline до окна, частичного fallback и отсутствия `channelMetricDaily`, переиспользования `metricsCache` для `overview:*` и пустого списка активных каналов) и `src/app/api/stats/dashboard/__tests__/route.test.ts` (5 тестов: добавлена проверка sentinel-ключа `dashboard:3:-1`). Прошли профильные тесты (2/2 файлов, 17 passed), `npx tsc --noEmit`, `npx eslint src`, полный `npm test -- --maxWorkers=2` (228 passed, 6 skipped; 1743 passed, 18 skipped) и `npm run build` (`prisma generate && next build`).
 - В локальном dev Compose пересборка и перезапуск не требовались (bind mount `.:/app`, `next dev`). Контейнеры `tgmon-postgres` (healthy), `tgmon-web` и `tgmon-worker` работают; в `tgmon-web` подтверждён `utcShortDateFormatter` в `/app/src/lib/dashboard.ts`. Внутренний `/health` worker, `/api/health?scope=web` и `/api/health` вернули HTTP 200 (`lastSyncStatus: COMPLETED`, `channelsSucceeded: 27`, `channelsFailed: 0`). После `POST /api/internal/invalidate-cache` (HTTP 200) живой `GET http://localhost:4000/api/stats/dashboard` с сервисным Bearer вернул HTTP 200, `postsTimeline.length = 30`, `subscribersTimeline.length = 30`, диапазон `27 нояб.` - `26 дек.` (UTC), `ALL_RU_FORMAT = true`, `HAS_ENGLISH_MONTH = false`, `totalChannels = 27`. В браузере `http://localhost:4000/` штатно перенаправил на `/login` без ошибок в консоли; аутентифицированный UI графиков в браузере без cookie не открывался.
@@ -67,4 +72,4 @@
 
 ## Следующий конкретный шаг
 
-По #156 дополнительных действий не требуется.
+По #157 дополнительных действий не требуется.

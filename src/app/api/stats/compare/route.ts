@@ -16,6 +16,7 @@ import { resolveRequestNiche } from '@/lib/user-niches';
 import { parsePositiveIntId } from '@/lib/utils';
 
 const MAX_COMPARE_CHANNELS = 4;
+const BENCHMARK_FETCH_CONCURRENCY = 4;
 const MAX_TAG_LENGTH = 30;
 const MS_30D = 30 * 24 * 60 * 60 * 1000;
 
@@ -162,11 +163,30 @@ export async function GET(req: NextRequest) {
         );
       }
 
-      const cohortStats = (
-        await Promise.all(
-          taggedChannels.map(async (ch) => statsById.get(ch.id) ?? fetchChannelStats(ch.id, period, auth.userId, nicheId))
-        )
-      ).filter((item): item is ChannelDetailStats => item !== null);
+      const missingTagChannelIds = [
+        ...new Set(
+          taggedChannels
+            .map((ch) => ch.id)
+            .filter((id) => !statsById.has(id))
+        ),
+      ];
+
+      for (let i = 0; i < missingTagChannelIds.length; i += BENCHMARK_FETCH_CONCURRENCY) {
+        const chunk = missingTagChannelIds.slice(i, i + BENCHMARK_FETCH_CONCURRENCY);
+        const chunkStats = await Promise.all(
+          chunk.map((id) => fetchChannelStats(id, period, auth.userId, nicheId))
+        );
+        chunk.forEach((id, index) => {
+          const stats = chunkStats[index];
+          if (stats) {
+            statsById.set(id, stats);
+          }
+        });
+      }
+
+      const cohortStats = taggedChannels
+        .map((ch) => statsById.get(ch.id) ?? null)
+        .filter((item): item is ChannelDetailStats => item !== null);
 
       benchmarkProfile = buildTagBenchmarkProfile(benchmarkTag, cohortStats, period);
       if (!benchmarkProfile) {

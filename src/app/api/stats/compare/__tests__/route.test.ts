@@ -248,4 +248,71 @@ describe('GET /api/stats/compare & /api/channels/compare', () => {
     expect(body.benchmarkProfile.cohortSize).toBe(2);
     expect(body.benchmarkProfile.metrics.subscribers.average).toBe(20000);
   });
+
+  it('limits benchmarkTag fetches to concurrency 4 for 12 channels and preserves deterministic cohort stats', async () => {
+    const folderIds = Array.from({ length: 12 }, (_, index) => index + 2);
+    mocks.listUserChannels.mockResolvedValue(
+      folderIds.map((id) => ({ id, tags: ['tech'], isActive: true }))
+    );
+
+    let inFlight = 0;
+    let maxConcurrency = 0;
+    mocks.getChannelDetailStats.mockImplementation(async (id: number) => {
+      inFlight += 1;
+      maxConcurrency = Math.max(maxConcurrency, inFlight);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      inFlight -= 1;
+      return makeDetailStats(id, `Канал ${id}`, {
+        tags: id === 1 ? [] : ['tech'],
+        currentMembers: id * 1000,
+      });
+    });
+
+    const res = await GET(
+      new NextRequest('http://localhost:4000/api/stats/compare?ids=1&benchmarkTag=tech&period=7d')
+    );
+    expect(res.status).toBe(200);
+    const body = await res.json();
+
+    expect(maxConcurrency).toBe(4);
+    expect(maxConcurrency).toBeLessThanOrEqual(4);
+    expect(mocks.getChannelDetailStats).toHaveBeenCalledTimes(13);
+    expect(body.benchmarkProfile.cohortSize).toBe(12);
+    expect(body.benchmarkProfile.metrics.subscribers.average).toBe(7500);
+  });
+
+  it('reuses already fetched ids and skips null benchmarkTag channel results without exceeding concurrency 4', async () => {
+    const folderIds = Array.from({ length: 12 }, (_, index) => index + 1);
+    mocks.listUserChannels.mockResolvedValue(
+      folderIds.map((id) => ({ id, tags: ['tech'], isActive: true }))
+    );
+
+    let inFlight = 0;
+    let maxConcurrency = 0;
+    const requestedIds: number[] = [];
+    mocks.getChannelDetailStats.mockImplementation(async (id: number) => {
+      requestedIds.push(id);
+      inFlight += 1;
+      maxConcurrency = Math.max(maxConcurrency, inFlight);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      inFlight -= 1;
+      if (id === 7) return null;
+      return makeDetailStats(id, `Канал ${id}`, {
+        tags: ['tech'],
+        currentMembers: id * 1000,
+      });
+    });
+
+    const res = await GET(
+      new NextRequest('http://localhost:4000/api/stats/compare?ids=1,2&benchmarkTag=tech&period=7d')
+    );
+    expect(res.status).toBe(200);
+    const body = await res.json();
+
+    expect(maxConcurrency).toBeLessThanOrEqual(4);
+    expect(requestedIds).toHaveLength(12);
+    expect(requestedIds.filter((id) => id === 1)).toHaveLength(1);
+    expect(requestedIds.filter((id) => id === 2)).toHaveLength(1);
+    expect(body.benchmarkProfile.cohortSize).toBe(11);
+  });
 });

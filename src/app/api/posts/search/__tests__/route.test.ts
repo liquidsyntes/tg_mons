@@ -225,8 +225,10 @@ describe('GET /api/posts/search', () => {
       id: 1, isViral: true, viralReasons: ['views', 'forwards'],
       viralPrimaryReason: 'forwards', viralMultiplier: 6,
     });
-    expect(mocks.findMany.mock.calls[0][0].where).toMatchObject({
-      channelId: 7, isAd: true, text: { contains: 'бренда', mode: 'insensitive' },
+    expect(mocks.findMany.mock.calls[0][0]).toMatchObject({
+      where: { channelId: 7, isAd: true, text: { contains: 'бренда', mode: 'insensitive' } },
+      orderBy: [{ publishedAt: 'desc' }, { id: 'desc' }],
+      take: 5000,
     });
     expect(mocks.findMany.mock.calls[2][0]).toMatchObject({
       where: { AND: [expect.any(Object), { id: { in: [1] } }] },
@@ -246,9 +248,13 @@ describe('GET /api/posts/search', () => {
     const body = await (await GET(request('?days=30&onlyAds=true&onlyViral=true&niche=tech&q=бренд'))).json();
     expect(body.total).toBe(1);
     expect(body.posts[0].isViral).toBe(true);
-    expect(mocks.findMany.mock.calls[0][0].where).toMatchObject({
-      isAd: true, text: { contains: 'бренд', mode: 'insensitive' },
-      channel: { userChannels: { some: { userId: 3, nicheId: 1, isActive: true, niche: 'tech' } } },
+    expect(mocks.findMany.mock.calls[0][0]).toMatchObject({
+      where: {
+        isAd: true, text: { contains: 'бренд', mode: 'insensitive' },
+        channel: { userChannels: { some: { userId: 3, nicheId: 1, isActive: true, niche: 'tech' } } },
+      },
+      orderBy: [{ publishedAt: 'desc' }, { id: 'desc' }],
+      take: 5000,
     });
   });
 

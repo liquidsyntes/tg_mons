@@ -234,6 +234,8 @@ function orderBy(sortBy: SortBy): Prisma.PostOrderByWithRelationInput[] {
   return [{ publishedAt: 'desc' }, { id: 'desc' }];
 }
 
+const VIRAL_CANDIDATES_LIMIT = 5000;
+
 const viralSelect = {
   id: true, channelId: true, publishedAt: true, views: true, reactions: true,
   comments: true, forwards: true, subscribersAtPublish: true,
@@ -434,7 +436,12 @@ export async function searchPosts(
   let viralIdsForCreatives: number[] | null = null;
   const posts = params.onlyViral
     ? await (async () => {
-      const candidates = await prisma.post.findMany({ where, select: viralSelect });
+      const candidates = await prisma.post.findMany({
+        where,
+        select: viralSelect,
+        orderBy: [{ publishedAt: 'desc' }, { id: 'desc' }],
+        take: VIRAL_CANDIDATES_LIMIT,
+      });
       viralBaselines = await loadViralBaselines([...new Set(candidates.map(post => post.channelId))], now);
       const viral = sortViralCandidates(candidates.filter(post =>
         classifyViralPost(post, viralBaselines?.get(post.channelId) ?? null).isViral), params.sortBy);
