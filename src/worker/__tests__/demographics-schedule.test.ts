@@ -8,7 +8,7 @@ vi.mock('../ad-reach', () => ({ runAdReachCycle: vi.fn() }));
 vi.mock('@/lib/digest', () => ({ runDailyDigestIfDue: mocks.runDigest }));
 vi.mock('../server', () => ({ createWorkerServer: vi.fn(() => ({ close: vi.fn() })), listenWorkerServer: vi.fn().mockResolvedValue(undefined) }));
 vi.mock('../client', () => ({ disconnectTelegramClient: vi.fn().mockResolvedValue(undefined) }));
-vi.mock('dotenv', () => ({ default: { config: vi.fn() } }));
+vi.mock('../env', () => ({ loadEnvFileIfPresent: vi.fn() }));
 vi.mock('@/lib/logger', () => ({ logger: { info: vi.fn(), warn: mocks.warn, error: vi.fn() } }));
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs(); });
 beforeEach(() => {

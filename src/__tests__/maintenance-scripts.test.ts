@@ -36,7 +36,7 @@ const { prisma, SeedClient, StringSession, connect, deleteMany } = vi.hoisted(()
 
 vi.mock('@prisma/client', () => ({ PrismaClient: SeedClient }));
 vi.mock('../lib/prisma', () => ({ prisma }));
-vi.mock('dotenv', () => ({ default: { config: vi.fn() } }));
+vi.mock('../worker/env', () => ({ loadEnvFileIfPresent: vi.fn() }));
 vi.mock('telegram', () => ({ Rich: { toPlainText: () => 'Статья @partner' }, TelegramClient: class {
   connect = connect;
   destroy = vi.fn();

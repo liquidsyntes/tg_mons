@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
+  cn,
   formatNumber,
   formatPercent,
   formatLocalePercent,
@@ -10,6 +11,21 @@ import {
 } from '@/lib/utils';
 import { parsePositiveIntId as draftParsePositiveIntId } from '@/lib/post-drafts';
 import { parsePositiveNicheId } from '@/lib/user-niches';
+
+describe('cn', () => {
+  it('joins truthy class names with a single space', () => {
+    expect(cn('text-xs', 'font-mono', 'px-2')).toBe('text-xs font-mono px-2');
+  });
+
+  it('filters false, null, undefined and empty strings', () => {
+    expect(cn('flex', false, null, undefined, '', 'items-center')).toBe('flex items-center');
+  });
+
+  it('returns an empty string when no truthy classes are provided', () => {
+    expect(cn()).toBe('');
+    expect(cn(false, null, undefined, '')).toBe('');
+  });
+});
 
 describe('formatNumber', () => {
   it('formats positive numbers with ru-RU locale', () => {

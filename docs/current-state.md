@@ -2,9 +2,11 @@
 
 Снимок от 2026-12-28.
 
-Ветка `main`. Базовая ревизия старта `62d1b37`.
+Ветка `main`. Базовая ревизия старта `5b64b81`.
 
 ## Реализовано
+
+- [Удаление лишних runtime-пакетов clsx, tailwind-merge и dotenv #159](https://github.com/liquidsyntes/tg_mons/issues/159). В `src/lib/utils.ts` функция `cn()` переведена на типизированную реализацию `inputs.filter(Boolean).join(' ')` без `clsx` и `tailwind-merge` (все 10 вызовов в `DeltaBadge`, `StatusBadge` и `WatchlistWidget` передают `string | false | null | undefined`). Добавлен общий модуль `src/worker/env.ts` (`loadEnvFileIfPresent`) на базе нативного `process.loadEnvFile` Node.js 22 с перехватом `ENOENT`, проверкой наличия функции и пробросом прочих ошибок; на него переведены `src/worker/index.ts`, `src/worker/client.ts`, `src/worker/auth.ts` и моки в 3 тестах. Пакеты `clsx`, `tailwind-merge` и `dotenv` удалены из `package.json` и корневых `dependencies` в `package-lock.json` (`tailwind-merge` удалён полностью; `clsx` и `dotenv` остаются только транзитивно от `recharts@2.15.4` и `prisma@6.19.3 -> @prisma/config -> c12`). См. [зависимости и CI](deployment.md#зависимости-и-ci) и [карту проекта](project-map.md). Миграции и новые зависимости не требуются.
 
 - [Ограничение параллелизма benchmarkTag в /api/stats/compare и выборки кандидатов onlyViral #157](https://github.com/liquidsyntes/tg_mons/issues/157). В `src/app/api/stats/compare/route.ts` (реэкспортируется в `/api/channels/compare`) добавлена константа `BENCHMARK_FETCH_CONCURRENCY = 4`: уже загруженные `ids` переиспользуются из `statsById`, а отсутствующие активные каналы папки `benchmarkTag` догружаются батчами не более 4 параллельных вызовов `fetchChannelStats` с сохранением детерминированного порядка `cohortStats`. В `src/lib/posts-search.ts` в ветке `params.onlyViral` добавлены `orderBy: [{ publishedAt: 'desc' }, { id: 'desc' }]` и потолок `take: 5000` (`VIRAL_CANDIDATES_LIMIT`). См. [справочник API](api-reference.md). Миграции и новые зависимости не требуются.
 
@@ -35,6 +37,10 @@
 - [Исправление зависимостей npm (#139)](https://github.com/liquidsyntes/tg_mons/issues/139). Обновлены уязвимые транзитивные зависимости. Для `@prisma/config` закреплён `effect@3.22.1`. Prisma и клиент остались на 6.19.3. [Применение и проверка](deployment.md#зависимости-и-ci).
 
 ## Выполненные проверки
+
+- #159. Добавлены unit-тесты `cn()` в `src/lib/__tests__/utils.test.ts` (52 теста), `src/components/__tests__/DeltaBadge.test.ts` (5 тестов) и `src/worker/__tests__/env.test.ts` (6 тестов); обновлены моки в `src/__tests__/maintenance-scripts.test.ts`, `src/worker/__tests__/demographics-schedule.test.ts`, `src/worker/__tests__/events-scan-schedule.test.ts`. `git grep -E "clsx|tailwind-merge|dotenv" src/ scripts/` вернул пустой результат (exit 1). Прошли профильные тесты (12/12 файлов, 137 passed), `npx tsc --noEmit`, `npx eslint src`, `npm audit --omit=dev` (0 уязвимостей) и `npm run build` (`prisma generate && next build`). В полном параллельном `npm test` прошли 229/230 файлов (1760 passed, 18 integration skipped); известный тест `src/app/help/__tests__/page.test.ts` превысил 5000 мс под нагрузкой и отдельно прошёл 3/3 (5.62s).
+- Пересобраны и пересозданы dev-контейнеры `web` и `worker` (`docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d --build --no-deps --renew-anon-volumes web worker`) без перезапуска `tgmon-postgres` (healthy). В обоих контейнерах подтверждено отсутствие `/app/node_modules/tailwind-merge` и наличие обновлённых `/app/src/lib/utils.ts` и `/app/src/worker/env.ts`. Внутренний `/health` worker, `/api/health?scope=web` и `/api/health` вернули HTTP 200. В браузере `http://localhost:4000/` штатно перенаправил на `/login` (HTTP 200), публичная `/about` открылась (HTTP 200), ошибок консоли и сети нет; аутентифицированная панель с `DeltaBadge`/`StatusBadge`/`WatchlistWidget` в браузере без сессии не открывалась.
+- Замечание по локальному циклу сбора: до пересоздания worker находился в ожидании `FLOOD_WAIT` (~2 ч, 0 обработанных каналов), поэтому в `/api/health` отображается незавершённый `SyncJob` (`RUNNING`).
 
 - #157. Добавлены тесты ограничения параллелизма для 12 каналов `benchmarkTag` (`maxConcurrency === 4`), переиспользования `statsById` и фильтрации `null` в `src/app/api/stats/compare/__tests__/route.test.ts` (9 тестов), а также тесты `orderBy` и `take: 5000` в ветке `onlyViral` (legacy и глобальный режимы) в `src/lib/__tests__/posts-search.test.ts` (34 теста) и расширены проверки в `src/app/api/posts/search/__tests__/route.test.ts` (23 теста). Прошли профильные тесты (3/3 файлов, 66 passed), `npx tsc --noEmit`, `npx eslint src`, полный `npm test` (228 passed, 6 skipped; 1747 passed, 18 skipped; 51.69s) и `npm run build` (`prisma generate && next build`).
 - Локальный dev Compose (`docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d`): контейнеры `tgmon-postgres` (healthy), `tgmon-web` и `tgmon-worker` работают; пересборка не требовалась (bind mount `.:/app`, `next dev`). В `tgmon-web` подтверждены `BENCHMARK_FETCH_CONCURRENCY = 4` и `VIRAL_CANDIDATES_LIMIT = 5000`. Внутренний `/health` worker, `/api/health?scope=web` и `/api/health` вернули HTTP 200 (`lastSyncStatus: RUNNING`, `channelsSucceeded: 0`, `channelsFailed: 0`). Живые проверки на `http://localhost:4000` с сервисным Bearer: `GET /api/channels` (28 всего, 27 активных), `GET /api/stats/compare?ids=...&period=7d` (HTTP 200, `participants: 2`; `benchmarkTag` пропущен на живой БД из-за отсутствия тегов у активных каналов в мастер-сессии), `GET /api/posts/search?days=30&onlyViral=true&limit=5` (HTTP 200, `total: 77`, `returned: 5`, `allViral: true`). `GET /` дал `307` на `/login`, `GET /login` вернул `200`; UI не менялся.
@@ -72,4 +78,4 @@
 
 ## Следующий конкретный шаг
 
-По #157 дополнительных действий не требуется.
+По #159 дополнительных действий не требуется. Следующая рекомендуемая задача: #160.

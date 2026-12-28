@@ -6,7 +6,7 @@ import path from 'path';
 import { fileURLToPath } from 'node:url';
 import { TelegramClient } from 'telegram';
 import { StringSession } from 'telegram/sessions/index.js';
-import dotenv from 'dotenv';
+import { loadEnvFileIfPresent } from './env';
 import { renderQrSvg } from './qr-svg';
 
 export const MAX_PASSWORD_BODY_BYTES = 1024;
@@ -260,7 +260,7 @@ export function createQrAuthServer(options: QrAuthServerOptions): QrAuthServerCo
 }
 
 async function main() {
-  dotenv.config();
+  loadEnvFileIfPresent();
 
   const rl = readline.createInterface({
     input: process.stdin,

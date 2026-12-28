@@ -1,9 +1,9 @@
 import { TelegramClient } from 'telegram';
 import { StringSession } from 'telegram/sessions/index.js';
-import dotenv from 'dotenv';
+import { loadEnvFileIfPresent } from './env';
 import { logger } from '../lib/logger';
 
-dotenv.config();
+loadEnvFileIfPresent();
 
 let clientInstance: TelegramClient | null = null;
 let connectingPromise: Promise<TelegramClient> | null = null;

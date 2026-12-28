@@ -6,7 +6,7 @@ import { runDailyDigestIfDue } from '@/lib/digest';
 import type { AddChannelCommandResult } from '@/lib/telegram-bot-commands';
 import { defaultAddChannel } from '@/lib/telegram-bot/queries';
 import cron, { type ScheduledTask } from 'node-cron';
-import dotenv from 'dotenv';
+import { loadEnvFileIfPresent } from './env';
 import type { Server } from 'node:http';
 import { addChannelWithInitialBackfill } from './add-channel';
 import { getActiveSyncJobId, runCollectCycle } from './collector';
@@ -21,7 +21,7 @@ import { TaskAlreadyQueuedError, TaskCoordinator, WorkerStoppingError, type Work
 import { createTelegramBotPoller, shouldEnableBotPolling, type TelegramBotPoller } from './bot-poller';
 import { invalidateWebCacheBestEffort } from './cache-invalidation';
 
-dotenv.config();
+loadEnvFileIfPresent();
 
 const cronSchedule = process.env.COLLECT_CRON || '0 * * * *';
 const demographicsCron = process.env.DEMOGRAPHICS_CRON || '0 3 * * 0';

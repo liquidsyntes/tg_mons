@@ -10,7 +10,7 @@ vi.mock('../events-scan', () => ({ runEventsScan: mocks.runScan }));
 vi.mock('@/lib/digest', () => ({ runDailyDigestIfDue: vi.fn() }));
 vi.mock('../server', () => ({ createWorkerServer: vi.fn(() => ({ close: vi.fn() })), listenWorkerServer: vi.fn().mockResolvedValue(undefined) }));
 vi.mock('../client', () => ({ disconnectTelegramClient: vi.fn().mockResolvedValue(undefined) }));
-vi.mock('dotenv', () => ({ default: { config: vi.fn() } }));
+vi.mock('../env', () => ({ loadEnvFileIfPresent: vi.fn() }));
 vi.mock('@/lib/logger', () => ({ logger: { info: vi.fn(), warn: mocks.warn, error: mocks.error } }));
 
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs(); });
