@@ -1,12 +1,9 @@
 import type { Prisma, PrismaClient } from '@prisma/client';
 import type { CitationMention } from './types';
 import { calculateCitationIndex } from './calculate';
+import { getUsernameVariants } from './normalization';
 
-function getUsernameVariants(username: string): string[] {
-  const raw = username.replace(/^@/, '');
-  const clean = raw.toLowerCase();
-  return Array.from(new Set([clean, `@${clean}`, raw, `@${raw}`]));
-}
+export { getUsernameVariants };
 
 function parseBigIntSafe(val: bigint | string | number | null | undefined): bigint | null {
   if (val === null || val === undefined || val === '') return null;
@@ -77,7 +74,10 @@ export async function getCitationIndexForChannel(
 ): Promise<number> {
   const orConditions: Prisma.MentionWhereInput[] = [];
   if (channel.username) {
-    orConditions.push({ targetUsername: { in: getUsernameVariants(channel.username) } });
+    const variants = getUsernameVariants(channel.username);
+    if (variants.length > 0) {
+      orConditions.push({ targetUsername: { in: variants } });
+    }
   }
   const tgId = parseBigIntSafe(channel.tgId);
   if (tgId !== null) {

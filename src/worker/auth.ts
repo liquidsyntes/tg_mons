@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { TelegramClient } from 'telegram';
 import { StringSession } from 'telegram/sessions/index.js';
 import { loadEnvFileIfPresent } from './env';
+import { escapeHtml } from '../lib/ai-report-html';
 import { renderQrSvg } from './qr-svg';
 
 export const MAX_PASSWORD_BODY_BYTES = 1024;
@@ -23,15 +24,6 @@ export interface QrAuthServerController {
   setQrUrl: (qrUrl: string) => void;
   setNeed2FaPassword: (need: boolean) => void;
   setDoneAuth: (done: boolean) => void;
-}
-
-function escapeHtml(value: string): string {
-  return value
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;');
 }
 
 function sendJson(res: http.ServerResponse, status: number, body: object): void {

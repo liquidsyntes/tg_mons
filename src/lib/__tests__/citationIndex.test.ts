@@ -1,8 +1,10 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { calculateCitationIndex } from '../citations/calculate';
+import { getUsernameVariants } from '../citations/normalization';
 import {
   getCitationIndexForChannel,
   getCitationIndicesForChannels,
+  getUsernameVariants as reexportedGetUsernameVariants,
 } from '../citations/queries';
 import { calculateCitationIndex as metricsCalculateCitationIndex } from '../metrics';
 
@@ -265,9 +267,31 @@ describe('calculateCitationIndex', () => {
     });
   });
 
+  describe('getUsernameVariants', () => {
+    it('returns deduplicated variants and re-exports the same helper from queries', () => {
+      expect(reexportedGetUsernameVariants).toBe(getUsernameVariants);
+      expect(getUsernameVariants('test_chan')).toEqual(['test_chan', '@test_chan']);
+      expect(getUsernameVariants('@ChannelName')).toEqual([
+        'channelname',
+        '@channelname',
+        'ChannelName',
+        '@ChannelName',
+      ]);
+      expect(getUsernameVariants('  ChannelName  ')).toEqual([
+        'channelname',
+        '@channelname',
+        'ChannelName',
+        '@ChannelName',
+      ]);
+      expect(getUsernameVariants('')).toEqual([]);
+      expect(getUsernameVariants('@')).toEqual([]);
+    });
+  });
+
   describe('database helpers (getCitationIndexForChannel / getCitationIndicesForChannels)', () => {
-    it('skips database access for missing identifiers and an empty batch', async () => {
+    it('skips database access for missing identifiers, empty @ username, and an empty batch', async () => {
       expect(await getCitationIndexForChannel({ id: 1, username: null, tgId: null }, fixedNow)).toBe(0);
+      expect(await getCitationIndexForChannel({ id: 1, username: '@', tgId: null }, fixedNow)).toBe(0);
       expect(await getCitationIndicesForChannels([], fixedNow)).toEqual(new Map());
       expect(mockPrisma.mention.groupBy).not.toHaveBeenCalled();
       expect(mockPrisma.mention.findMany).not.toHaveBeenCalled();
@@ -335,6 +359,14 @@ describe('calculateCitationIndex', () => {
         fixedNow
       );
       expect(score).toBe(10);
+      expect(mockPrisma.mention.groupBy).toHaveBeenCalledWith(expect.objectContaining({
+        where: expect.objectContaining({
+          OR: [
+            { targetUsername: { in: ['mychannel', '@mychannel', 'MyChannel', '@MyChannel'] } },
+            { targetTgId: 123456n },
+          ],
+        }),
+      }));
       expect(mockPrisma.snapshot.findMany).toHaveBeenCalledTimes(1);
       expect(mockPrisma.post.findMany).toHaveBeenCalledTimes(1);
     });

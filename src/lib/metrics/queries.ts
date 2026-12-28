@@ -8,6 +8,7 @@ import { calculateViralBaseline, classifyViralPost } from './viral';
 import { calculatePopularReactions, parseReactionBreakdown } from './reactions';
 import { detectSilencePeriods } from './silence';
 import { calculateContentScore } from '../scoring';
+import { getUsernameVariants } from '../citations/normalization';
 import { getCitationIndexForChannel, getCitationIndicesForChannels } from '../citations/queries';
 import { runFraudAudit } from '../fraudDetector';
 import { metricsCache } from '../cache';
@@ -485,13 +486,14 @@ export async function getChannelDetailStats(
 
   const mentionTargets: Array<{ targetUsername?: { in: string[] }; targetTgId?: bigint }> = [];
   if (channel.username) {
-    const rawName = channel.username.replace(/^@/, '');
-    const lowerName = rawName.toLowerCase();
-    mentionTargets.push({
-      targetUsername: {
-        in: Array.from(new Set([lowerName, `@${lowerName}`, rawName, `@${rawName}`])),
-      },
-    });
+    const variants = getUsernameVariants(channel.username);
+    if (variants.length > 0) {
+      mentionTargets.push({
+        targetUsername: {
+          in: variants,
+        },
+      });
+    }
   }
   if (channel.tgId) {
     try {

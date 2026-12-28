@@ -5,6 +5,7 @@ import { channel as channelMetrics } from '../../__tests__/fixtures/channel-metr
 const db = vi.hoisted(() => ({
   channelFindMany: vi.fn(), channelFindUnique: vi.fn(), channelFindFirst: vi.fn(),
   dailyFindMany: vi.fn(), snapshotFindMany: vi.fn(), postFindMany: vi.fn(), fraudFindMany: vi.fn(),
+  mentionFindMany: vi.fn(),
 }));
 const calculations = vi.hoisted(() => ({ materialized: vi.fn(), fallback: vi.fn() }));
 vi.mock('../../prisma', () => ({ prisma: {
@@ -13,6 +14,7 @@ vi.mock('../../prisma', () => ({ prisma: {
   snapshot: { findMany: db.snapshotFindMany },
   post: { findMany: db.postFindMany },
   fraudSignal: { findMany: db.fraudFindMany },
+  mention: { findMany: db.mentionFindMany },
 } }));
 vi.mock('../aggregate', () => ({
   buildMetricsFromMaterialized: calculations.materialized,
@@ -43,6 +45,7 @@ beforeEach(() => {
   db.snapshotFindMany.mockResolvedValue([]);
   db.postFindMany.mockResolvedValue([]);
   db.fraudFindMany.mockResolvedValue([]);
+  db.mentionFindMany.mockResolvedValue([]);
   calculations.materialized.mockImplementation((item: { id: number }) => ({ ...channelMetrics, id: item.id }));
   calculations.fallback.mockImplementation((item: { id: number }) => ({ ...channelMetrics, id: item.id }));
 });
@@ -176,5 +179,30 @@ describe('metrics query batching', () => {
     expect(db.channelFindMany).toHaveBeenCalledTimes(2);
     expect(metricsCache.get('overview:7')).not.toBeNull();
     expect(metricsCache.get('overview:8')).not.toBeNull();
+  });
+
+  it('queries inbound mentions using unified username variants in channel detail stats', async () => {
+    db.channelFindUnique.mockResolvedValue({ ...channel(1), username: '@ChannelName' });
+    calculations.materialized.mockImplementationOnce((item: { id: number }) => ({
+      ...channelMetrics,
+      id: item.id,
+      username: '@ChannelName',
+    }));
+    metricsCache.set('overview', {
+      myChannel: null,
+      channels: [{ ...channelMetrics, id: 1 }, { ...channelMetrics, id: 2 }],
+      totalChannels: 2,
+      activeChannels: 2,
+      lastGlobalUpdate: null,
+    });
+
+    await getChannelDetailStats(1, '7d');
+
+    expect(db.mentionFindMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({
+        OR: [{ targetUsername: { in: ['channelname', '@channelname', 'ChannelName', '@ChannelName'] } }],
+        sourceChannelId: { in: [2] },
+      }),
+    }));
   });
 });

@@ -451,6 +451,7 @@ describe('Local QR Auth HTTP server (src/worker/auth.ts)', () => {
     const authSource = fs.readFileSync(path.resolve(__dirname, '../auth.ts'), 'utf-8');
     expect(authSource).not.toContain('api.qrserver.com');
     expect(authSource).not.toContain('https://');
+    expect(authSource).not.toContain('function escapeHtml');
     expect(authSource).not.toContain('\u2014');
 
     const qrSvgSource = fs.readFileSync(path.resolve(__dirname, '../qr-svg.ts'), 'utf-8');

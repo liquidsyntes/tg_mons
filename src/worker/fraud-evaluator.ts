@@ -9,6 +9,7 @@ import {
   checkHourlyViewProfile,
   checkNightBotActivity,
 } from '../lib/fraudDetector';
+import { getUsernameVariants } from '../lib/citations/normalization';
 import { getPreviousSnapshot, saveFraudSignal } from './persister';
 
 interface FraudChannel {
@@ -53,7 +54,10 @@ export async function evaluateAndSaveChannelFraudSignals(channel: FraudChannel):
 
     const mentionConditions: Prisma.MentionWhereInput[] = [];
     if (channel.username) {
-      mentionConditions.push({ targetUsername: channel.username.toLowerCase() });
+      const variants = getUsernameVariants(channel.username);
+      if (variants.length > 0) {
+        mentionConditions.push({ targetUsername: { in: variants } });
+      }
     }
     if (channel.tgId) {
       mentionConditions.push({ targetTgId: channel.tgId });

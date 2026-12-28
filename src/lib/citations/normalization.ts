@@ -1,3 +1,10 @@
+export function getUsernameVariants(username: string): string[] {
+  const raw = username.trim().replace(/^@/, '');
+  if (!raw) return [];
+  const clean = raw.toLowerCase();
+  return Array.from(new Set([clean, `@${clean}`, raw, `@${raw}`]));
+}
+
 export function isRecord(val: unknown): val is Record<string, unknown> {
   return typeof val === 'object' && val !== null && !Array.isArray(val);
 }

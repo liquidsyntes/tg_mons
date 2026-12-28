@@ -138,8 +138,39 @@ describe('post-collection fraud evaluation', () => {
     );
     expect(mocks.mentions).toHaveBeenCalledWith({
       where: {
-        OR: [{ targetUsername: 'test_chan' }],
+        OR: [{ targetUsername: { in: ['test_chan', '@test_chan'] } }],
         sourcePost: { publishedAt: { gte: new Date(pub - 5 * 86400_000) } },
+      },
+      select: { sourcePost: { select: { publishedAt: true } } },
+    });
+  });
+
+  it('queries all username variants for mixed-case @ChannelName', async () => {
+    const pub = new Date('2026-10-10T10:00:00Z');
+    mocks.posts.mockResolvedValue([{
+      id: 1,
+      publishedAt: pub,
+      views: 500,
+      reactions: 5,
+      comments: 0,
+      forwards: 1,
+      snapshots: [],
+      viewSnapshots: [],
+      engagementHours: [],
+    }]);
+    mocks.mentions.mockResolvedValue([]);
+
+    await evaluateAndSaveChannelFraudSignals({
+      id: 7,
+      title: 'Тест',
+      username: '@ChannelName',
+      tgId: null,
+    });
+
+    expect(mocks.mentions).toHaveBeenCalledWith({
+      where: {
+        OR: [{ targetUsername: { in: ['channelname', '@channelname', 'ChannelName', '@ChannelName'] } }],
+        sourcePost: { publishedAt: { gte: new Date(pub.getTime() - 86400_000) } },
       },
       select: { sourcePost: { select: { publishedAt: true } } },
     });
