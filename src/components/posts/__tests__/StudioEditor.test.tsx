@@ -728,4 +728,45 @@ describe('StudioEditor', () => {
       await screen.findByText('Тестовое превью отправлено в ваш Telegram-бот (чат ***4321).'),
     ).toBeDefined();
   });
+
+  it('orders studio sections top-down inside site-shell, tracks split state and inserts expandable quotes', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json({})));
+    const { readFileSync } = await import('node:fs');
+    const pageSource = readFileSync('src/app/studio/page.tsx', 'utf8');
+    expect(pageSource).toContain('site-shell');
+    expect(pageSource).not.toContain('max-w-[1800px]');
+
+    render(
+      <StudioEditor
+        session={{ scope: { userId: 1, nicheId: 2 }, initialDraftText: 'Цитата' }}
+        personal
+        onSelect={vi.fn()}
+        onCreated={vi.fn()}
+        onDeleted={vi.fn()}
+      />,
+    );
+
+    const materials = screen.getByRole('region', { name: 'Материалы и редакционный бриф' });
+    const textarea = screen.getByLabelText<HTMLTextAreaElement>('Текст черновика Telegram');
+    const aiSection = screen.getByRole('region', { name: 'AI-редактор' });
+    const planStatus = screen.getByLabelText('Статус черновика в студии');
+
+    expect(materials.compareDocumentPosition(textarea) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(textarea.compareDocumentPosition(aiSection) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(textarea.compareDocumentPosition(planStatus) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+    const splitToggle = screen.getByRole('button', { name: 'Текст и превью' });
+    expect(splitToggle.getAttribute('aria-pressed')).toBe('true');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Превью Telegram' }));
+    expect(splitToggle.getAttribute('aria-pressed')).toBe('false');
+
+    fireEvent.click(splitToggle);
+    expect(splitToggle.getAttribute('aria-pressed')).toBe('true');
+
+    const restoredTextarea = screen.getByLabelText<HTMLTextAreaElement>('Текст черновика Telegram');
+    restoredTextarea.setSelectionRange(0, 6);
+    fireEvent.click(screen.getByRole('button', { name: 'Сворач. цитата' }));
+    expect(restoredTextarea.value).toBe('<blockquote expandable>Цитата</blockquote>');
+  });
 });

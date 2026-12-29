@@ -118,6 +118,7 @@ export interface TelegramHtmlPreviewProps {
   targetFormat: PostDraftTargetFormat;
   channelTitle?: string | null;
   showLength?: boolean;
+  scrollable?: boolean;
 }
 
 export function TelegramHtmlPreview({
@@ -125,6 +126,7 @@ export function TelegramHtmlPreview({
   targetFormat,
   channelTitle,
   showLength,
+  scrollable = false,
 }: TelegramHtmlPreviewProps) {
   const parsed = useMemo(() => parseTelegramHtmlToAst(text), [text]);
   const inspection = useMemo(
@@ -135,11 +137,11 @@ export function TelegramHtmlPreview({
   return (
     <div className="space-y-3">
       <div className="rounded-xl border border-border bg-slate-950/90 p-4 space-y-2.5">
-        <div className="flex items-center justify-between gap-2 border-b border-border/60 pb-2 text-xs">
-          <span className="font-semibold text-accent">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/60 pb-2 text-xs">
+          <span className="min-w-0 truncate font-semibold text-accent">
             {channelTitle ? `Канал: ${channelTitle}` : 'Превью Telegram'}
           </span>
-          <span className="rounded bg-slate-900 px-2 py-0.5 text-[11px] text-slate-400">
+          <span className="shrink-0 whitespace-nowrap rounded bg-slate-900 px-2 py-0.5 text-[11px] text-slate-400">
             {targetFormat === 'media' ? 'Пост с медиа (до 1024)' : 'Текстовый пост (до 4096)'}
           </span>
         </div>
@@ -152,7 +154,9 @@ export function TelegramHtmlPreview({
 
         <div
           aria-label="Превью текста Telegram"
-          className="whitespace-pre-wrap break-words text-sm leading-relaxed text-slate-100 min-h-[120px]"
+          className={`whitespace-pre-wrap break-words [overflow-wrap:anywhere] text-sm leading-relaxed text-slate-100 ${
+            scrollable ? 'min-h-[300px] max-h-[440px] overflow-y-auto pr-1' : 'min-h-[120px]'
+          }`}
         >
           {text.trim().length > 0 ? (
             renderAstNodes(parsed.nodes, 'tg')
@@ -162,7 +166,7 @@ export function TelegramHtmlPreview({
         </div>
       </div>
 
-      {showLength && <p className={inspection.fitsLimit ? 'text-slate-400' : 'text-amber-300'}>
+      {showLength && <p className={`text-xs ${inspection.fitsLimit ? 'text-slate-400' : 'text-amber-300'}`}>
         Telegram · {inspection.visibleLength} / {inspection.limit} видимых символов (UTF-16).
         {!inspection.fitsLimit && ' Для отправки сократите текст.'}
         {' '}С разметкой · {text.length} / 8000.

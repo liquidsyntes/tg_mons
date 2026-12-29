@@ -86,7 +86,7 @@ export function DraftHistory({ draftId, revision, current, busy, onBusy, onSaved
   }
 
   return (
-    <section aria-label="История версий" className="space-y-3 rounded border border-border bg-slate-950/50 p-3 text-xs text-slate-200">
+    <section aria-label="История версий" className="space-y-3 rounded border border-border bg-slate-950/60 p-3.5 sm:p-4 text-xs text-slate-200">
       {error && (
         <div role="alert" className="text-rose-300">
           {error} <button type="button" onClick={() => setAttempt(n => n + 1)} className="underline">Обновить историю</button>

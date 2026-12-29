@@ -31,9 +31,9 @@ function changedText(before: string, after: string) {
 export function DraftComparison({ left, right, stacked = false }: { left: Side; right: Side; stacked?: boolean }) {
   const changes = stacked ? changedText(left.content.draftText, right.content.draftText) : null;
   return (
-    <div className={stacked ? 'grid gap-3' : 'grid gap-3 sm:grid-cols-2'}>
+    <div className={stacked ? 'grid gap-3 md:grid-cols-2' : 'grid gap-3 sm:grid-cols-2'}>
       {[left, right].map(({ label, content }, index) => (
-        <section key={label} className="min-w-0 space-y-2 [overflow-wrap:anywhere]">
+        <section key={label} className="min-w-0 space-y-2 rounded border border-border bg-slate-950/60 p-3 [overflow-wrap:anywhere]">
           <h4 className="font-semibold text-accent">{label}</h4>
           <p className="text-sm font-medium text-white">{content.title || 'Без заголовка'}</p>
           <TelegramHtmlPreview text={content.draftText} targetFormat={content.targetFormat} showLength={stacked} />

@@ -4,6 +4,7 @@ import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 're
 import Link from 'next/link';
 import {
   AlertTriangle,
+  ArrowLeft,
   Calendar,
   Check,
   Copy,
@@ -104,16 +105,19 @@ export function StudioEditor({ session, personal, onSelect, onCreated, onDeleted
   const referenceDetails = referencePostIds.map(id => {
     const post = draft?.references.find(r => r.postId === id)?.post;
     const selection = session.materials?.find(p => p.id === id) ?? selectedPosts.find(p => p.id === id);
+    const fullText = post?.text ?? selection?.excerpt ?? '';
     return {
-      id, channelTitle: post?.channelTitle ?? selection?.channelTitle ?? 'Пост',
-      excerpt: post?.text?.slice(0, 140) ?? selection?.excerpt ?? '',
+      id,
+      channelTitle: post?.channelTitle ?? selection?.channelTitle ?? 'Пост',
+      excerpt: fullText.slice(0, 140),
+      fullText,
     };
   });
+  const [expandedRefIds, setExpandedRefIds] = useState<number[]>([]);
   const [variants, setVariants] = useState<PostDraftVariants | null>(draft?.variants ?? null);
-  const [showMaterials, setShowMaterials] = useState(true);
-  const [showAi, setShowAi] = useState(true);
   const [split, setSplit] = useState(true);
-  const [activeTab, setActiveTab] = useState<'editor' | 'preview' | 'history' | 'materials' | 'ai'>('editor');
+  const [activeTab, setActiveTab] = useState<'editor' | 'preview' | 'history'>('editor');
+  const aiSectionRef = useRef<HTMLElement | null>(null);
   const fields = useMemo<StudioFields>(() => ({
     title, draftText, brief, targetFormat, status, plannedForLocal, note, referencePostIds,
   }), [title, draftText, brief, targetFormat, status, plannedForLocal, note, referencePostIds]);
@@ -629,140 +633,215 @@ export function StudioEditor({ session, personal, onSelect, onCreated, onDeleted
     if ((!dirty && !conflict) || window.confirm('Перейти без сохранения изменений на сервере?')) onSelect(next);
   }
 
-  const editing = activeTab !== 'preview' && activeTab !== 'history';
-  if (stopped) return <p role="alert">Сеанс изменился. Откройте Студию заново.</p>;
-  const panelButton = 'rounded border border-border px-3 py-2 text-xs text-slate-300 hover:text-white aria-pressed:bg-slate-800 aria-pressed:text-accent';
-  return (
-    <section aria-label="Студия подготовки поста" className="space-y-3 [overflow-wrap:anywhere] [&_:focus-visible]:!outline [&_:focus-visible]:!outline-2 [&_:focus-visible]:!outline-accent">
-      <div className="flex flex-wrap items-center gap-2 border-b border-border pb-3">
-        <Wand2 className="h-5 w-5 text-accent" />
-        <h1 className="text-lg font-bold">Студия</h1>
-        <HelpPopover sectionId="post-studio" />
-        <select aria-label="Черновики активной ниши" value={draftId ?? ''} disabled={saving || historyBusy || deleting}
-          onChange={e => selectDraft(Number(e.target.value) || null)}
-          className="min-w-0 max-w-full flex-1 rounded border border-border bg-slate-950 p-2 text-sm sm:max-w-xs">
-          <option value="">Новый пост</option>
-          {drafts.map(item => <option key={item.id} value={item.id}>{item.title || item.draftText.slice(0, 60) || `#${item.id}`}</option>)}
-        </select>
-        <button className={panelButton} disabled={saving || historyBusy || deleting} onClick={() => selectDraft(null)}>С нуля</button>
-        <span role="status" className="mr-auto text-xs text-slate-400">
-          {conflict ? 'Конфликт редакций' : saving ? 'Сохранение...' :
-            failed === snapshot ? 'Ошибка сохранения' : dirty ? 'Есть изменения' : saveNotice || (draftId ? 'Сохранено' : 'Новый черновик')}
-        </span>
-            <button
-              type="button"
-              disabled={!personal || !canSave || saving || historyBusy || !!conflict || deleting || draftText.length > 8000}
-              onClick={() => void handleSave()}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-accent px-4 py-1.5 text-xs font-bold text-slate-950 hover:opacity-90 disabled:opacity-50"
-            >
-              {saving ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Check className="w-3.5 h-3.5" />}
-              <span>{draftId !== null ? 'Сохранить изменения' : 'Сохранить черновик'}</span>
-            </button>
+  const editing = activeTab === 'editor';
+  const filledBriefCount = (Object.keys(briefLabels) as (keyof PostDraftBrief)[])
+    .filter(key => Boolean(brief[key]?.trim())).length;
+  const compactBriefKeys: (keyof PostDraftBrief)[] = ['topic', 'goal', 'audience', 'angle', 'tone', 'desiredLength'];
+  const detailedBriefKeys: (keyof PostDraftBrief)[] = ['thesis', 'requiredFacts', 'constraints', 'additionalInstructions'];
+  const statusLabel = conflict
+    ? 'Конфликт редакций'
+    : saving
+      ? 'Сохранение...'
+      : failed === snapshot
+        ? 'Ошибка сохранения'
+        : dirty
+          ? 'Есть изменения'
+          : saveNotice || (draftId ? 'Сохранено' : 'Новый черновик');
+  const statusDotClass = conflict || failed === snapshot
+    ? 'bg-amber-400'
+    : saving
+      ? 'bg-accent animate-pulse'
+      : dirty
+        ? 'bg-sky-400'
+        : 'bg-emerald-400';
 
+  if (stopped) {
+    return (
+      <div role="alert" className="rounded border border-amber-500/40 bg-amber-500/10 p-4 text-xs text-amber-200">
+        Сеанс изменился. Откройте Студию заново.
       </div>
-      {storageFailed && <p role="alert" className="text-amber-300">Локальная копия недоступна. При закрытии страницы можно потерять ввод.</p>}
-      {dirty && backupKey && !storageFailed && <p className="text-xs text-slate-400">Есть локальная копия в этом браузере</p>}
-      {copies.map(copy => (
-        <div key={copy.key} className="rounded border border-border p-3 text-sm">
-          Локальная копия: {copy.backup.fields.title || copy.backup.fields.draftText.slice(0, 60) || 'Без заголовка'}
-          <button className={panelButton} disabled={saving || historyBusy || !!conflict} onClick={() => restoreLocal(copy)}>Восстановить ввод</button>
+    );
+  }
+
+  const panelButton = 'rounded border border-border bg-slate-950/70 px-3 py-1.5 text-xs text-slate-300 hover:border-slate-500 hover:text-white aria-pressed:border-accent/50 aria-pressed:bg-slate-800 aria-pressed:text-accent disabled:opacity-50';
+
+  function renderBriefField(key: keyof PostDraftBrief, rows: number) {
+    const value = brief[key] ?? '';
+    return (
+      <label key={key} className="block min-w-0 space-y-1 text-xs">
+        <span className="flex items-center justify-between gap-2 text-slate-300">
+          <span className="font-medium">{briefLabels[key]}</span>
+          <span className="font-mono text-[10px] text-slate-500">{value.length}/{BRIEF_LIMITS[key]}</span>
+        </span>
+        <textarea
+          aria-label={briefLabels[key]}
+          rows={rows}
+          maxLength={BRIEF_LIMITS[key]}
+          value={value}
+          onChange={e => setBrief({ ...brief, [key]: e.target.value })}
+          className="block w-full resize-y rounded border border-border bg-slate-950 px-2.5 py-1.5 text-xs text-white placeholder:text-slate-500 focus:border-accent focus:outline-none"
+        />
+      </label>
+    );
+  }
+
+  return (
+    <section aria-label="Студия подготовки поста" className="space-y-4 [&_:focus-visible]:!outline [&_:focus-visible]:!outline-2 [&_:focus-visible]:!outline-accent">
+      {/* Шапка Студии */}
+      <div className="rounded border border-border bg-surface p-3.5 sm:p-4 space-y-3">
+        <div className="flex flex-wrap items-center gap-2.5">
+          <div className="flex items-center gap-2 shrink-0">
+            <Wand2 className="h-5 w-5 text-accent" />
+            <h1 className="text-base sm:text-lg font-bold text-white">Студия</h1>
+            <HelpPopover sectionId="post-studio" />
+          </div>
+
+          <Link
+            href="/posts?saved=1&view=board"
+            className="inline-flex items-center gap-1 rounded border border-border bg-slate-950/70 px-2.5 py-1.5 text-xs text-slate-300 hover:border-slate-500 hover:text-white shrink-0"
+          >
+            <ArrowLeft className="h-3.5 w-3.5" />
+            <span className="hidden sm:inline">К контент-плану</span>
+          </Link>
+
+          <select
+            aria-label="Черновики активной ниши"
+            value={draftId ?? ''}
+            disabled={saving || historyBusy || deleting}
+            onChange={e => selectDraft(Number(e.target.value) || null)}
+            className="w-full sm:w-auto sm:min-w-[220px] sm:max-w-xs rounded border border-border bg-slate-950 px-2.5 py-1.5 text-xs sm:text-sm text-white truncate"
+          >
+            <option value="">Новый пост</option>
+            {drafts.map(item => (
+              <option key={item.id} value={item.id}>
+                {item.title || item.draftText.slice(0, 60) || `#${item.id}`}
+              </option>
+            ))}
+          </select>
+
+          <button
+            type="button"
+            className={panelButton}
+            disabled={saving || historyBusy || deleting}
+            onClick={() => selectDraft(null)}
+          >
+            С нуля
+          </button>
+
+          <span role="status" className="inline-flex items-center gap-1.5 text-xs text-slate-400 sm:ml-auto">
+            <span className={`h-2 w-2 rounded-full shrink-0 ${statusDotClass}`} />
+            <span>{statusLabel}</span>
+          </span>
+
+          <button
+            type="button"
+            disabled={!personal || !canSave || saving || historyBusy || !!conflict || deleting || draftText.length > 8000}
+            onClick={() => void handleSave()}
+            className="inline-flex items-center gap-1.5 rounded bg-accent px-4 py-1.5 text-xs font-bold text-slate-950 hover:opacity-90 disabled:opacity-50 shrink-0"
+          >
+            {saving ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Check className="w-3.5 h-3.5" />}
+            <span>{draftId !== null ? 'Сохранить изменения' : 'Сохранить черновик'}</span>
+          </button>
         </div>
-      ))}
+
+        {(storageFailed || (dirty && backupKey && !storageFailed) || copies.length > 0 || !personal || draftText.length > 8000 || listError || previewNotice || error) && (
+          <div className="space-y-2 border-t border-border/70 pt-3 [overflow-wrap:anywhere]">
+            {storageFailed && (
+              <p role="alert" className="rounded border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
+                Локальная копия недоступна. При закрытии страницы можно потерять ввод.
+              </p>
+            )}
+            {dirty && backupKey && !storageFailed && (
+              <p className="text-xs text-slate-400">Есть локальная копия в этом браузере</p>
+            )}
+            {copies.map(copy => (
+              <div key={copy.key} className="flex flex-wrap items-center justify-between gap-2 rounded border border-border bg-slate-950/70 px-3 py-2 text-xs text-slate-200">
+                <span>
+                  Локальная копия: {copy.backup.fields.title || copy.backup.fields.draftText.slice(0, 60) || 'Без заголовка'}
+                </span>
+                <button type="button" className={panelButton} disabled={saving || historyBusy || !!conflict} onClick={() => restoreLocal(copy)}>
+                  Восстановить ввод
+                </button>
+              </div>
+            ))}
+            {!personal && (
+              <p role="alert" className="rounded border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
+                Для сохранения и личного превью войдите под персональной учётной записью.
+              </p>
+            )}
+            {draftText.length > 8000 && (
+              <p role="alert" className="rounded border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-200">
+                Сократите текст с разметкой до 8000 символов.
+              </p>
+            )}
+            {listError && (
+              <p role="alert" className="rounded border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
+                Не удалось загрузить список черновиков и рекомендации.
+              </p>
+            )}
+            {previewNotice && (
+              <p role="status" className="rounded border border-emerald-500/35 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-300">
+                {previewNotice}
+              </p>
+            )}
+            {error && (
+              <p role="alert" ref={errorRef} tabIndex={-1} className="rounded border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-300">
+                <span>{error}</span>
+                {(previewErrorCode === 'telegram_not_linked' ||
+                  previewErrorCode === 'non_private_chat') && (
+                  <Link
+                    href="/settings"
+                    className="ml-2 font-semibold text-accent underline hover:text-white"
+                  >
+                    Перейти в Настройки
+                  </Link>
+                )}
+              </p>
+            )}
+          </div>
+        )}
+      </div>
+
       {conflict && (
-        <section className="space-y-3 rounded border border-amber-500/50 p-3 text-sm">
-          <h3>Серверная редакция отличается. Автосохранение остановлено.</h3>
+        <section className="space-y-3 rounded border border-amber-500/50 bg-surface p-4 text-xs">
+          <h2 className="text-sm font-semibold text-amber-300">Серверная редакция отличается. Автосохранение остановлено.</h2>
           <DraftComparison left={{ label: 'Мой вариант', content: fields }} right={{ label: 'На сервере', content: conflict }} />
-          <button className={panelButton} disabled={applying} onClick={() => {
-            if (!window.confirm('Заменить свой ввод серверной редакцией?')) return;
-            savedReferences.current = conflict.references.map(ref => ref.postId);
-            setReferencePostIds(savedReferences.current);
-            setStatus(conflict.status);
-            setPlannedForLocal(toDatetimeLocalValue(conflict.plannedFor));
-            setNote(conflict.note ?? '');
-            setVariants(conflict.variants);
-            applyVersion(conflict, 'Открыта серверная редакция');
-            setConflict(null);
-          }}>Открыть серверную версию</button>
-          <button className={panelButton} disabled={applying} onClick={separateCopy}>Сохранить свой вариант отдельной копией</button>
+          <div className="flex flex-wrap gap-2">
+            <button type="button" className={panelButton} disabled={applying} onClick={() => {
+              if (!window.confirm('Заменить свой ввод серверной редакцией?')) return;
+              savedReferences.current = conflict.references.map(ref => ref.postId);
+              setReferencePostIds(savedReferences.current);
+              setStatus(conflict.status);
+              setPlannedForLocal(toDatetimeLocalValue(conflict.plannedFor));
+              setNote(conflict.note ?? '');
+              setVariants(conflict.variants);
+              applyVersion(conflict, 'Открыта серверная редакция');
+              setConflict(null);
+            }}>Открыть серверную версию</button>
+            <button type="button" className={panelButton} disabled={applying} onClick={separateCopy}>Сохранить свой вариант отдельной копией</button>
+          </div>
         </section>
       )}
-      {!personal && <p role="alert">Для сохранения и личного превью войдите под персональной учётной записью.</p>}
-      {draftText.length > 8000 && <p role="alert">Сократите текст с разметкой до 8000 символов.</p>}
-      {listError && <p role="alert">Не удалось загрузить список черновиков и рекомендации.</p>}
-              {previewNotice && (
-                <p role="status" className="rounded-lg border border-emerald-500/35 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-300">
-                  {previewNotice}
-                </p>
-              )}
-              {error && (
-                <p role="alert" ref={errorRef} tabIndex={-1} className="rounded-lg border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-300">
-                  <span>{error}</span>
-                  {(previewErrorCode === 'telegram_not_linked' ||
-                    previewErrorCode === 'non_private_chat') && (
-                    <Link
-                      href="/settings"
-                      className="ml-2 font-semibold text-accent underline hover:text-white"
-                    >
-                      Перейти в Настройки
-                    </Link>
-                  )}
-                </p>
-              )}
 
-      <div className="flex flex-wrap items-center gap-1">
-                  <button
-                    type="button"
-                    aria-pressed={activeTab === 'editor'}
-                    onClick={() => setActiveTab('editor')}
-                    className={`inline-flex items-center gap-1 rounded px-2.5 py-1 ${
-                      activeTab === 'editor'
-                        ? 'bg-slate-800 text-white font-semibold'
-                        : 'text-slate-400 hover:text-white'
-                    }`}
-                  >
-                    <FileCode2 className="w-3.5 h-3.5" />
-                    Редактор
-                  </button>
-                  <button
-                    type="button"
-                    aria-pressed={activeTab === 'preview'}
-                    onClick={() => setActiveTab('preview')}
-                    className={`inline-flex items-center gap-1 rounded px-2.5 py-1 ${
-                      activeTab === 'preview'
-                        ? 'bg-slate-800 text-white font-semibold'
-                        : 'text-slate-400 hover:text-white'
-                    }`}
-                  >
-                    <Eye className="w-3.5 h-3.5" />
-                    Превью Telegram
-                  </button>
-                  {draftId !== null && (
-                    <button
-                      type="button"
-                      onClick={() => setActiveTab('history')}
-                      aria-pressed={activeTab === 'history'}
-                      className="inline-flex items-center gap-1 rounded px-2.5 py-1 text-slate-300 hover:text-white aria-pressed:bg-slate-800 aria-pressed:text-white"
-                    >
-                      <History className="h-3.5 w-3.5" />
-                      История
-                    </button>
-                  )}
-
-        <button className={panelButton + ' lg:hidden'} aria-pressed={activeTab === 'materials'} onClick={() => setActiveTab('materials')}>Материалы и план</button>
-        <button className={panelButton + ' lg:hidden'} aria-pressed={activeTab === 'ai'} onClick={() => setActiveTab('ai')}>AI</button>
-        <button className={panelButton + ' hidden lg:block'} aria-pressed={showMaterials} onClick={() => setShowMaterials(!showMaterials)}>Материалы и план</button>
-        <button className={panelButton + ' hidden lg:block'} aria-pressed={showAi} onClick={() => setShowAi(!showAi)}>AI</button>
-        <button className={panelButton + ' hidden xl:block'} aria-pressed={split} onClick={() => { setActiveTab('editor'); setSplit(!split); }}>Текст и превью</button>
-      </div>
-      <fieldset disabled={applying || historyBusy || deleting} className="flex min-w-0 items-start gap-4">
-        <aside className={`w-full min-w-0 space-y-3 lg:max-h-[calc(100dvh-14rem)] lg:overflow-y-auto lg:pr-2 lg:w-72 lg:shrink-0 ${activeTab === 'materials' ? 'block' : 'hidden'} ${showMaterials ? 'lg:block' : 'lg:hidden'}`}>
-          <details open className="space-y-2">
-            <summary className="cursor-pointer text-sm font-semibold">Материалы · {referencePostIds.length ? referencePostIds.length : <span>С нуля (без референса)</span>}</summary>
-              <div className="rounded-xl border border-border bg-slate-950/70 p-3.5 space-y-2.5">
-                <div className="flex items-center justify-between gap-2">
-                  <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-300">
-                    Референсные посты ({referencePostIds.length}/5)
-                  </h3>
+      <fieldset disabled={applying || historyBusy || deleting} className="min-w-0 space-y-4">
+        {/* Шаг 1: Материалы и Бриф на всю ширину site-shell */}
+        <section aria-label="Материалы и редакционный бриф" className="space-y-3">
+          <details open className="rounded border border-border bg-surface">
+            <summary className="flex cursor-pointer flex-wrap items-center justify-between gap-2 px-4 py-3 text-sm font-semibold text-white">
+              <span className="inline-flex items-center gap-2">
+                <span className="inline-flex h-5 w-5 items-center justify-center rounded border border-accent/40 bg-accent/10 text-[11px] font-bold text-accent">1</span>
+                <span>Материалы</span>
+                <span className="text-xs font-normal text-slate-400">
+                  {referencePostIds.length ? `Референсные посты (${referencePostIds.length}/5)` : 'С нуля (без референса)'}
+                </span>
+              </span>
+            </summary>
+            <div className="space-y-3 border-t border-border/80 p-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-300">
+                  Референсные посты ({referencePostIds.length}/5)
+                </h3>
+                <div className="flex flex-wrap items-center gap-3">
                   {extraSelectedRefs.length > 0 && referencePostIds.length < 5 && (
                     <button
                       type="button"
@@ -771,368 +850,399 @@ export function StudioEditor({ session, personal, onSelect, onCreated, onDeleted
                         const added = extraSelectedRefs.slice(0, available);
                         setReferencePostIds(prev => [...prev, ...added.map(a => a.id)]);
                       }}
-                      className="inline-flex items-center gap-1 text-[11px] font-medium text-accent hover:underline"
+                      className="inline-flex items-center gap-1 text-xs font-medium text-accent hover:underline"
                     >
-                      <Plus className="w-3 h-3" />
+                      <Plus className="w-3.5 h-3.5" />
                       Добавить из подборки ({extraSelectedRefs.length})
                     </button>
                   )}
+                  <Link href="/posts" className="text-xs text-slate-400 hover:text-accent">
+                    Перейти к поиску постов
+                  </Link>
                 </div>
-                {referenceDetails.length === 0 ? (
-                  <p className="text-xs text-slate-400">
-                    Референсы не выбраны - можно написать оригинальный пост с нуля по задаче ниже.
-                  </p>
-                ) : (
-                  <div className="space-y-2">
-                    {referenceDetails.map(ref => (
+              </div>
+              {referenceDetails.length === 0 ? (
+                <p className="text-xs text-slate-400">
+                  Референсы не выбраны - можно написать оригинальный пост с нуля по брифу ниже или подобрать посты в разделе «Поиск постов».
+                </p>
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                  {referenceDetails.map(ref => {
+                    const isExpanded = expandedRefIds.includes(ref.id);
+                    const hasMore = ref.fullText.length > 140;
+                    return (
                       <div
                         key={ref.id}
-                        className="flex items-start justify-between gap-2 rounded-lg border border-border bg-slate-900/90 p-2 text-xs"
+                        className="flex flex-col justify-between gap-2 rounded border border-border bg-slate-950/80 p-3 text-xs [overflow-wrap:anywhere]"
                       >
-                        <div className="min-w-0 space-y-0.5">
-                          <div className="font-semibold text-accent truncate">
-                            {ref.channelTitle} · #{ref.id}
+                        <div className="space-y-1">
+                          <div className="flex items-start justify-between gap-2">
+                            <span className="font-semibold text-accent truncate">
+                              {ref.channelTitle} · #{ref.id}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setReferencePostIds(prev => prev.filter(id => id !== ref.id));
+                                setExpandedRefIds(prev => prev.filter(id => id !== ref.id));
+                              }}
+                              aria-label={`Открепить референс #${ref.id}`}
+                              className="text-slate-400 hover:text-rose-300 shrink-0"
+                            >
+                              <X className="w-3.5 h-3.5" />
+                            </button>
                           </div>
-                          <p className="line-clamp-2 text-slate-300">
-                            {ref.excerpt || 'Текст недоступен или отсутствует'}
+                          <p className={isExpanded ? 'whitespace-pre-wrap text-slate-200' : 'line-clamp-2 text-slate-300'}>
+                            {ref.fullText || 'Текст недоступен или отсутствует'}
                           </p>
                         </div>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setReferencePostIds(prev => prev.filter(id => id !== ref.id));
-                          }}
-                          aria-label={`Открепить референс #${ref.id}`}
-                          className="text-slate-400 hover:text-rose-300 shrink-0"
-                        >
-                          <X className="w-3.5 h-3.5" />
-                        </button>
+                        {hasMore && (
+                          <button
+                            type="button"
+                            onClick={() => setExpandedRefIds(prev =>
+                              prev.includes(ref.id) ? prev.filter(id => id !== ref.id) : [...prev, ref.id],
+                            )}
+                            className="self-start text-[11px] font-medium text-accent hover:underline"
+                          >
+                            {isExpanded ? 'Свернуть' : 'Развернуть текст'}
+                          </button>
+                        )}
                       </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-
-          </details>
-          <details open className="space-y-2 rounded border border-border bg-slate-950/70 p-3">
-            <summary className="cursor-pointer text-sm font-semibold">Бриф</summary>
-            {(Object.keys(briefLabels) as (keyof PostDraftBrief)[]).map(key => (
-              <label key={key} className="block text-xs text-slate-300">
-                {briefLabels[key]}
-                <textarea rows={BRIEF_LIMITS[key] >= 600 ? 2 : 1} maxLength={BRIEF_LIMITS[key]}
-                  value={brief[key] ?? ''} onChange={e => setBrief({ ...brief, [key]: e.target.value })}
-                  className="mt-1 block w-full rounded border border-border bg-slate-900 px-2 py-1.5 text-white" />
-              </label>
-            ))}
-          </details>
-          <details open className="space-y-2">
-            <summary className="cursor-pointer text-sm font-semibold">Контент-план</summary>
-              <div className="grid gap-3 rounded-xl border border-border bg-slate-950/70 p-3 text-xs">
-                <label className="block min-w-0 space-y-1">
-                  <span className="text-slate-400">Статус в контент-плане</span>
-                  <select
-                    aria-label="Статус черновика в студии"
-                    value={status}
-                    onChange={e => setStatus(e.target.value as ContentPlanStatus)}
-                    className="w-full rounded-lg border border-border bg-slate-900 px-2.5 py-1.5 text-white focus:border-accent focus:outline-none"
-                  >
-                    {ALL_CONTENT_PLAN_STATUSES.map(st => (
-                      <option key={st} value={st}>
-                        {CONTENT_PLAN_STATUS_LABELS[st]}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-
-                <label className="block min-w-0 space-y-1">
-                  <span className="text-slate-400">Плановый слот</span>
-                  <input
-                    type="datetime-local"
-                    aria-label="Плановая дата и время"
-                    value={plannedForLocal}
-                    onChange={e => setPlannedForLocal(e.target.value)}
-                    className="w-full rounded-lg border border-border bg-slate-900 px-2.5 py-1.5 text-white focus:border-accent focus:outline-none"
-                  />
-                </label>
-
-                <label className="block min-w-0 space-y-1">
-                  <span className="text-slate-400">Заметка для себя</span>
-                  <input
-                    type="text"
-                    maxLength={500}
-                    value={note}
-                    onChange={e => setNote(e.target.value)}
-                    placeholder="Напр.: подобрать картинку"
-                    className="w-full rounded-lg border border-border bg-slate-900 px-2.5 py-1.5 text-white placeholder:text-slate-500 focus:border-accent focus:outline-none"
-                  />
-                </label>
-
-                {recommendations && recommendations.slots.length > 0 && (
-                  <div className=" flex flex-wrap items-center gap-1.5 pt-1">
-                    <span className="inline-flex items-center gap-1 text-[11px] text-slate-400">
-                      <Calendar className="w-3 h-3 text-accent" />
-                      Лучшие окна:
-                    </span>
-                    {recommendations.slots.slice(0, 3).map(slot => (
-                      <button
-                        key={slot.dateTime}
-                        type="button"
-                        onClick={() => setPlannedForLocal(toDatetimeLocalValue(slot.dateTime))}
-                        className="rounded-lg border border-accent/35 bg-accent/10 px-2 py-0.5 text-[11px] text-accent hover:bg-accent/20"
-                      >
-                        {slot.label}
-                      </button>
-                    ))}
-                  </div>
-                )}
-              </div>
-
-          </details>
-          {!voiceProfile && <p className="text-xs text-slate-400">Голос канала недоступен. Проверьте «Мой канал» и наличие публикаций.</p>}
-              {voiceProfile && (
-                <div className="rounded-xl border border-accent/25 bg-accent/5 p-3.5 space-y-1.5 text-xs">
-                  <div className="font-semibold text-accent">
-                    Профиль голоса «{voiceProfile.channelTitle}» ({voiceProfile.sampleSize} орг. постов за {voiceProfile.windowDays} дн.)
-                  </div>
-                  <p className="text-slate-300">
-                    Медиана: {voiceProfile.medianLength} симв. · Оптимум: {voiceProfile.optimalLengthLabel}
-                  </p>
-                  {voiceProfile.toneGuidelines.slice(0, 2).map((tip, i) => (
-                    <p key={i} className="text-slate-400">
-                      - {tip}
-                    </p>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
-        </aside>
-        <div className={`min-w-0 flex-1 space-y-3 lg:block ${activeTab === 'materials' || activeTab === 'ai' ? 'hidden' : ''}`}>
-              <div className="grid gap-3 sm:grid-cols-12">
-                <label className="block space-y-1 sm:col-span-7">
-                  <span className="text-xs text-slate-300">Рабочий заголовок карточки</span>
-                  <input
-                    type="text"
-                    maxLength={200}
-                    value={title}
-                    onChange={e => setTitle(e.target.value)}
-                    placeholder="Короткое название идеи для доски контент-плана"
-                    className="w-full rounded-lg border border-border bg-slate-950 px-3 py-1.5 text-xs text-white placeholder:text-slate-500 focus:border-accent focus:outline-none"
-                  />
-                </label>
+            </div>
+          </details>
 
-                <div className="space-y-1 sm:col-span-5">
-                  <span className="block text-xs text-slate-300">Формат и лимит Telegram</span>
-                  <div className="grid grid-cols-2 gap-1 rounded-lg border border-border bg-slate-950 p-1 text-xs">
-                    <button
-                      type="button"
-                      onClick={() => setTargetFormat('text')}
-                      className={`rounded px-2 py-1 font-medium transition-colors ${
-                        targetFormat === 'text'
-                          ? 'bg-accent text-slate-950 font-semibold'
-                          : 'text-slate-300 hover:text-white'
-                      }`}
-                    >
-                      Текст · 4096
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setTargetFormat('media')}
-                      className={`rounded px-2 py-1 font-medium transition-colors ${
-                        targetFormat === 'media'
-                          ? 'bg-accent text-slate-950 font-semibold'
-                          : 'text-slate-300 hover:text-white'
-                      }`}
-                    >
-                      С медиа · 1024
-                    </button>
-                  </div>
-                </div>
+          <details open className="rounded border border-border bg-surface">
+            <summary className="flex cursor-pointer flex-wrap items-center justify-between gap-2 px-4 py-3 text-sm font-semibold text-white">
+              <span>Бриф</span>
+              <span className="text-xs font-normal text-slate-400">Заполнено {filledBriefCount} из 10</span>
+            </summary>
+            <div className="space-y-3 border-t border-border/80 p-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                {compactBriefKeys.map(key => renderBriefField(key, 1))}
               </div>
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                {editing && (
-                  <div className="flex flex-wrap items-center gap-1">
-                    <button
-                      type="button"
-                      onClick={() => handleWrapSelection('<b>', '</b>', 'жирный текст')}
-                      className="rounded border border-border bg-slate-950 px-2 py-1 text-xs font-bold text-slate-200 hover:border-accent/60"
-                      title="Жирный <b>"
-                    >
-                      B
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleWrapSelection('<i>', '</i>', 'курсив')}
-                      className="rounded border border-border bg-slate-950 px-2 py-1 text-xs italic text-slate-200 hover:border-accent/60"
-                      title="Курсив <i>"
-                    >
-                      I
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleWrapSelection('<u>', '</u>', 'подчёркнутый')}
-                      className="rounded border border-border bg-slate-950 px-2 py-1 text-xs underline text-slate-200 hover:border-accent/60"
-                      title="Подчёркнутый <u>"
-                    >
-                      U
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleWrapSelection('<s>', '</s>', 'зачёркнутый')}
-                      className="rounded border border-border bg-slate-950 px-2 py-1 text-xs line-through text-slate-200 hover:border-accent/60"
-                      title="Зачёркнутый <s>"
-                    >
-                      S
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleWrapSelection('<code>', '</code>', 'код')}
-                      className="rounded border border-border bg-slate-950 px-2 py-1 text-xs font-mono text-slate-200 hover:border-accent/60"
-                      title="Моноширинный <code>"
-                    >
-                      &lt;/&gt;
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleWrapSelection('<blockquote>', '</blockquote>', 'цитата')}
-                      className="rounded border border-border bg-slate-950 px-2 py-1 text-xs text-slate-200 hover:border-accent/60"
-                      title="Цитата <blockquote>"
-                    >
-                      Цитата
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleWrapSelection('<tg-spoiler>', '</tg-spoiler>', 'спойлер')}
-                      className="rounded border border-border bg-slate-950 px-2 py-1 text-xs text-slate-200 hover:border-accent/60"
-                      title="Спойлер <tg-spoiler>"
-                    >
-                      Спойлер
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setLinkInputOpen(open => !open)}
-                      className="inline-flex items-center gap-1 rounded border border-border bg-slate-950 px-2 py-1 text-xs text-slate-200 hover:border-accent/60"
-                      title="Вставить ссылку <a>"
-                    >
-                      <Link2 className="w-3 h-3" />
-                      Ссылка
-                    </button>
-                  </div>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                {detailedBriefKeys.map(key => renderBriefField(key, 2))}
+              </div>
+            </div>
+          </details>
+        </section>
+
+        {/* Шаг 2: Работа с карточкой поста на всю ширину site-shell */}
+        <section aria-label="Работа с карточкой поста" className="rounded border border-border bg-surface p-4 sm:p-5 space-y-3.5">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/80 pb-3">
+            <div className="inline-flex items-center gap-2">
+              <span className="inline-flex h-5 w-5 items-center justify-center rounded border border-accent/40 bg-accent/10 text-[11px] font-bold text-accent">2</span>
+              <h2 className="text-sm font-bold text-white">Работа с карточкой</h2>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1.5">
+              <div className="inline-flex flex-wrap items-center gap-1 rounded border border-border bg-slate-950 p-0.5 text-xs">
+                <button
+                  type="button"
+                  aria-pressed={activeTab === 'editor'}
+                  onClick={() => setActiveTab('editor')}
+                  className={`inline-flex items-center gap-1 rounded px-2.5 py-1 text-xs transition-colors ${
+                    activeTab === 'editor'
+                      ? 'bg-slate-800 text-white font-semibold'
+                      : 'text-slate-400 hover:text-white'
+                  }`}
+                >
+                  <FileCode2 className="w-3.5 h-3.5" />
+                  Редактор
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={activeTab === 'preview'}
+                  onClick={() => setActiveTab('preview')}
+                  className={`inline-flex items-center gap-1 rounded px-2.5 py-1 text-xs transition-colors ${
+                    activeTab === 'preview'
+                      ? 'bg-slate-800 text-white font-semibold'
+                      : 'text-slate-400 hover:text-white'
+                  }`}
+                >
+                  <Eye className="w-3.5 h-3.5" />
+                  Превью Telegram
+                </button>
+                {draftId !== null && (
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('history')}
+                    aria-pressed={activeTab === 'history'}
+                    className={`inline-flex items-center gap-1 rounded px-2.5 py-1 text-xs transition-colors ${
+                      activeTab === 'history'
+                        ? 'bg-slate-800 text-white font-semibold'
+                        : 'text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    <History className="h-3.5 w-3.5" />
+                    История
+                  </button>
                 )}
               </div>
 
-              {linkInputOpen && editing && (
-                <div className="flex flex-wrap items-center gap-2 rounded-lg border border-accent/35 bg-slate-950 p-2 text-xs">
-                  <input
-                    type="url"
-                    value={linkUrlInput}
-                    onChange={e => setLinkUrlInput(e.target.value)}
-                    placeholder="https://t.me/..."
-                    aria-label="URL ссылки"
-                    className="flex-1 min-w-[180px] rounded border border-border bg-slate-900 px-2.5 py-1 text-white focus:border-accent focus:outline-none"
-                  />
-                  <button
-                    type="button"
-                    onClick={handleApplySafeLink}
-                    className="rounded bg-accent px-2.5 py-1 font-semibold text-slate-950"
-                  >
-                    Вставить
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setLinkInputOpen(false)}
-                    className="rounded border border-border px-2 py-1 text-slate-300"
-                  >
-                    Отмена
-                  </button>
-                </div>
-              )}
-              {activeTab === 'history' && draftId !== null && revision !== null ? (
-                <DraftHistory
-                  key={draftId}
-                  draftId={draftId}
-                  revision={revision}
-                  current={{ title, draftText, targetFormat, brief }}
-                  busy={saving || historyBusy || !!conflict || deleting}
-                  onBusy={setHistoryBusy}
-                  onSaved={applyVersion}
-                />
-              ) : (
+              <button
+                type="button"
+                aria-pressed={activeTab === 'editor' && split}
+                onClick={() => {
+                  if (activeTab !== 'editor') {
+                    setActiveTab('editor');
+                    setSplit(true);
+                  } else {
+                    setSplit(!split);
+                  }
+                }}
+                className={`${panelButton} hidden lg:inline-flex items-center whitespace-nowrap`}
+              >
+                Текст и превью
+              </button>
+            </div>
+          </div>
 
-              <div className={split && activeTab !== 'preview' ? 'grid gap-3 xl:grid-cols-2' : ''}>
-                {activeTab !== 'preview' && (
+          <div className="grid gap-3 sm:grid-cols-12">
+            <label className="block space-y-1 sm:col-span-8">
+              <span className="text-xs text-slate-300">Рабочий заголовок карточки</span>
+              <input
+                type="text"
+                maxLength={200}
+                value={title}
+                onChange={e => setTitle(e.target.value)}
+                placeholder="Короткое название идеи для доски контент-плана"
+                className="w-full rounded border border-border bg-slate-950 px-3 py-1.5 text-xs text-white placeholder:text-slate-500 focus:border-accent focus:outline-none"
+              />
+            </label>
+
+            <div className="space-y-1 sm:col-span-4">
+              <span className="block text-xs text-slate-300">Формат и лимит Telegram</span>
+              <div className="grid grid-cols-2 gap-1 rounded border border-border bg-slate-950 p-1 text-xs">
+                <button
+                  type="button"
+                  onClick={() => setTargetFormat('text')}
+                  className={`whitespace-nowrap rounded px-2 py-1 font-medium transition-colors ${
+                    targetFormat === 'text'
+                      ? 'bg-accent text-slate-950 font-semibold'
+                      : 'text-slate-300 hover:text-white'
+                  }`}
+                >
+                  Текст · 4096
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setTargetFormat('media')}
+                  className={`whitespace-nowrap rounded px-2 py-1 font-medium transition-colors ${
+                    targetFormat === 'media'
+                      ? 'bg-accent text-slate-950 font-semibold'
+                      : 'text-slate-300 hover:text-white'
+                  }`}
+                >
+                  С медиа · 1024
+                </button>
+              </div>
+            </div>
+          </div>
+
+          {editing && (
+            <div className="flex flex-wrap items-center gap-1">
+              <button
+                type="button"
+                onClick={() => handleWrapSelection('<b>', '</b>', 'жирный текст')}
+                className="rounded border border-border bg-slate-950 px-2.5 py-1 text-xs font-bold text-slate-200 hover:border-accent/60"
+                title="Жирный <b>"
+              >
+                B
+              </button>
+              <button
+                type="button"
+                onClick={() => handleWrapSelection('<i>', '</i>', 'курсив')}
+                className="rounded border border-border bg-slate-950 px-2.5 py-1 text-xs italic text-slate-200 hover:border-accent/60"
+                title="Курсив <i>"
+              >
+                I
+              </button>
+              <button
+                type="button"
+                onClick={() => handleWrapSelection('<u>', '</u>', 'подчёркнутый')}
+                className="rounded border border-border bg-slate-950 px-2.5 py-1 text-xs underline text-slate-200 hover:border-accent/60"
+                title="Подчёркнутый <u>"
+              >
+                U
+              </button>
+              <button
+                type="button"
+                onClick={() => handleWrapSelection('<s>', '</s>', 'зачёркнутый')}
+                className="rounded border border-border bg-slate-950 px-2.5 py-1 text-xs line-through text-slate-200 hover:border-accent/60"
+                title="Зачёркнутый <s>"
+              >
+                S
+              </button>
+              <button
+                type="button"
+                onClick={() => handleWrapSelection('<code>', '</code>', 'код')}
+                className="rounded border border-border bg-slate-950 px-2.5 py-1 text-xs font-mono text-slate-200 hover:border-accent/60"
+                title="Моноширинный <code>"
+              >
+                &lt;/&gt;
+              </button>
+              <button
+                type="button"
+                onClick={() => handleWrapSelection('<blockquote>', '</blockquote>', 'цитата')}
+                className="rounded border border-border bg-slate-950 px-2.5 py-1 text-xs text-slate-200 hover:border-accent/60"
+                title="Цитата <blockquote>"
+              >
+                Цитата
+              </button>
+              <button
+                type="button"
+                onClick={() => handleWrapSelection('<blockquote expandable>', '</blockquote>', 'сворачиваемая цитата')}
+                className="rounded border border-border bg-slate-950 px-2.5 py-1 text-xs text-slate-200 hover:border-accent/60"
+                title="Сворачиваемая цитата <blockquote expandable>"
+              >
+                Сворач. цитата
+              </button>
+              <button
+                type="button"
+                onClick={() => handleWrapSelection('<tg-spoiler>', '</tg-spoiler>', 'спойлер')}
+                className="rounded border border-border bg-slate-950 px-2.5 py-1 text-xs text-slate-200 hover:border-accent/60"
+                title="Спойлер <tg-spoiler>"
+              >
+                Спойлер
+              </button>
+              <button
+                type="button"
+                onClick={() => setLinkInputOpen(open => !open)}
+                className="inline-flex items-center gap-1 rounded border border-border bg-slate-950 px-2.5 py-1 text-xs text-slate-200 hover:border-accent/60"
+                title="Вставить ссылку <a>"
+              >
+                <Link2 className="w-3 h-3" />
+                Ссылка
+              </button>
+            </div>
+          )}
+
+          {linkInputOpen && editing && (
+            <div className="flex flex-wrap items-center gap-2 rounded border border-accent/35 bg-slate-950 p-2.5 text-xs">
+              <input
+                type="url"
+                value={linkUrlInput}
+                onChange={e => setLinkUrlInput(e.target.value)}
+                placeholder="https://t.me/..."
+                aria-label="URL ссылки"
+                className="flex-1 min-w-[180px] rounded border border-border bg-slate-900 px-2.5 py-1 text-white focus:border-accent focus:outline-none"
+              />
+              <button
+                type="button"
+                onClick={handleApplySafeLink}
+                className="rounded bg-accent px-3 py-1 font-semibold text-slate-950"
+              >
+                Вставить
+              </button>
+              <button
+                type="button"
+                onClick={() => setLinkInputOpen(false)}
+                className="rounded border border-border px-2.5 py-1 text-slate-300"
+              >
+                Отмена
+              </button>
+            </div>
+          )}
+
+          {activeTab === 'history' && draftId !== null && revision !== null ? (
+            <DraftHistory
+              key={draftId}
+              draftId={draftId}
+              revision={revision}
+              current={{ title, draftText, targetFormat, brief }}
+              busy={saving || historyBusy || !!conflict || deleting}
+              onBusy={setHistoryBusy}
+              onSaved={applyVersion}
+            />
+          ) : (
+            <div className={split && activeTab === 'editor' ? 'grid gap-4 lg:grid-cols-2 items-start' : ''}>
+              {activeTab !== 'preview' && (
                 <div className="min-w-0">
                   <textarea
                     ref={textareaRef}
-                    rows={12}
+                    rows={14}
                     maxLength={8000}
                     aria-label="Текст черновика Telegram"
                     value={draftText}
                     onChange={e => { setSelection(undefined); setDraftText(e.target.value); }}
                     placeholder="Пишите текст поста здесь (поддерживаются теги <b>, <i>, <blockquote>, <tg-spoiler>, <a href='https://...'>)..."
-                    className="w-full rounded-xl border border-border bg-slate-950 p-3.5 text-sm leading-relaxed text-white placeholder:text-slate-500 focus:border-accent focus:outline-none font-sans"
+                    className="w-full min-h-[320px] rounded border border-border bg-slate-950 p-3.5 text-sm leading-relaxed text-white placeholder:text-slate-500 focus:border-accent focus:outline-none font-sans"
                   />
                   <div ref={setToolbar} />
                 </div>
-                )}
-                <div className={activeTab === 'preview' ? '' : split ? 'hidden xl:block' : 'hidden'}>
+              )}
+              <div className={activeTab === 'preview' ? '' : split ? 'hidden lg:block min-w-0' : 'hidden'}>
                 <TelegramHtmlPreview
                   text={draftText}
                   targetFormat={targetFormat}
                   channelTitle={voiceProfile?.channelTitle ?? null}
+                  scrollable={activeTab === 'editor' && split}
                 />
-
-                </div>
               </div>
-            )}
-              {/* Limits & Validation bar */}
-              <div className="rounded-xl border border-border bg-slate-950/70 p-3 space-y-2 text-xs">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="font-medium text-slate-300">
-                    Видимых символов (UTF-16):{' '}
-                    <span
-                      className={`font-mono font-bold ${
-                        inspection.fitsLimit ? 'text-emerald-300' : 'text-rose-400'
-                      }`}
-                    >
-                      {inspection.visibleLength} / {inspection.limit}
-                    </span>
-                    {!inspection.fitsLimit && (
-                      <span className="ml-2 text-rose-400">
-                        (превышение на {Math.abs(inspection.remainingChars)} симв.)
-                      </span>
-                    )}
-                  </span>
+            </div>
+          )}
+
+          {/* Limits & Validation bar */}
+          <div className="rounded border border-border bg-slate-950/70 p-3 space-y-2 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                <span className="font-medium text-slate-300">
+                  Видимых символов (UTF-16):{' '}
                   <span
-                    className={`rounded px-2 py-0.5 text-[11px] font-medium ${
-                      inspection.isValidHtml
-                        ? 'bg-emerald-500/15 text-emerald-300'
-                        : 'bg-amber-500/15 text-amber-300'
+                    className={`font-mono font-bold ${
+                      inspection.fitsLimit ? 'text-emerald-300' : 'text-rose-400'
                     }`}
                   >
-                    {inspection.isValidHtml
-                      ? 'Telegram HTML валиден'
-                      : `Ошибок разметки: ${inspection.issues.length}`}
+                    {inspection.visibleLength} / {inspection.limit}
                   </span>
-                </div>
-                <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
-                  <div
-                    className={`h-full transition-all ${
-                      inspection.fitsLimit ? 'bg-accent' : 'bg-rose-500'
-                    }`}
-                    style={{ width: `${limitProgress}%` }}
-                  />
-                </div>
-                {!inspection.isValidHtml && editing && (
-                  <div className="flex items-start gap-1.5 text-[11px] text-amber-300">
-                    <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
-                    <span>{inspection.issues[0]?.message}</span>
-                  </div>
-                )}
+                  {!inspection.fitsLimit && (
+                    <span className="ml-2 text-rose-400">
+                      (превышение на {Math.abs(inspection.remainingChars)} симв.)
+                    </span>
+                  )}
+                </span>
+                <span className="text-slate-400">
+                  С разметкой: <span className="font-mono text-slate-300">{draftText.length} / 8000</span>
+                </span>
               </div>
-          <div className="flex flex-wrap items-center gap-2">
+              <span
+                className={`rounded px-2 py-0.5 text-[11px] font-medium ${
+                  inspection.isValidHtml
+                    ? 'bg-emerald-500/15 text-emerald-300'
+                    : 'bg-amber-500/15 text-amber-300'
+                }`}
+              >
+                {inspection.isValidHtml
+                  ? 'Telegram HTML валиден'
+                  : `Ошибок разметки: ${inspection.issues.length}`}
+              </span>
+            </div>
+            <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
+              <div
+                className={`h-full transition-all ${
+                  inspection.fitsLimit ? 'bg-accent' : 'bg-rose-500'
+                }`}
+                style={{ width: `${limitProgress}%` }}
+              />
+            </div>
+            {!inspection.isValidHtml && editing && (
+              <div className="flex items-start gap-1.5 text-[11px] text-amber-300">
+                <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                <span>{inspection.issues[0]?.message}</span>
+              </div>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 pt-0.5">
             <button
               type="button"
               onClick={() => void handleCopy('html')}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-border bg-slate-900 px-3 py-1.5 text-xs text-slate-200 hover:border-slate-500"
+              className="inline-flex items-center gap-1.5 rounded border border-border bg-slate-900 px-3 py-1.5 text-xs text-slate-200 hover:border-slate-500"
             >
               {copiedMode === 'html' ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
               <span>{copiedMode === 'html' ? 'Скопировано' : 'Копировать HTML'}</span>
@@ -1140,7 +1250,7 @@ export function StudioEditor({ session, personal, onSelect, onCreated, onDeleted
             <button
               type="button"
               onClick={() => void handleCopy('plain')}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-border bg-slate-900 px-3 py-1.5 text-xs text-slate-200 hover:border-slate-500"
+              className="inline-flex items-center gap-1.5 rounded border border-border bg-slate-900 px-3 py-1.5 text-xs text-slate-200 hover:border-slate-500"
             >
               {copiedMode === 'plain' ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
               <span>{copiedMode === 'plain' ? 'Скопировано' : 'Копировать текст'}</span>
@@ -1148,7 +1258,7 @@ export function StudioEditor({ session, personal, onSelect, onCreated, onDeleted
             <button
               type="button"
               onClick={handleDownloadMarkdown}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-border bg-slate-900 px-3 py-1.5 text-xs text-slate-200 hover:border-slate-500"
+              className="inline-flex items-center gap-1.5 rounded border border-border bg-slate-900 px-3 py-1.5 text-xs text-slate-200 hover:border-slate-500"
             >
               <Download className="w-3.5 h-3.5" />
               <span>Скачать .md</span>
@@ -1157,7 +1267,7 @@ export function StudioEditor({ session, personal, onSelect, onCreated, onDeleted
               type="button"
               disabled={!personal || sendingPreview || saving || deleting}
               onClick={() => void handleSendTelegramPreview()}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-accent/45 bg-accent/10 px-3 py-1.5 text-xs font-semibold text-accent hover:bg-accent/20 disabled:opacity-50"
+              className="inline-flex items-center gap-1.5 rounded border border-accent/45 bg-accent/10 px-3 py-1.5 text-xs font-semibold text-accent hover:bg-accent/20 disabled:opacity-50"
             >
               {sendingPreview ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Send className="w-3.5 h-3.5" />}
               <span>{sendingPreview ? 'Отправляю...' : 'Тест в Telegram-бот'}</span>
@@ -1167,24 +1277,127 @@ export function StudioEditor({ session, personal, onSelect, onCreated, onDeleted
                 type="button"
                 disabled={deleting || historyBusy || saving || !!conflict}
                 onClick={() => void handleDelete()}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-rose-500/40 bg-rose-500/10 px-3 py-1.5 text-xs text-rose-300 hover:bg-rose-500/20 disabled:opacity-50"
+                className="inline-flex items-center gap-1.5 rounded border border-rose-500/40 bg-rose-500/10 px-3 py-1.5 text-xs text-rose-300 hover:bg-rose-500/20 disabled:opacity-50 sm:ml-auto"
               >
                 <Trash2 className="w-3.5 h-3.5" />
                 <span>Удалить черновик</span>
               </button>
             )}
           </div>
+        </section>
 
+        {/* Шаг 3: AI-редактор (lg:col-span-8) + Профиль голоса и Контент-план (lg:col-span-4) */}
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+          <section
+            ref={aiSectionRef}
+            aria-label="AI-редактор"
+            className="min-w-0 rounded border border-border bg-surface p-4 sm:p-5 lg:col-span-8"
+          >
+            <StudioDialogue
+              key={`${scope?.userId}:${scope?.nicheId}:${draft?.id}:${creationKey}`}
+              scope={scope}
+              draftId={draftId}
+              current={{ title, draftText, brief, targetFormat, referencePostIds }}
+              toolbar={toolbar}
+              selection={selection?.source === draftText ? { start: selection.start, end: selection.end } : undefined}
+              onFragment={() => {
+                setSelection(undefined);
+                aiSectionRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' });
+              }}
+              variants={variants}
+              canWrite={personal && !saving}
+              conflict={!!conflict}
+              onSave={(proposal, copy) => handleSave(false, proposal, copy)}
+            />
+          </section>
+
+          <aside aria-label="Профиль голоса и контент-план" className="min-w-0 space-y-4 lg:col-span-4">
+            {!voiceProfile ? (
+              <div className="rounded border border-border bg-surface p-4 text-xs text-slate-400">
+                Голос канала недоступен. Проверьте «Мой канал» и наличие публикаций.
+              </div>
+            ) : (
+              <div className="rounded border border-accent/30 bg-surface p-4 space-y-1.5 text-xs">
+                <div className="font-semibold text-accent">
+                  Профиль голоса «{voiceProfile.channelTitle}» ({voiceProfile.sampleSize} орг. постов за {voiceProfile.windowDays} дн.)
+                </div>
+                <p className="text-slate-300">
+                  Медиана: {voiceProfile.medianLength} симв. · Оптимум: {voiceProfile.optimalLengthLabel}
+                </p>
+                {voiceProfile.toneGuidelines.slice(0, 2).map((tip, i) => (
+                  <p key={i} className="text-slate-400">
+                    - {tip}
+                  </p>
+                ))}
+              </div>
+            )}
+
+            <div className="rounded border border-border bg-surface p-4 space-y-3 text-xs">
+              <div className="inline-flex items-center gap-2 border-b border-border/80 pb-2 w-full">
+                <span className="inline-flex h-5 w-5 items-center justify-center rounded border border-accent/40 bg-accent/10 text-[11px] font-bold text-accent">3</span>
+                <h2 className="text-sm font-bold text-white">Контент-план</h2>
+              </div>
+
+              <label className="block min-w-0 space-y-1">
+                <span className="text-slate-400">Статус в контент-плане</span>
+                <select
+                  aria-label="Статус черновика в студии"
+                  value={status}
+                  onChange={e => setStatus(e.target.value as ContentPlanStatus)}
+                  className="w-full rounded border border-border bg-slate-950 px-2.5 py-1.5 text-white focus:border-accent focus:outline-none"
+                >
+                  {ALL_CONTENT_PLAN_STATUSES.map(st => (
+                    <option key={st} value={st}>
+                      {CONTENT_PLAN_STATUS_LABELS[st]}
+                    </option>
+                  ))}
+                </select>
+              </label>
+
+              <label className="block min-w-0 space-y-1">
+                <span className="text-slate-400">Плановый слот</span>
+                <input
+                  type="datetime-local"
+                  aria-label="Плановая дата и время"
+                  value={plannedForLocal}
+                  onChange={e => setPlannedForLocal(e.target.value)}
+                  className="w-full rounded border border-border bg-slate-950 px-2.5 py-1.5 text-white focus:border-accent focus:outline-none"
+                />
+              </label>
+
+              <label className="block min-w-0 space-y-1">
+                <span className="text-slate-400">Заметка для себя</span>
+                <input
+                  type="text"
+                  maxLength={500}
+                  value={note}
+                  onChange={e => setNote(e.target.value)}
+                  placeholder="Напр.: подобрать картинку"
+                  className="w-full rounded border border-border bg-slate-950 px-2.5 py-1.5 text-white placeholder:text-slate-500 focus:border-accent focus:outline-none"
+                />
+              </label>
+
+              {recommendations && recommendations.slots.length > 0 && (
+                <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                  <span className="inline-flex items-center gap-1 text-[11px] text-slate-400">
+                    <Calendar className="w-3 h-3 text-accent" />
+                    Лучшие окна:
+                  </span>
+                  {recommendations.slots.slice(0, 3).map(slot => (
+                    <button
+                      key={slot.dateTime}
+                      type="button"
+                      onClick={() => setPlannedForLocal(toDatetimeLocalValue(slot.dateTime))}
+                      className="rounded border border-accent/35 bg-accent/10 px-2 py-0.5 text-[11px] text-accent hover:bg-accent/20"
+                    >
+                      {slot.label}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          </aside>
         </div>
-        <aside aria-label="AI-редактор" className={`w-full min-w-0 rounded border border-border bg-slate-950/70 p-3 lg:max-h-[calc(100dvh-14rem)] lg:w-72 lg:shrink-0 lg:overflow-y-auto xl:w-80 ${activeTab === 'ai' ? 'block' : 'hidden'} ${showAi ? 'lg:block' : 'lg:hidden'}`}>
-          <StudioDialogue key={`${scope?.userId}:${scope?.nicheId}:${draft?.id}:${creationKey}`}
-            scope={scope} draftId={draftId} current={{ title, draftText, brief, targetFormat, referencePostIds }}
-            toolbar={toolbar}
-            selection={selection?.source === draftText ? { start: selection.start, end: selection.end } : undefined}
-            onFragment={() => { setSelection(undefined); setShowAi(true); setActiveTab('ai'); }}
-            variants={variants} canWrite={personal && !saving} conflict={!!conflict}
-            onSave={(proposal, copy) => handleSave(false, proposal, copy)} />
-        </aside>
       </fieldset>
     </section>
   );

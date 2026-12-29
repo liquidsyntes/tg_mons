@@ -59,7 +59,7 @@ const templates = [
 ] as const;
 
 const button = 'rounded border border-border px-2 py-1.5 text-slate-200 hover:border-accent/60 aria-pressed:border-accent aria-pressed:text-accent disabled:opacity-50';
-const primary = 'w-full rounded bg-accent px-2 py-2 font-bold text-slate-950 hover:opacity-90 disabled:opacity-50';
+const primary = 'w-full sm:w-auto rounded bg-accent px-4 py-2 font-bold text-slate-950 hover:opacity-90 disabled:opacity-50';
 
 function FragmentTools({ text, selection, busy, submit }: {
   text: string; selection: StudioSelection; busy: boolean; submit: (instruction: string) => void;
@@ -67,12 +67,18 @@ function FragmentTools({ text, selection, busy, submit }: {
   const [custom, setCustom] = useState(false);
   const [task, setTask] = useState('');
   const range = parseStudioSelection(text, selection);
-  if ('error' in range) return <p role="alert" className="text-xs text-amber-300">{range.error}</p>;
+  if ('error' in range) {
+    return (
+      <p role="alert" className="mt-2 rounded border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
+        {range.error}
+      </p>
+    );
+  }
   return (
-    <fieldset disabled={busy} className="mt-2 min-w-0 space-y-2 text-xs">
-      <legend className="font-semibold text-accent">AI · Только выделенный фрагмент</legend>
-      <p className="truncate text-slate-400">{text.slice(selection.start, selection.end)}</p>
-      <div className="flex flex-wrap gap-1">
+    <fieldset disabled={busy} className="mt-2.5 min-w-0 space-y-2 rounded border border-accent/35 bg-accent/5 p-3 text-xs">
+      <legend className="px-1 font-semibold text-accent">AI · Только выделенный фрагмент</legend>
+      <p className="truncate text-slate-300">{text.slice(selection.start, selection.end)}</p>
+      <div className="flex flex-wrap gap-1.5">
         <button className={button} onClick={() => submit('Перепиши фрагмент яснее, сохрани смысл и стиль.')}>Переписать</button>
         <button className={button} onClick={() => submit('Сократи фрагмент, сохрани ключевые мысли.')}>Сократить</button>
         <button className={button} onClick={() => submit('Исправь ошибки в орфографии, пунктуации и грамматике.')}>Исправить</button>
@@ -82,7 +88,7 @@ function FragmentTools({ text, selection, busy, submit }: {
         <textarea aria-label="Инструкция для фрагмента" autoFocus rows={2} maxLength={STUDIO_LIMITS.instruction}
           className="w-full rounded border border-border bg-slate-900 p-2 text-sm text-white"
           value={task} onChange={e => setTask(e.target.value)} />
-        <button className={primary} disabled={!task.trim()} onClick={() => submit(task.trim())}>Предложить замену</button>
+        <button className="w-full sm:w-auto rounded bg-accent px-3.5 py-1.5 font-bold text-slate-950 hover:opacity-90 disabled:opacity-50" disabled={!task.trim()} onClick={() => submit(task.trim())}>Предложить замену</button>
       </>}
       <p className="text-slate-400">Запрос расходует бюджет AI. Перед заменой вы увидите сравнение.</p>
     </fieldset>
@@ -284,9 +290,15 @@ export function StudioDialogue({ toolbar, selection, onFragment, scope, draftId,
         <FragmentTools key={`${selection.start}:${selection.end}`} text={draftText} selection={selection}
           busy={busy} submit={task => submitFragment(selection, task)} />, toolbar,
       )}
-      <div className="grid grid-cols-2 gap-1">
-        <button className={button} aria-pressed={!tools} onClick={() => setTools(false)}>Диалог</button>
-        <button className={button} disabled={!!proposal?.fragment || busy} aria-pressed={tools} onClick={() => setTools(true)}>Инструменты</button>
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-2.5">
+        <div className="flex items-center gap-2">
+          <Sparkles className="h-4 w-4 text-accent" />
+          <h2 className="text-sm font-bold text-white">AI-редактор</h2>
+        </div>
+        <div className="inline-flex items-center gap-1 rounded border border-border bg-slate-950 p-0.5">
+          <button className={button} aria-pressed={!tools} onClick={() => setTools(false)}>Диалог</button>
+          <button className={button} disabled={!!proposal?.fragment || busy} aria-pressed={tools} onClick={() => setTools(true)}>Инструменты</button>
+        </div>
       </div>
       <p className="text-slate-400">Отправка задания, генерация и быстрые правки расходуют бюджет AI.</p>
       {tools ? (
@@ -334,7 +346,7 @@ export function StudioDialogue({ toolbar, selection, onFragment, scope, draftId,
             <button className={button} onClick={() => void send(failure.request)}>Повторить прежний запрос</button>
           </div>}
           {busy && <p role="status" className="flex items-center gap-2 text-accent"><Loader2 className="h-4 w-4 animate-spin" />Редактор отвечает...</p>}
-          {last && <div aria-live="polite" className="space-y-2 whitespace-pre-wrap">
+          {last && <div aria-live="polite" className="space-y-2 whitespace-pre-wrap rounded border border-border bg-slate-950/70 p-3 [overflow-wrap:anywhere]">
             {turns.length > 1 && <details>
               <summary className="cursor-pointer text-slate-400">Предыдущие реплики</summary>
               {turns.slice(0, -1).map((turn, i) => <div key={i} className="my-2"><b>{turn.instruction}</b><p>{turn.summary}</p></div>)}
@@ -346,7 +358,7 @@ export function StudioDialogue({ toolbar, selection, onFragment, scope, draftId,
           </div>}
           {notice && <p role="status" className="text-emerald-300">{notice}</p>}
           {proposal && <section tabIndex={-1} ref={comparison} aria-label="Предложение AI"
-            className="space-y-2 rounded border border-accent/30 bg-accent/5 p-2">
+            className="space-y-3 rounded border border-accent/35 bg-accent/5 p-3.5">
             <h3 className="flex items-center gap-1 font-semibold text-accent"><Sparkles className="h-4 w-4" />Предложение AI</h3>
             {proposal.summary !== last?.summary && <p>{proposal.summary}</p>}
             <p className="text-slate-400">Текст в редакторе не изменён. Проверьте факты.</p>

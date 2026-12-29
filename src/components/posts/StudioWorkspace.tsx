@@ -12,7 +12,17 @@ export function StudioWorkspace({ id }: { id: string | null }) {
   const { activeNicheId, isMasterMode, loading } = useNiche();
   const [generation, setGeneration] = useState(0);
   if (!activeNicheId && !isMasterMode) {
-    return loading ? <p>Загружаем ниши...</p> : <Link href="/niches">Выберите нишу для работы в Студии</Link>;
+    return loading ? (
+      <div role="status" className="rounded border border-border bg-surface p-5 text-xs text-slate-300">
+        Загружаем ниши...
+      </div>
+    ) : (
+      <div className="rounded border border-border bg-surface p-5 text-xs text-slate-300">
+        <Link className="font-semibold text-accent hover:underline" href="/niches">
+          Выберите нишу для работы в Студии
+        </Link>
+      </div>
+    );
   }
   return (
     <OpenDraft key={`${activeNicheId}:${id ?? 'new'}:${generation}`} id={id}
@@ -71,8 +81,23 @@ function OpenDraft({ id, personal, reset }: { id: string | null; personal: boole
     return () => controller.abort();
   }, [id, local, activeNicheId, initial, personal]);
 
-  if (error) return <div role="alert">{error} <Link className="text-accent" href="/studio">К черновикам</Link></div>;
-  if (!session) return <p role="status">Загружаем черновик...</p>;
+  if (error) {
+    return (
+      <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded border border-rose-500/40 bg-rose-500/10 p-4 text-xs text-rose-200">
+        <span>{error}</span>
+        <Link className="font-semibold text-accent underline hover:text-white" href="/studio">
+          К черновикам
+        </Link>
+      </div>
+    );
+  }
+  if (!session) {
+    return (
+      <div role="status" className="rounded border border-border bg-surface p-5 text-xs text-slate-300">
+        Загружаем черновик...
+      </div>
+    );
+  }
   return (
     <StudioEditor session={session} personal={personal}
       onSelect={next => {
