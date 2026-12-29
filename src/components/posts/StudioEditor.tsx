@@ -75,6 +75,19 @@ function sameInput(input: StudioFields, item: PostDraftItem) {
   return normalize(input) === normalize(fromDraft(item));
 }
 
+const BRIEF_PLACEHOLDERS: Record<keyof PostDraftBrief, string> = {
+  topic: 'Напр.: почему длинные посты снова обгоняют короткие',
+  goal: 'Напр.: запустить дискуссию в комментариях и репосты',
+  audience: 'Напр.: постоянные подписчики и новички в теме',
+  angle: 'Напр.: личное наблюдение против популярного мифа',
+  tone: 'Напр.: спокойный, ироничный, без менторства',
+  desiredLength: 'Напр.: 900-1300 символов, 3-4 коротких абзаца',
+  thesis: 'Напр.: дело не в длине текста, а в плотности смысла и первом абзаце, который сразу обозначает конфликт',
+  requiredFacts: 'Напр.: за месяц разборы от 1200 симв. набрали в 1.8 раза больше пересылок; привести конкретный кейс',
+  constraints: 'Напр.: без кликбейта, канцелярита, банальных вопросов в конце и призывов купить',
+  additionalInstructions: 'Напр.: начать с острого тезиса, выделить главную мысль жирным, в финале задать один точный вопрос',
+};
+
 interface EditorProps {
   session: StudioSessionState;
   personal: boolean;
@@ -677,9 +690,10 @@ export function StudioEditor({ session, personal, onSelect, onCreated, onDeleted
           aria-label={briefLabels[key]}
           rows={rows}
           maxLength={BRIEF_LIMITS[key]}
+          placeholder={BRIEF_PLACEHOLDERS[key]}
           value={value}
           onChange={e => setBrief({ ...brief, [key]: e.target.value })}
-          className="block w-full resize-y rounded border border-border bg-slate-950 px-2.5 py-1.5 text-xs text-white placeholder:text-slate-500 focus:border-accent focus:outline-none"
+          className="block w-full resize-y rounded border border-border bg-slate-950 px-2.5 py-1.5 text-xs text-white placeholder:text-slate-500/75 focus:border-accent focus:outline-none"
         />
       </label>
     );

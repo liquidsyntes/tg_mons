@@ -768,5 +768,26 @@ describe('StudioEditor', () => {
     restoredTextarea.setSelectionRange(0, 6);
     fireEvent.click(screen.getByRole('button', { name: 'Сворач. цитата' }));
     expect(restoredTextarea.value).toBe('<blockquote expandable>Цитата</blockquote>');
+
+    const briefFieldNames = [
+      'Тема',
+      'Цель',
+      'Аудитория',
+      'Тезис',
+      'Угол',
+      'Тон',
+      'Объём',
+      'Факты',
+      'Ограничения',
+      'Пожелания',
+    ];
+    for (const label of briefFieldNames) {
+      const field = screen.getByLabelText<HTMLTextAreaElement>(label);
+      expect(field.placeholder).toMatch(/^Напр\.: /);
+      expect(field.value).toBe('');
+    }
+    const topicField = screen.getByLabelText<HTMLTextAreaElement>('Тема');
+    fireEvent.change(topicField, { target: { value: 'Реальная тема поста' } });
+    expect(topicField.value).toBe('Реальная тема поста');
   });
 });
